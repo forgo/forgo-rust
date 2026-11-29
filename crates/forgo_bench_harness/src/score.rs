@@ -190,11 +190,12 @@ pub fn render(rows: &[Row], forgo_name: &str) -> String {
 /// A count of wins, ties and losses.
 pub fn tally(rows: &[Row]) -> String {
     let n = |v: Verdict| rows.iter().filter(|r| r.verdict == v).count();
+    let count = |k: usize, one: &str, many: &str| format!("{k} {}", if k == 1 { one } else { many });
     format!(
-        "{} wins, {} ties, {} losses{}",
-        n(Verdict::Win),
-        n(Verdict::Tie),
-        n(Verdict::Loss),
+        "{}, {}, {}{}",
+        count(n(Verdict::Win), "win", "wins"),
+        count(n(Verdict::Tie), "tie", "ties"),
+        count(n(Verdict::Loss), "loss", "losses"),
         match n(Verdict::Only) {
             0 => String::new(),
             k => format!(", and {k} that only forgo does"),
