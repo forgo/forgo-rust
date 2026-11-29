@@ -425,7 +425,10 @@ fn new_refusals_change_nothing() {
         ),
     );
     let e = s.fails(&["new", "lib", "forgo_lib_new"]);
-    assert!(e.contains("item 2 of the list is not a string"), "{e}");
+    assert!(
+        e.contains("`jobs.lint.strategy.matrix.project[1]`: expected a string, found an integer"),
+        "{e}"
+    );
     assert!(!s.path("crates/forgo_lib_new").exists());
 }
 

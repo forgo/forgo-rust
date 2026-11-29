@@ -6,7 +6,7 @@
 //! - Node::as_str(), as_bool(), as_i64(), as_f64(), as_u64()
 
 use crate::api::*;
-use forgo_lib_yaml::{Node, Scalar};
+use forgo_lib_yaml::{Mapping, Node, Scalar};
 
 // ============================================================================
 // Type Guards Tests
@@ -14,7 +14,7 @@ use forgo_lib_yaml::{Node, Scalar};
 
 #[test]
 fn test_is_map_returns_true_for_map() {
-    let node = Node::Map(vec![]);
+    let node = Node::Map(Mapping::new());
     assert!(node.is_map());
     assert!(!node.is_seq());
     assert!(!node.is_scalar());
@@ -58,7 +58,7 @@ fn test_is_null_returns_true_for_null_scalar() {
 fn test_is_null_returns_false_for_non_null() {
     assert!(!Node::Scalar(Scalar::Str("test".into())).is_null());
     assert!(!Node::Scalar(Scalar::Bool(true)).is_null());
-    assert!(!Node::Map(vec![]).is_null());
+    assert!(!Node::Map(Mapping::new()).is_null());
     assert!(!Node::Seq(vec![]).is_null());
 }
 
@@ -68,7 +68,7 @@ fn test_is_null_returns_false_for_non_null() {
 
 #[test]
 fn test_as_map_returns_some_for_map() {
-    let node = Node::Map(vec![("key".into(), str_elem("value"))]);
+    let node = Node::Map(Mapping::from_iter([("key", str_elem("value"))]));
     let map = node.as_map().unwrap();
     assert_eq!(map.len(), 1);
     assert_eq!(map[0].0, "key");
@@ -82,10 +82,8 @@ fn test_as_map_returns_none_for_non_map() {
 
 #[test]
 fn test_as_map_mut_returns_mutable_reference() {
-    let mut node = Node::Map(vec![]);
-    node.as_map_mut()
-        .unwrap()
-        .push(("key".into(), str_elem("value")));
+    let mut node = Node::Map(Mapping::new());
+    node.as_map_mut().unwrap().push("key", str_elem("value"));
     assert_eq!(node.as_map().unwrap().len(), 1);
 }
 
@@ -98,15 +96,14 @@ fn test_as_seq_returns_some_for_seq() {
 
 #[test]
 fn test_as_seq_returns_none_for_non_seq() {
-    assert!(Node::Map(vec![]).as_seq().is_none());
+    assert!(Node::Map(Mapping::new()).as_seq().is_none());
     assert!(Node::Scalar(Scalar::Str("test".into())).as_seq().is_none());
 }
 
 #[test]
 fn test_as_seq_mut_returns_mutable_reference() {
     let mut node = Node::Seq(vec![]);
-    // Note: We'll use seq_mut() since it already exists
-    node.seq_mut().unwrap().push(str_elem("item"));
+    node.as_seq_mut().unwrap().push(str_elem("item"));
     assert_eq!(node.as_seq().unwrap().len(), 1);
 }
 
@@ -119,7 +116,7 @@ fn test_as_scalar_returns_some_for_scalar() {
 
 #[test]
 fn test_as_scalar_returns_none_for_non_scalar() {
-    assert!(Node::Map(vec![]).as_scalar().is_none());
+    assert!(Node::Map(Mapping::new()).as_scalar().is_none());
     assert!(Node::Seq(vec![]).as_scalar().is_none());
 }
 
@@ -146,7 +143,7 @@ fn test_as_str_returns_string_value() {
 fn test_as_str_returns_none_for_non_string() {
     assert!(Node::Scalar(Scalar::Bool(true)).as_str().is_none());
     assert!(Node::Scalar(Scalar::Null).as_str().is_none());
-    assert!(Node::Map(vec![]).as_str().is_none());
+    assert!(Node::Map(Mapping::new()).as_str().is_none());
 }
 
 #[test]
@@ -160,7 +157,7 @@ fn test_as_bool_returns_boolean_value() {
 #[test]
 fn test_as_bool_returns_none_for_non_boolean() {
     assert!(Node::Scalar(Scalar::Str("true".into())).as_bool().is_none());
-    assert!(Node::Map(vec![]).as_bool().is_none());
+    assert!(Node::Map(Mapping::new()).as_bool().is_none());
 }
 
 #[test]
@@ -188,7 +185,7 @@ fn test_as_i64_returns_none_for_invalid_number() {
 #[test]
 fn test_as_i64_returns_none_for_non_number() {
     assert!(Node::Scalar(Scalar::Str("42".into())).as_i64().is_none());
-    assert!(Node::Map(vec![]).as_i64().is_none());
+    assert!(Node::Map(Mapping::new()).as_i64().is_none());
 }
 
 #[test]

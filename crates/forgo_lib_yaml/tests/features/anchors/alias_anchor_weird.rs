@@ -10,7 +10,7 @@
 //! and an alias on the same node should fail. This test validates that we correctly
 //! reject this invalid syntax.
 
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::Document;
 
 #[test]
 fn anchor_on_alias_should_fail() {
@@ -18,7 +18,7 @@ fn anchor_on_alias_should_fail() {
 
     // Per YAML 1.2.2 §7.1, alias nodes cannot have anchors
     // This should be a parse error
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_err(),
         "Expected parse error for anchor on alias node, but got: {:?}",

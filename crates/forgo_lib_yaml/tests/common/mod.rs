@@ -1,6 +1,6 @@
 //! Common test utilities for spec-driven testing without third-party dependencies.
 
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::{Document, Stream};
 use std::fs;
 use std::path::Path;
 
@@ -71,11 +71,11 @@ impl Fixture {
 
         if let Some(expected_err) = self.expected_error {
             // This test should fail to parse
-            match Doc::from_str(self.input) {
-                Ok(doc) => {
+            match Stream::parse(self.input) {
+                Ok(stream) => {
                     panic!(
-                        "Expected parse error containing '{}', but parsing succeeded.\nDoc: {:?}",
-                        expected_err, doc
+                        "Expected parse error containing '{}', but parsing succeeded.\nStream: {:?}",
+                        expected_err, stream
                     );
                 }
                 Err(e) => {
@@ -92,21 +92,20 @@ impl Fixture {
             return;
         }
 
-        // Parse input
-        let doc = Doc::from_str(self.input).unwrap_or_else(|e| {
+        // Parse input (every document of it).
+        let stream = Stream::parse(self.input).unwrap_or_else(|e| {
             panic!("Failed to parse input:\n{}\nError: {:?}", self.input, e);
         });
 
         // Untouched, the stream writes back as its source text.
-        let docs = Doc::from_stream(self.input).expect("the stream parses");
-        let kept = Doc::to_stream_string(&docs).expect("the stream is written");
         assert_eq!(
-            kept, self.input,
+            stream.to_string(),
+            self.input,
             "untouched documents should write back their source"
         );
 
         // The emitter's rendering (source layout dropped).
-        let output = render(&doc);
+        let output = render_stream(&stream);
 
         println!("Input:\n{}", self.input);
         println!("Output:\n{}", output);
@@ -123,25 +122,25 @@ impl Fixture {
 
         // Round-trip stability test
         if self.round_trip_stable {
-            let doc2 = Doc::from_str(&output).unwrap_or_else(|e| {
+            let stream2 = Stream::parse(&output).unwrap_or_else(|e| {
                 panic!(
                     "Failed to parse emitted output:\n{}\nError: {:?}",
                     output, e
                 );
             });
 
-            let output2 = render(&doc2);
+            let output2 = render_stream(&stream2);
 
             assert_eq!(
                 output.trim(),
                 output2.trim(),
                 "Round-trip not stable: parse → emit → parse → emit changed output"
             );
-            // Presentation: re-parsing the output gives an equal document
+            // Presentation: re-parsing the output gives equal documents
             // (comments, styles and spellings included).
             assert!(
-                doc2 == doc,
-                "Re-parsed document differs from the original.\nOutput:\n{output}\nOriginal: {doc:#?}\nRe-parsed: {doc2:#?}"
+                stream2 == stream,
+                "Re-parsed stream differs from the original.\nOutput:\n{output}\nOriginal: {stream:#?}\nRe-parsed: {stream2:#?}"
             );
             println!("✓ Round-trip stable");
         }
@@ -149,13 +148,22 @@ impl Fixture {
 }
 
 /// The emitter's rendering of a document: everything rewritten in the
-/// standard layout, ignoring the source text (see `Doc::reformat`).
+/// standard layout, ignoring the source text (see `Document::reformat`).
 #[allow(dead_code)]
-pub fn render(doc: &Doc) -> String {
+pub fn render(doc: &Document) -> String {
     let mut d = doc.clone();
     d.reformat();
     d.to_string()
-        .unwrap_or_else(|e| panic!("Failed to emit document: {e:?}"))
+}
+
+/// The emitter's rendering of every document of a stream.
+#[allow(dead_code)]
+pub fn render_stream(stream: &Stream) -> String {
+    let mut s = stream.clone();
+    for d in s.iter_mut() {
+        d.reformat();
+    }
+    s.to_string()
 }
 
 /// Load a test fixture file from disk.

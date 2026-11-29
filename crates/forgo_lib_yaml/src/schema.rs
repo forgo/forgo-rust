@@ -77,6 +77,18 @@ pub(crate) fn int_value(s: &str) -> Option<i128> {
     s.parse().ok()
 }
 
+/// Parse core-schema integer text that doesn't fit an `i128` (but may fit
+/// a `u128`).
+pub(crate) fn uint_value(s: &str) -> Option<u128> {
+    if let Some(h) = s.strip_prefix("0x") {
+        return u128::from_str_radix(h, 16).ok();
+    }
+    if let Some(o) = s.strip_prefix("0o") {
+        return u128::from_str_radix(o, 8).ok();
+    }
+    s.strip_prefix('+').unwrap_or(s).parse().ok()
+}
+
 /// Parse core-schema float (or integer) text.
 pub(crate) fn float_value(s: &str) -> Option<f64> {
     let body = s.strip_prefix(['-', '+']).unwrap_or(s);

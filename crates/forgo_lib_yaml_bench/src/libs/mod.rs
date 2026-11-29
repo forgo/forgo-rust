@@ -141,7 +141,7 @@ pub const LOAD_LIBS: &[LoadLib] = &[
     LoadLib {
         name: "forgo_lib_yaml",
         krate: "forgo_lib_yaml",
-        tree: "`Doc` (with comments, styles, spans)",
+        tree: "`Document` (with comments, styles, spans)",
         load: forgo::load,
         bench: forgo::load_bench,
         emit: Some(forgo::emit),

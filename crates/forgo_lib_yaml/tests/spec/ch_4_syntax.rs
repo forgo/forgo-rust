@@ -15,7 +15,7 @@
 use crate::common;
 
 use common::Fixture;
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::{Document, ErrorKind};
 
 // ============================================================================
 // 4.1 Production Syntax
@@ -45,12 +45,12 @@ fn ch_4_1_03_alternation() {
     let block = "list:\n  - item\n";
     let flow = "list: [item]\n";
 
-    let doc1 = Doc::from_str(block).unwrap();
-    let doc2 = Doc::from_str(flow).unwrap();
+    let doc1 = Document::parse(block).unwrap();
+    let doc2 = Document::parse(flow).unwrap();
 
-    // Both valid alternatives
-    assert!(doc1.to_string().is_ok());
-    assert!(doc2.to_string().is_ok());
+    // Both valid alternatives, written back as they were
+    assert_eq!(doc1.to_string(), block);
+    assert_eq!(doc2.to_string(), flow);
 }
 
 // ============================================================================
@@ -64,8 +64,8 @@ fn ch_4_2_01_optional_term() {
     let without = "key: value\n";
 
     // Both valid (document marker is optional)
-    assert!(Doc::from_str(with).is_ok());
-    assert!(Doc::from_str(without).is_ok());
+    assert!(Document::parse(with).is_ok());
+    assert!(Document::parse(without).is_ok());
 }
 
 #[test]
@@ -76,9 +76,9 @@ fn ch_4_2_02_zero_or_more() {
     let many = "key: value1 value2 value3\n";
 
     // All valid
-    assert!(Doc::from_str(zero).is_ok());
-    assert!(Doc::from_str(one).is_ok());
-    assert!(Doc::from_str(many).is_ok());
+    assert!(Document::parse(zero).is_ok());
+    assert!(Document::parse(one).is_ok());
+    assert!(Document::parse(many).is_ok());
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn ch_4_5_02_indentation_positive() {
     // A more indented key after a scalar value continues that scalar and
     // then meets `:`, which is an error (official cases EW3V, U44R).
     assert!(
-        forgo_lib_yaml::Doc::from_str("parent:\n  child: value\n    grandchild: data\n").is_err()
+        forgo_lib_yaml::Document::parse("parent:\n  child: value\n    grandchild: data\n").is_err()
     );
 }
 
@@ -317,8 +317,8 @@ fn ch_4_7_04_alternation_lowest() {
     let option2 = "flow:\n  - a\n  - b\n";
 
     // Both alternatives valid
-    assert!(Doc::from_str(option1).is_ok());
-    assert!(Doc::from_str(option2).is_ok());
+    assert!(Document::parse(option1).is_ok());
+    assert!(Document::parse(option2).is_ok());
 }
 
 // ============================================================================
@@ -404,9 +404,9 @@ fn ch_4_8_07_alternation_choices() {
     let scalar_quoted = "value: \"quoted text\"\n";
     let scalar_literal = "value: |\n  literal\n";
 
-    assert!(Doc::from_str(scalar_plain).is_ok());
-    assert!(Doc::from_str(scalar_quoted).is_ok());
-    assert!(Doc::from_str(scalar_literal).is_ok());
+    assert!(Document::parse(scalar_plain).is_ok());
+    assert!(Document::parse(scalar_quoted).is_ok());
+    assert!(Document::parse(scalar_literal).is_ok());
 }
 
 // ============================================================================
@@ -429,7 +429,7 @@ fn ch_4_9_01_maximum_indentation_depth() {
 fn ch_4_9_02_inconsistent_indentation_error() {
     // Inconsistent indentation should be rejected
     let input = "parent:\n  child1: value\n   child2: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // 3-space indent after 2-space is inconsistent
     // Some parsers may be lenient, strict ones should error
@@ -445,7 +445,7 @@ fn ch_4_9_02_inconsistent_indentation_error() {
 fn ch_4_9_03_mixed_indent_sizes() {
     // Mixing 2-space and 4-space indents at different levels
     let input = "l1:\n  l2:\n    l3:\n      l4: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // This doubles indent at each level (2, 4, 6, 8)
     // Should be valid as long as it's consistent per-level
@@ -571,28 +571,16 @@ fn ch_4_10_05_block_key_to_flow_value() {
 fn ch_4_10_06_block_in_flow_sequence_prohibited() {
     // Per YAML 1.2.2 Section 8.2.3: "block styles are not allowed inside flow collections"
     // This MUST be REJECTED - block sequence directly inside flow sequence
-    Fixture::new(
-        "4.10",
-        6,
-        "Block sequence in flow sequence (prohibited)",
-        "[\n  - block\n  - items\n]\n",
-    )
-    .expect_error("Parse")
-    .run();
+    let err = Document::parse("[\n  - block\n  - items\n]\n").unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Syntax, "{err}");
 }
 
 #[test]
 fn ch_4_10_06b_block_in_flow_mapping_prohibited() {
     // Per YAML 1.2.2 Section 8.2.3: "block styles are not allowed inside flow collections"
     // This MUST be REJECTED - block sequence as value in flow mapping
-    Fixture::new(
-        "4.10",
-        6,
-        "Block sequence in flow mapping (prohibited)",
-        "{key:\n  - block\n  - value}\n",
-    )
-    .expect_error("Parse")
-    .run();
+    let err = Document::parse("{key:\n  - block\n  - value}\n").unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Syntax, "{err}");
 }
 
 #[test]
@@ -616,7 +604,7 @@ fn ch_4_11_01_very_long_line() {
     // Extremely long scalar line (1000+ characters)
     let long_text = "x".repeat(1000);
     let input = format!("text: {}\n", long_text);
-    let result = Doc::from_str(&input);
+    let result = Document::parse(&input);
 
     // Should handle long lines gracefully
     assert!(result.is_ok(), "Very long lines should be supported");
@@ -627,7 +615,7 @@ fn ch_4_11_02_very_long_key() {
     // Extremely long mapping key
     let long_key = "k".repeat(500);
     let input = format!("{}: value\n", long_key);
-    let result = Doc::from_str(&input);
+    let result = Document::parse(&input);
 
     assert!(result.is_ok(), "Very long keys should be supported");
 }
@@ -639,7 +627,7 @@ fn ch_4_11_03_many_mapping_entries() {
     for i in 0..100 {
         yaml.push_str(&format!("key{}: value{}\n", i, i));
     }
-    let result = Doc::from_str(&yaml);
+    let result = Document::parse(&yaml);
 
     assert!(result.is_ok(), "Large mappings should be supported");
 }
@@ -651,7 +639,7 @@ fn ch_4_11_04_many_sequence_items() {
     for i in 0..100 {
         yaml.push_str(&format!("- item{}\n", i));
     }
-    let result = Doc::from_str(&yaml);
+    let result = Document::parse(&yaml);
 
     assert!(result.is_ok(), "Large sequences should be supported");
 }
@@ -660,7 +648,7 @@ fn ch_4_11_04_many_sequence_items() {
 fn ch_4_11_05_deeply_nested_flow() {
     // Deep nesting in flow collections (10+ levels)
     let input = "data: [[[[[[[[[[deep]]]]]]]]]]\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     assert!(result.is_ok(), "Deeply nested flow should be supported");
 }

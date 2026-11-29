@@ -12,22 +12,22 @@
 //! tests which validate compliance, these tests validate internal correctness
 //! and error handling.
 
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::Document;
 
-fn doc(s: &str) -> Doc {
-    Doc::from_str(s).expect("parse")
+fn doc(s: &str) -> Document {
+    Document::parse(s).expect("parse")
 }
 
 #[test]
 fn plain_scalar_with_colon_space_must_be_quoted_in_seq_items() {
     // seq item with ": " inside => must be quoted
     let d = doc("- a: b\n- hello: world\n- x: 1\n- foo: bar baz\n");
-    let out = d.to_string().unwrap();
+    let out = d.to_string();
     // should keep map structure; this asserts at least one item with colon-space inside values will be quoted
     assert!(out.contains("hello: world"));
     // Now explicitly craft a seq item that’s a plain scalar containing ": "
-    let d = Doc::from_str("- \"k: v\"\n").unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse("- \"k: v\"\n").unwrap();
+    let out = d.to_string();
     assert!(out.contains("- \"k: v\""), "{out}");
 }
 
@@ -37,7 +37,7 @@ fn glued_colon_plain_scalar_is_emitted_unchanged() {
     // the emitter never rewrites content.
     let d = doc("k :v\n");
     assert_eq!(d.root().node().as_str(), Some("k :v"));
-    let out = d.to_string().unwrap();
+    let out = d.to_string();
     // Content is never rewritten (quotes are allowed until needs_quotes is exact).
     assert!(out == "k :v\n" || out == "\"k :v\"\n", "{out}");
     assert_eq!(doc(&out).root().node().as_str(), Some("k :v"));
@@ -47,7 +47,7 @@ fn glued_colon_plain_scalar_is_emitted_unchanged() {
 fn http_scheme_spacing_is_kept_as_written() {
     // "http ://example.com" is a plain scalar; it is emitted as is.
     let d = doc("url: http ://example.com\n");
-    let out = d.to_string().unwrap();
+    let out = d.to_string();
     assert!(out.contains("http ://example.com"), "{out}");
     let back = doc(&out);
     assert_eq!(
@@ -59,7 +59,7 @@ fn http_scheme_spacing_is_kept_as_written() {
 #[test]
 fn prefer_quoted_on_input_is_preserved() {
     let d = doc("title: \"A: B\"\n");
-    let out = d.to_string().unwrap();
+    let out = d.to_string();
     // because value was quoted originally, keep quotes (prefer_quoted)
     assert!(out.contains("title: \"A: B\""), "{out}");
 }

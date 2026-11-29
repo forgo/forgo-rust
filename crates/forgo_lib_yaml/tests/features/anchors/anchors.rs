@@ -12,10 +12,10 @@
 //! syntax; these tests validate the full anchor/alias mechanism including
 //! merge keys and round-trip preservation.
 
-use forgo_lib_yaml::{Doc, Node, Scalar};
+use forgo_lib_yaml::{Document, Node, Scalar};
 
-fn doc(s: &str) -> Doc {
-    Doc::from_str(s).expect("parse failed")
+fn doc(s: &str) -> Document {
+    Document::parse(s).expect("parse failed")
 }
 
 #[test]
@@ -43,7 +43,7 @@ use_def:
         .find(|(k, _)| k == "defaults")
         .expect("defaults missing");
     assert_eq!(
-        defaults.meta.anchor.as_deref(),
+        defaults.meta().anchor(),
         Some("def"),
         "anchor not attached to 'defaults' value"
     );
@@ -83,7 +83,7 @@ use_def:
     );
 
     // --- Emission checks ---
-    let out = d1.to_string().expect("emit");
+    let out = d1.to_string();
     // Anchor appears
     assert!(out.contains("&def"), "emitter lost anchor &def");
     // Merge is in inline form
@@ -120,7 +120,7 @@ ref: *def
     );
 
     // Emission check: inline alias form
-    let out = d.to_string().unwrap();
+    let out = d.to_string();
     assert!(
         out.contains("ref: *def"),
         "alias value not emitted inline:\n{out}"
@@ -158,7 +158,7 @@ top2:
         .find(|(k, _)| k == "key1")
         .expect("key1 missing");
     assert_eq!(
-        key1_val.meta.anchor.as_deref(),
+        key1_val.meta().anchor(),
         Some("alias1"),
         "anchor not attached"
     );

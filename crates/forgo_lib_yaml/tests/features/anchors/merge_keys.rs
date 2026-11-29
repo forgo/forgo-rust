@@ -12,12 +12,12 @@
 //! the `<<` key literally. This differs from libraries that expand merge keys
 //! into multiple key-value pairs.
 
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::Document;
 
 #[test]
 fn merge_key_roundtrips_as_plain() {
     let s = "base: &b {a: 1}\nobj:\n <<: *b\n a: 2\n";
-    let d = Doc::from_str(s).unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse(s).unwrap();
+    let out = d.to_string();
     assert!(out.contains("<<: *b")); // no semantics, just round-trip
 }

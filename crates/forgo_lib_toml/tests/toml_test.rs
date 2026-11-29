@@ -281,7 +281,7 @@ fn run_valid(dir: &Path, version: &str) -> (usize, Vec<String>) {
         let json_path = dir.join(case.replace(".toml", ".json"));
         let json = std::fs::read_to_string(&json_path).unwrap();
         let expected =
-            forgo_lib_yaml::Doc::from_str(&json).unwrap_or_else(|e| panic!("{case}: {e}"));
+            forgo_lib_yaml::Document::parse(&json).unwrap_or_else(|e| panic!("{case}: {e}"));
         match Document::from_slice_with(&bytes, &opts) {
             Err(e) => failures.push(format!("{case}: rejected: {e}")),
             Ok(doc) => {
@@ -351,7 +351,7 @@ fn run_encoder(dir: &Path, version: &str) -> (usize, Vec<String>) {
     let mut failures = Vec::new();
     for case in &valid {
         let json = std::fs::read_to_string(dir.join(case.replace(".toml", ".json"))).unwrap();
-        let expected = forgo_lib_yaml::Doc::from_str(&json).unwrap();
+        let expected = forgo_lib_yaml::Document::parse(&json).unwrap();
         let item = match to_item(expected.root()) {
             Ok(i) => i,
             Err(e) => {

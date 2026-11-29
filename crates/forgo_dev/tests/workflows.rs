@@ -220,21 +220,22 @@ jobs:
           - *crates
           - forgo_lib_yaml
 ";
-    assert!(
-        err(edit_ci_matrix(alias, Change::Add("x"))).contains("not a string"),
-        "alias"
+    assert_eq!(
+        err(edit_ci_matrix(alias, Change::Add("x"))),
+        ".github/workflows/ci.yaml: `jobs.t.strategy.matrix.project[0]`: expected a string, found an alias"
     );
     let number = "jobs:\n  t:\n    strategy:\n      matrix:\n        project: [forgo, 3]\n";
-    assert!(
-        err(edit_ci_matrix(number, Change::Add("x"))).contains("not a string"),
-        "number"
+    assert_eq!(
+        err(edit_ci_matrix(number, Change::Add("x"))),
+        ".github/workflows/ci.yaml: `jobs.t.strategy.matrix.project[1]`: expected a string, found an integer"
     );
 }
 
 #[test]
 fn invalid_yaml_is_an_error() {
     let text = "jobs:\n  t: [unclosed\n";
-    assert!(err(edit_ci_matrix(text, Change::Add("x"))).starts_with(".github/workflows/ci.yaml: "));
+    let e = err(edit_ci_matrix(text, Change::Add("x")));
+    assert!(e.starts_with(".github/workflows/ci.yaml:3:1: "), "{e}");
 }
 
 const RELEASE: &str = "\

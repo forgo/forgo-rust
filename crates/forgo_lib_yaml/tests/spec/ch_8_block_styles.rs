@@ -15,7 +15,7 @@
 use crate::common;
 
 use common::Fixture;
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::{Document, ErrorKind};
 
 // ============================================================================
 // 8.1 Block Scalar Styles
@@ -55,7 +55,7 @@ fn ch_8_1_1_1_02_indent_indicator_filters_lines() {
     .run();
     // A less indented line ends the scalar; the leftover is an error.
     assert!(
-        forgo_lib_yaml::Doc::from_str("|3\n   acceptable\n    also acceptable\n  too little\n")
+        forgo_lib_yaml::Document::parse("|3\n   acceptable\n    also acceptable\n  too little\n")
             .is_err()
     );
 }
@@ -73,9 +73,9 @@ fn ch_8_1_1_1_03_no_indicator_uses_min_indent() {
 
 #[test]
 fn ch_8_1_1_1_04_indent_indicator_zero_invalid() {
-    Fixture::new("8.1.1.1", 4, "Indent indicator 0 is invalid", "|0\n  foo\n")
-        .expect_error("Parse")
-        .run();
+    // Indent indicator 0 is invalid
+    let err = Document::parse("|0\n  foo\n").unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Syntax, "{err}");
 }
 
 // 8.1.1.2 Block Chomping Indicator
@@ -340,8 +340,8 @@ fn ch_8_2_2_07_block_mapping_very_long_key() {
     let yaml = format!("{}: value\n", long_key);
 
     // Parse and verify it works
-    let doc = Doc::from_str(&yaml).expect("Should parse very long key");
-    let output = doc.to_string().expect("Should emit");
+    let doc = Document::parse(&yaml).expect("Should parse very long key");
+    let output = doc.to_string();
 
     // Verify the key is preserved
     assert!(output.len() > 500, "Output should contain the long key");

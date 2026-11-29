@@ -13,13 +13,13 @@
 //! `spec/ch_6_structural.rs` cover basic tag syntax; these tests
 //! validate complete tag system behavior including directives.
 
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::Stream;
 
 #[test]
 fn simple_short_and_verbatim_tags_parse_and_emit() {
     let s = "%YAML 1.2\n%TAG !e! tag:example.com,2000:app/\n---\n- !e!thing 1\n- !!str foo\n- !<tag:example.com,2000:app/other> bar\n";
-    let docs = Doc::from_stream(s).unwrap();
-    let out = Doc::to_stream_string(&docs).unwrap();
+    let docs = Stream::parse(s).unwrap();
+    let out = docs.to_string();
     assert!(out.contains("!e!thing"));
     assert!(out.contains("!!str"));
     assert!(out.contains("!<tag:example.com,2000:app/other>"));

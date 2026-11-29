@@ -6,7 +6,7 @@
 //! - writing the untouched documents gives the input back, byte for byte;
 //! - after an edit (a scalar gets a new value) the output reads back as
 //!   the edited documents;
-//! - rendering them (`Doc::reformat`) gives YAML that parses back to equal
+//! - rendering them (`Document::reformat`) gives YAML that parses back to equal
 //!   documents: same content, comments, styles and spellings.
 //!
 //! Skips quietly when the suite data is missing (see yaml_test_suite.rs).
@@ -55,7 +55,7 @@ fn inputs() -> Vec<(String, String)> {
 /// description, if any.
 fn check(input: &str) -> Option<String> {
     let mut ok = true;
-    for r in forgo_lib_yaml::events(input) {
+    for r in forgo_lib_yaml::syntax::events(input) {
         if r.is_err() {
             ok = false;
             break;
@@ -63,7 +63,7 @@ fn check(input: &str) -> Option<String> {
     }
     if !ok {
         // The composer must agree that the input is invalid.
-        return forgo_lib_yaml::Doc::from_stream(input)
+        return forgo_lib_yaml::Stream::parse(input)
             .ok()
             .map(|_| "events rejected the input but the composer accepted it".to_string());
     }
@@ -72,17 +72,16 @@ fn check(input: &str) -> Option<String> {
         Ok(gaps) => return Some(format!("uncovered content {gaps:?}")),
         Err(e) => return Some(format!("events accepted but scanner failed: {e}")),
     }
-    let docs = match forgo_lib_yaml::Doc::from_stream(input) {
+    let docs = match forgo_lib_yaml::Stream::parse(input) {
         Ok(d) => d,
         // An alias to an undefined anchor is a composition error only.
-        Err(e) if e.to_string().contains("alias") => return None,
+        Err(e) if e.kind() == forgo_lib_yaml::ErrorKind::Alias => return None,
         Err(e) => return Some(format!("events accepted but composing failed: {e}")),
     };
     // Untouched documents write back as their source, byte for byte.
-    match forgo_lib_yaml::Doc::to_stream_string(&docs) {
-        Ok(s) if s == input => {}
-        Ok(s) => return Some(format!("source not kept: wrote {s:?}")),
-        Err(e) => return Some(format!("emit failed: {e}")),
+    let kept = docs.to_string();
+    if kept != input {
+        return Some(format!("source not kept: wrote {kept:?}"));
     }
     // An edit: give the last plain or quoted scalar a new value. The
     // output (spliced into the source) must read back as the edited
@@ -94,13 +93,11 @@ fn check(input: &str) -> Option<String> {
         .find(|d| has_quotable_scalar(d.root()))
     {
         edit_last_scalar(d.root_mut());
-        match forgo_lib_yaml::Doc::to_stream_string(&edited) {
-            Ok(out) => match forgo_lib_yaml::Doc::from_stream(&out) {
-                Ok(back) if back == edited => {}
-                Ok(_) => return Some(format!("edit reads back differently: wrote {out:?}")),
-                Err(e) => return Some(format!("edited output doesn't parse ({e}): {out:?}")),
-            },
-            Err(e) => return Some(format!("emit after edit failed: {e}")),
+        let out = edited.to_string();
+        match forgo_lib_yaml::Stream::parse(&out) {
+            Ok(back) if back == edited => {}
+            Ok(_) => return Some(format!("edit reads back differently: wrote {out:?}")),
+            Err(e) => return Some(format!("edited output doesn't parse ({e}): {out:?}")),
         }
     }
     // The emitter itself: rewrite everything.
@@ -108,11 +105,8 @@ fn check(input: &str) -> Option<String> {
     for d in &mut docs {
         d.reformat();
     }
-    let emitted = match forgo_lib_yaml::Doc::to_stream_string(&docs) {
-        Ok(s) => s,
-        Err(e) => return Some(format!("emit failed: {e}")),
-    };
-    let again = match forgo_lib_yaml::Doc::from_stream(&emitted) {
+    let emitted = docs.to_string();
+    let again = match forgo_lib_yaml::Stream::parse(&emitted) {
         Ok(d) => d,
         Err(e) => return Some(format!("emitted output doesn't parse ({e}): {emitted:?}")),
     };
@@ -120,13 +114,13 @@ fn check(input: &str) -> Option<String> {
         return Some(format!("round trip changed content; emitted {emitted:?}"));
     }
     // A placeholder without comments (whitespace-only input) carries nothing.
-    let bare = |d: &forgo_lib_yaml::Doc| d.is_placeholder() && d.footer_comments().is_empty();
+    let bare = |d: &forgo_lib_yaml::Document| d.is_placeholder() && d.footer_comments().is_empty();
     let (docs, again): (Vec<_>, Vec<_>) = (
         docs.into_iter().filter(|d| !bare(d)).collect(),
         again.into_iter().filter(|d| !bare(d)).collect(),
     );
     if again != docs {
-        let strip = |d: &[forgo_lib_yaml::Doc]| -> Vec<String> {
+        let strip = |d: &[forgo_lib_yaml::Document]| -> Vec<String> {
             let text = format!("{d:#?}");
             let mut out = Vec::new();
             let mut depth = 0usize;
@@ -173,18 +167,18 @@ fn check(input: &str) -> Option<String> {
 /// A plain or quoted scalar that can take the value `edited` in its style.
 fn quotable(e: &forgo_lib_yaml::Elem) -> bool {
     use forgo_lib_yaml::{Node, Style};
-    matches!(e.node, Node::Scalar(_))
+    matches!(e.node(), Node::Scalar(_))
         && matches!(
-            e.meta.style,
+            e.meta().style(),
             Some(Style::Plain | Style::SingleQuoted | Style::DoubleQuoted)
         )
-        && e.meta.tag.is_none()
+        && e.meta().tag().is_none()
 }
 
 fn has_quotable_scalar(e: &forgo_lib_yaml::Elem) -> bool {
     use forgo_lib_yaml::Node;
     quotable(e)
-        || match &e.node {
+        || match &e.node() {
             Node::Map(m) => m.iter().any(|(_, v)| has_quotable_scalar(v)),
             Node::Seq(s) => s.iter().any(has_quotable_scalar),
             _ => false,
@@ -194,7 +188,7 @@ fn has_quotable_scalar(e: &forgo_lib_yaml::Elem) -> bool {
 /// Set the last quotable scalar (in document order, values only) to `edited`.
 fn edit_last_scalar(e: &mut forgo_lib_yaml::Elem) -> bool {
     use forgo_lib_yaml::{Node, Scalar};
-    let done = match &mut e.node {
+    let done = match e.node_mut() {
         Node::Map(m) => m.iter_mut().rev().any(|(_, v)| edit_last_scalar(v)),
         Node::Seq(s) => s.iter_mut().rev().any(edit_last_scalar),
         _ => false,
@@ -202,8 +196,8 @@ fn edit_last_scalar(e: &mut forgo_lib_yaml::Elem) -> bool {
     if done || !quotable(e) {
         return done;
     }
-    e.node = Node::Scalar(Scalar::Str("edited".into()));
-    e.meta.spelling = None;
+    *e.node_mut() = Node::Scalar(Scalar::Str("edited".into()));
+    e.meta_mut().set_spelling(None);
     true
 }
 
@@ -318,21 +312,21 @@ fn mutated_suite_inputs_never_panic() {
 fn deep_nesting_is_an_error_not_a_crash() {
     // The event parser handles any depth; composing stops at the limit.
     let deep = format!("{}{}", "[".repeat(100_000), "]".repeat(100_000));
-    assert_eq!(forgo_lib_yaml::events(&deep).count(), 200_004);
-    let err = forgo_lib_yaml::Doc::from_str(&deep)
+    assert_eq!(forgo_lib_yaml::syntax::events(&deep).count(), 200_004);
+    let err = forgo_lib_yaml::Document::parse(&deep)
         .unwrap_err()
         .to_string();
     assert!(err.contains("nested more than 512"), "{err}");
     let block: String = (0..2000)
         .map(|i| format!("{}a:\n", "  ".repeat(i)))
         .collect();
-    assert!(forgo_lib_yaml::Doc::from_str(&block).is_err());
+    assert!(forgo_lib_yaml::Document::parse(&block).is_err());
 
     // At the limit, parse, emit, clone, compare and drop all work.
     let ok = format!("{}{}", "[".repeat(512), "]".repeat(512));
-    let d = forgo_lib_yaml::Doc::from_str(&ok).unwrap();
-    let out = d.to_string().unwrap();
-    assert_eq!(forgo_lib_yaml::Doc::from_str(&out).unwrap(), d.clone());
+    let d = forgo_lib_yaml::Document::parse(&ok).unwrap();
+    let out = d.to_string();
+    assert_eq!(forgo_lib_yaml::Document::parse(&out).unwrap(), d.clone());
     let opts = forgo_lib_yaml::ParseOptions::default().with_max_depth(10);
-    assert!(forgo_lib_yaml::Doc::from_str_with(&ok, &opts).is_err());
+    assert!(forgo_lib_yaml::Document::parse_with(&ok, &opts).is_err());
 }

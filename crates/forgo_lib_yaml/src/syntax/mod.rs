@@ -15,7 +15,7 @@ pub use event::{BlockHeader, Chomping, Event, Mark, ScalarStyle, Span, Tag};
 pub use parser::Events;
 pub use scanner::Comment;
 
-use crate::ast::Error;
+use crate::error::Error;
 
 /// Parse a YAML stream into events.
 pub fn events(input: &str) -> Events<'_> {

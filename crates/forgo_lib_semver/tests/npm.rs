@@ -16,7 +16,7 @@
 
 use forgo_lib_semver::Version;
 use forgo_lib_semver::npm::{self, CoerceOptions, IdentifierBase, NpmOptions};
-use forgo_lib_yaml::{Doc, Elem, Node, Scalar};
+use forgo_lib_yaml::{Document, Elem, Node, Scalar};
 use std::cmp::Ordering;
 use std::path::Path;
 
@@ -451,7 +451,7 @@ fn data() -> Option<String> {
 #[test]
 fn npm_matches_node_semver() {
     let Some(text) = data() else { return };
-    let doc = Doc::from_str(&text).expect("calls.json is JSON");
+    let doc = Document::parse(&text).expect("calls.json is JSON");
     let root = J::of(doc.root());
 
     // 1. Every recorded call.

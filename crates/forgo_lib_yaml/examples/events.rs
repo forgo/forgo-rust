@@ -30,7 +30,7 @@ fn main() {
         eprintln!("{e}");
         std::process::exit(1);
     });
-    for r in forgo_lib_yaml::events(&text) {
+    for r in forgo_lib_yaml::syntax::events(&text) {
         match r {
             Ok((ev, _)) => println!("{}", to_test_event(&ev)),
             Err(e) => {

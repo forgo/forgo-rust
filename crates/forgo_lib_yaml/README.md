@@ -1,6 +1,7 @@
 # forgo_lib_yaml
 
-A YAML 1.2.2 parser, emitter and editor for Rust. No dependencies, no
+YAML 1.2.2 for Rust: read documents by path, edit them in place keeping
+every comment, build them in code, and write them. No dependencies, no
 `unsafe`.
 
 - **Complete.** Passes all 402 cases of the official
@@ -10,15 +11,59 @@ A YAML 1.2.2 parser, emitter and editor for Rust. No dependencies, no
 - **Edits keep the file.** Untouched documents write back byte for byte,
   and an edit rewrites only what changed. Comments, blank lines,
   indentation and quoting everywhere else stay as they were.
-- **Fast.** The fastest Rust YAML loader on every input tested, with the
-  fewest allocations ([How it compares](#how-it-compares)).
+- **Fast.** The fastest Rust YAML loader on every input tested
+  ([How it compares](#how-it-compares)).
+- **Errors say what and where:** a kind, a message, and a line and
+  column, or the path of the value.
 
-## Edit a file
+## Read
 
 ```rust
-use forgo_lib_yaml::{Doc, Elem, Node};
+use forgo_lib_yaml::Document;
 
-let mut doc = Doc::from_str("\
+let doc = Document::parse("\
+name: checkout
+version: 1.10
+replicas: 3
+ports: [8080, 8443]
+labels:
+  team: payments
+")?;
+
+// Values by path: dotted keys, with [N] for an item.
+assert_eq!(doc.get("labels.team").and_then(|v| v.as_str()), Some("payments"));
+assert_eq!(doc.get("ports[1]").and_then(|v| v.as_i64()), Some(8443));
+
+// Read straight into Rust types; `Option` for what may be missing.
+let replicas: u32 = doc.get_as("replicas")?;
+let ports: Vec<u16> = doc.get_as("ports")?;
+let debug: Option<bool> = doc.get_as("debug")?;
+assert_eq!((replicas, ports, debug), (3, vec![8080, 8443], None));
+
+// A plain scalar reads as a string as it was written: `1.10`, not 1.1.
+assert_eq!(doc.get_as::<&str>("version")?, "1.10");
+# Ok::<(), forgo_lib_yaml::Error>(())
+```
+
+- A path is a string (`spec.replicas`, `steps[0].uses`, `jobs.*.runs-on`,
+  `env."my.key"`), keys as they are with no syntax (`["metadata",
+  "labels"]`), or a `Path` built in code. The syntax is
+  forgo_lib_toml's.
+- `*` matches every value of a mapping or item of a sequence;
+  `select` gives every match with its path.
+- Plain scalars are typed by the YAML 1.2 core schema (`0x1F` is an
+  integer, `True` a boolean, `~` a null). Quoted and block scalars are
+  always strings, and tags such as `!!str` override.
+- A key repeated in a mapping reads as its last entry;
+  `Document::check_unique_keys` enforces the spec's uniqueness rule when
+  you want it.
+
+## Edit
+
+```rust
+use forgo_lib_yaml::{Document, Elem};
+
+let mut doc = Document::parse("\
 image: nginx:1.27    # pinned
 replicas: 2
 
@@ -26,71 +71,81 @@ env:
   - MODE=production
 ")?;
 
-doc.visit_values_mut(&["image"], |v| {
-    *v.node_mut() = Node::string("nginx:1.28");
-    true
-});
-doc.visit_sequences_mut(&["env"], |env| {
-    env.push(Elem::string("LOG=info"));
-    true
-});
+doc.set("image", "nginx:1.28")?;
+doc.edit_array("env", |env| env.push(Elem::from("LOG=info")))?;
+doc.set("resources.limits.memory", "512Mi")?;
 
-// Only the changed value and the new item differ from the input.
-assert_eq!(doc.to_string()?, "\
+// Only the changed value and the new lines differ from the input.
+assert_eq!(doc.to_string(), "\
 image: nginx:1.28    # pinned
 replicas: 2
 
 env:
   - MODE=production
   - LOG=info
+resources:
+  limits:
+    memory: 512Mi
 ");
 # Ok::<(), forgo_lib_yaml::Error>(())
 ```
 
-- Paths take `*` to match every entry at a level.
-- `edit_file_in_place` updates the lists at a path in every document of
-  a file, sorted and deduplicated, in one call.
-- `Doc::from_stream` and `Doc::to_stream_string` handle multi-document
-  files.
-- `Doc::to_string_preserving` and `Doc::to_stream_string_preserving`
-  return an error rather than re-render a document whose layout an edit
-  can't keep, for tools that must never reformat a file.
-  `try_normalize_string_list` likewise refuses a list with items that
-  aren't strings, rather than converting them.
+- `set` replaces a value (keeping its comments, anchor and quoting) or
+  adds it, making the mappings on the way; `insert` only adds;
+  `remove` takes an entry out with the comments above it.
+- `edit_array` changes a sequence as a list; `edit_string_set` keeps one
+  sorted and without duplicates.
+- With a wildcard, an edit changes every match, or none if one fails:
+  `doc.set("jobs.*.runs-on", "ubuntu-24.04")`.
+- `get_mut` and `select_mut` hand out the elements to change in place.
+- A failed edit changes nothing.
 
-## Read values
+`edit_file_in_place` reads a file, runs your edits and writes it back
+only if it changed: atomically (a temporary file renamed over it), with
+its permissions. It refuses an edit that can't keep the file's layout
+rather than reformat the file.
 
-Plain scalars are typed by the YAML 1.2 core schema. Quoted and block
-scalars are always strings, and tags such as `!!str` override.
+```rust,no_run
+use forgo_lib_yaml::edit_file_in_place;
 
-```rust
-use forgo_lib_yaml::{Doc, Node, Scalar};
-
-let doc = Doc::from_str("port: 0x1F90\nratio: .5\nenabled: True\nname: '8080'\nempty:\n")?;
-let map = doc.root().node().as_map().unwrap();
-assert_eq!(map[0].1.node().as_i64(), Some(8080));
-assert_eq!(map[1].1.node().as_f64(), Some(0.5));
-assert_eq!(map[2].1.node().as_bool(), Some(true));
-assert_eq!(map[3].1.node().as_str(), Some("8080"));
-assert!(matches!(map[4].1.node(), Node::Scalar(Scalar::Null)));
+edit_file_in_place(".github/workflows/ci.yaml", |doc| {
+    doc.set("jobs.*.runs-on", "ubuntu-24.04")
+})?;
 # Ok::<(), forgo_lib_yaml::Error>(())
 ```
 
-Duplicate keys are kept in order, and lookups use the last one.
-`Doc::check_unique_keys()` enforces the spec's uniqueness rule when you
-want it.
+## Streams
 
-## Build YAML in code
+A file of several documents (separated by `---`) is a `Stream`.
+`Document::parse` refuses one, so a multi-document file is never read,
+edited and written back as just its first document.
 
 ```rust
-use forgo_lib_yaml::{Doc, Elem, MapKey, Node};
+use forgo_lib_yaml::Stream;
 
-let root = Elem::new(Node::Map(vec![
-    (MapKey::from("name"), Elem::string("demo")),
-    (MapKey::from("ports"), Elem::new(Node::Seq(vec![Elem::number(80), Elem::number(443)]))),
-    (MapKey::from("motd"), Elem::string("Hello,\nworld!\n").with_comment("shown at login")),
-]));
-assert_eq!(Doc::new(root).to_string()?, "\
+let mut stream = Stream::parse("kind: Deployment\nreplicas: 2\n---\nkind: Service\n")?;
+for doc in stream.iter_mut() {
+    if doc.get_as::<&str>("kind")? == "Deployment" {
+        doc.set("replicas", 3)?;
+    }
+}
+assert_eq!(stream.to_string(), "kind: Deployment\nreplicas: 3\n---\nkind: Service\n");
+# Ok::<(), forgo_lib_yaml::Error>(())
+```
+
+Documents that don't change are written back byte for byte.
+`edit_stream_in_place` edits a multi-document file in place.
+
+## Write
+
+```rust
+use forgo_lib_yaml::{Document, Elem, Mapping};
+
+let mut root = Mapping::new();
+root.set("name", "demo");
+root.set("ports", Elem::from_iter([80, 443]));
+root.set("motd", Elem::from("Hello,\nworld!\n").with_trailing_comment("shown at login"));
+assert_eq!(Document::new(root).to_string(), "\
 name: demo
 ports:
   - 80
@@ -99,20 +154,38 @@ motd: | # shown at login
   Hello,
   world!
 ");
-# Ok::<(), forgo_lib_yaml::Error>(())
 ```
 
-The emitter quotes a string only when it has to, and picks a block
-scalar for multi-line text. `Elem::with_style` asks for a specific style.
+The emitter quotes a string only when it has to (`"true"`, `"1.10"`),
+picks a block scalar for multi-line text, and writes floats so they read
+back as the same float (`1.0`, `.inf`). `with_style`, `prefer_flow` and
+`prefer_quoted` ask for a specific style; `with_anchor`, `with_tag` and
+the comment builders add the rest.
 
-## Stream events
+| Part of the document | Written as |
+|---|---|
+| untouched document | its source text, byte for byte |
+| unchanged entry | its source text, with comments and blank lines |
+| changed scalar | new text in place; the rest of the line stays |
+| new or rewritten entry | in the file's indentation style |
+| emptied block list or mapping | `[]` or `{}` in its place |
+| built in code, or `reformat()` | the emitter's layout |
 
-`events` parses without building a tree, with the source span of each
-event. Values borrow from the input unless escapes or folding change
+The emitter indents by two spaces, writes `- key: value` items compactly
+and keeps each node's comments, quoting, block style, anchors, tags and
+spellings (`~`, `True`, `0x1F`). Every edit is checked: the output is
+parsed again and must equal the edited document, or the whole document
+is rendered instead. `to_string_preserving` returns an error instead,
+for tools that must never reformat a file.
+
+## Events
+
+`syntax::events` parses without building a tree, with the source span of
+each event. Values borrow from the input unless escapes or folding change
 them.
 
 ```rust
-use forgo_lib_yaml::{events, Event};
+use forgo_lib_yaml::syntax::{events, Event};
 
 let mut scalars = Vec::new();
 for item in events("a: [1, 'two']\n") {
@@ -125,42 +198,37 @@ assert_eq!(scalars, [("a".to_string(), 0), ("1".into(), 4), ("two".into(), 7)]);
 # Ok::<(), forgo_lib_yaml::Error>(())
 ```
 
-`Events::comments` gives the comments. `syntax::test_event::to_test_event`
-prints events in the yaml-test-suite notation (`cargo run --example
-events -- file.yaml`).
+`Events::comments` gives the comments. `cargo run --example events --
+file.yaml` prints the events in the yaml-test-suite notation.
 
-## Errors, encodings and limits
+## Errors
 
 ```rust
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::{Document, ErrorKind};
 
-let err = Doc::from_str("a: b: c\n").unwrap_err();
-assert_eq!(err.to_string(), "Parse error at 1:5: mapping values are not allowed here");
+let err = Document::parse("a: b: c\n").unwrap_err();
+assert_eq!(err.kind(), ErrorKind::Syntax);
+assert_eq!((err.line(), err.column()), (Some(1), Some(5)));
+assert_eq!(err.to_string(), "mapping values are not allowed here at line 1, column 5");
+
+let doc = Document::parse("replicas: three\n")?;
+let err = doc.get_as::<u32>("replicas").unwrap_err();
+assert_eq!(err.to_string(), "`replicas`: expected an integer, found a string");
+# Ok::<(), forgo_lib_yaml::Error>(())
 ```
 
-- Errors carry a 1-based line and column.
-- `Doc::from_slice` and `events_from_bytes` read UTF-8, UTF-16 or
-  UTF-32, with or without a byte order mark (spec §5.2).
-- `ParseOptions::max_depth` (512 by default; set it with
-  `ParseOptions::default().with_max_depth(n)`) turns hostile nesting into
-  an error instead of a stack overflow.
+One `Error` type for everything: a kind (`ErrorKind`), a message, and
+where: the line and column in the text, the path of the value, and the
+file (`Document::read` remembers it, so later errors name it too).
 
-## How output is written
+## Limits
 
-| Part of the document | Written as |
-|---|---|
-| untouched document | its source text, byte for byte |
-| unchanged entry | its source text, with comments and blank lines |
-| changed scalar | new text in place; the rest of the line stays |
-| new or rewritten entry | in the file's indentation style |
-| emptied block list or mapping | `[]` or `{}` in its place |
-| built in code, or `reformat()` | the emitter's layout (below) |
-
-The emitter indents by two spaces, writes `- key: value` items compactly
-and keeps each node's comments, quoting, block style, anchors, tags and
-spellings (`~`, `True`, `0x1F`). Every edit is checked: the output is
-parsed again and must equal the edited document, or the whole document
-is rendered instead (the `*_preserving` methods return an error).
+- `Document::from_slice` and `syntax::events_from_bytes` read UTF-8,
+  UTF-16 or UTF-32, with or without a byte order mark (spec §5.2).
+- `ParseOptions::with_max_depth(n)` (512 by default) turns hostile
+  nesting into an error instead of a stack overflow.
+- Every type is `Send` and `Sync`: a parsed document can be read from
+  many threads at once.
 
 ## How it compares
 

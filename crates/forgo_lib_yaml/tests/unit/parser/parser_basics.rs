@@ -12,10 +12,10 @@
 //! tests which validate compliance, these tests validate internal correctness
 //! and error handling.
 
-use forgo_lib_yaml::{Doc, Elem, Error, Node, Scalar};
+use forgo_lib_yaml::{Document, Elem, ErrorKind, Node, Scalar, Stream};
 
-fn doc(s: &str) -> Doc {
-    Doc::from_str(s).expect("parse")
+fn doc(s: &str) -> Document {
+    Document::parse(s).expect("parse")
 }
 
 #[test]
@@ -125,9 +125,10 @@ fn typed_scalars_in_map() {
 }
 
 fn assert_parse_err(input: &str, needle: &str) {
-    match Doc::from_str(input) {
+    match Document::parse(input) {
         Ok(_) => panic!("expected parse error containing {needle:?}, but parsing succeeded"),
-        Err(Error::Syntax { msg, .. }) | Err(Error::Parse(msg)) => {
+        Err(e) if e.kind() == ErrorKind::Syntax => {
+            let msg = e.message();
             assert!(
                 msg.contains(needle),
                 "expected parse error to contain {needle:?}, got: {msg:?}"
@@ -141,7 +142,7 @@ fn assert_parse_err(input: &str, needle: &str) {
 fn accept_yaml_version_1_1() {
     // Per YAML spec Example 6.14, we should accept YAML 1.1/1.3 and attempt to parse
     let s = "%YAML 1.1\n---\na: 1\n";
-    let result = Doc::from_str(s);
+    let result = Document::parse(s);
     assert!(
         result.is_ok(),
         "Should accept YAML 1.1 and parse with 1.2 rules"
@@ -152,7 +153,7 @@ fn accept_yaml_version_1_1() {
 fn accept_yaml_version_1_3() {
     // Per YAML spec Example 6.14, we should accept YAML 1.3 and attempt to parse
     let s = "%YAML 1.3\n---\na: 1\n";
-    let result = Doc::from_str(s);
+    let result = Document::parse(s);
     assert!(
         result.is_ok(),
         "Should accept YAML 1.3 and parse with 1.2 rules"
@@ -178,7 +179,7 @@ fn tag_directive_before_docstart_is_ok() {
 ---
 !foo!bar baz
 ";
-    let d = Doc::from_str(s).expect("parse");
+    let d = Document::parse(s).expect("parse");
     assert!(d.explicit_start());
     assert_eq!(d.yaml_version(), None);
     assert_eq!(d.tag_handles().len(), 1);
@@ -196,7 +197,7 @@ a:
 ---  # next doc
 c: 2
 ";
-    let docs = Doc::from_stream(s).expect("parse stream");
+    let docs = Stream::parse(s).expect("parse stream");
     assert_eq!(docs.len(), 2);
 
     assert!(!docs[0].explicit_start()); // first doc began implicitly
@@ -226,12 +227,15 @@ a:
 
     // An indented `---` is a plain scalar, not a document marker; here it
     // is an implicit key without `:`, which is an error.
-    match forgo_lib_yaml::Doc::from_str(s) {
+    match forgo_lib_yaml::Document::parse(s) {
         Ok(doc) => {
-            let emitted = doc.to_string().unwrap_or_else(|_| "<emit error>".into());
+            let emitted = doc.to_string();
             panic!("expected a parse error, but parsing succeeded.\n\nEmitted:\n{emitted}\n");
         }
-        Err(e) => assert!(e.to_string().starts_with("Parse error at 3:3"), "{e}"),
+        Err(e) => {
+            assert_eq!(e.kind(), ErrorKind::Syntax, "{e}");
+            assert_eq!((e.line(), e.column()), (Some(3), Some(3)), "{e}");
+        }
     }
 }
 
@@ -245,7 +249,7 @@ a: 1
 ---  # second
 b: 2
 ";
-    let docs = Doc::from_stream(s).expect("parse stream");
+    let docs = Stream::parse(s).expect("parse stream");
     assert_eq!(docs.len(), 2);
     assert!(!docs[0].explicit_start());
     assert!(docs[0].explicit_end());
@@ -256,8 +260,8 @@ b: 2
 fn inline_array_with_explicit_sign_numbers_is_parsed_and_roundtrips_signs() {
     // Ensures + / - signs are glued correctly in inline context and kept as numbers.
     let s = "[+5, -3, 0]\n";
-    let d = Doc::from_str(s).expect("parse");
-    let out = d.to_string().expect("emit");
+    let d = Document::parse(s).expect("parse");
+    let out = d.to_string();
     // Be tolerant about whitespace, but signs should still be present.
     assert!(out.contains("+5"), "emitted text missing +5: {out:?}");
     assert!(out.contains("-3"), "emitted text missing -3: {out:?}");
@@ -273,7 +277,7 @@ fn directives_separated_by_blank_lines_are_accepted() {
 ---
 key: val
 ";
-    let d = Doc::from_str(s).expect("parse");
+    let d = Document::parse(s).expect("parse");
     assert_eq!(d.yaml_version(), Some((1, 2)));
     assert_eq!(d.tag_handles().len(), 1);
     assert!(d.explicit_start());
@@ -282,7 +286,7 @@ key: val
 fn dump_tokens(input: &str) -> String {
     use forgo_lib_yaml::syntax::test_event::to_test_event;
     let mut s = String::new();
-    for (i, r) in forgo_lib_yaml::events(input).enumerate() {
+    for (i, r) in forgo_lib_yaml::syntax::events(input).enumerate() {
         match r {
             Ok((ev, _)) => s.push_str(&format!("{i:02}: {}\n", to_test_event(&ev))),
             Err(e) => {

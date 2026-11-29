@@ -15,7 +15,7 @@
 use crate::common;
 
 use common::Fixture;
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::Document;
 
 // ============================================================================
 // 7.1 Alias Nodes
@@ -447,11 +447,11 @@ fn ch_7_6_04_complex_flow_structure() {
 #[test]
 fn ch_7_7_1_01_missing_comma_in_sequence() {
     // `[a b c]` is one plain scalar "a b c"; separate nodes need commas.
-    let one = Doc::from_str("[a b c]\n").unwrap();
+    let one = Document::parse("[a b c]\n").unwrap();
     assert_eq!(one.root().node().as_seq().unwrap().len(), 1);
     for input in ["[\"a\" \"b\"]\n", "[{a: 1} {b: 2}]\n", "[[a] b]\n"] {
         assert!(
-            Doc::from_str(input).is_err(),
+            Document::parse(input).is_err(),
             "Flow sequence should reject missing comma between items: {input:?}"
         );
     }
@@ -462,7 +462,7 @@ fn ch_7_7_1_02_trailing_comma_in_sequence() {
     // Trailing commas ARE allowed in YAML 1.2.2 flow sequences
     // See official test suite test 5C5M and spec Example 7.15
     let input = "[a, b, c,]\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_ok(),
         "Flow sequence should allow trailing comma (YAML 1.2.2)"
@@ -472,7 +472,7 @@ fn ch_7_7_1_02_trailing_comma_in_sequence() {
 #[test]
 fn ch_7_7_1_03_missing_comma_in_mapping() {
     let input = "{a: 1 b: 2}\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_err(),
         "Flow mapping should reject missing comma between pairs"
@@ -484,7 +484,7 @@ fn ch_7_7_1_04_trailing_comma_in_mapping() {
     // Trailing commas ARE allowed in YAML 1.2.2 flow mappings
     // See official test suite test 5C5M and spec Example 7.15
     let input = "{a: 1, b: 2,}\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_ok(),
         "Flow mapping should allow trailing comma (YAML 1.2.2)"
@@ -498,7 +498,7 @@ fn ch_7_7_1_05_missing_colon_in_mapping() {
     // Example: { single line, a: b} is valid and parses as { "single line": null, "a": "b" }
     // Therefore {a 1, b: 2} should parse as { "a 1": null, "b": 2 }
     let input = "{a 1, b: 2}\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_ok(),
         "Flow mapping should allow plain scalar keys without colons (implicit null value)"
@@ -508,7 +508,7 @@ fn ch_7_7_1_05_missing_colon_in_mapping() {
 #[test]
 fn ch_7_7_1_06_missing_closing_bracket() {
     let input = "[a, b, c\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_err(),
         "Flow sequence should reject missing closing bracket"
@@ -518,7 +518,7 @@ fn ch_7_7_1_06_missing_closing_bracket() {
 #[test]
 fn ch_7_7_1_07_missing_closing_brace() {
     let input = "{a: 1, b: 2\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_err(),
         "Flow mapping should reject missing closing brace"
@@ -528,7 +528,7 @@ fn ch_7_7_1_07_missing_closing_brace() {
 #[test]
 fn ch_7_7_1_08_extra_closing_bracket() {
     let input = "[a, b, c]]\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_err(),
         "Flow sequence should reject extra closing bracket"
@@ -708,7 +708,7 @@ fn ch_7_7_4_04_deeply_nested_with_values() {
 #[test]
 fn ch_7_7_5_01_duplicate_keys_simple() {
     // Duplicates are kept like in block mappings; the opt-in check rejects them.
-    let d = Doc::from_str("{a: 1, a: 2}\n").unwrap();
+    let d = Document::parse("{a: 1, a: 2}\n").unwrap();
     assert_eq!(d.root().node().as_map().unwrap().len(), 2);
     assert!(
         d.check_unique_keys().is_err(),
@@ -718,7 +718,7 @@ fn ch_7_7_5_01_duplicate_keys_simple() {
 
 #[test]
 fn ch_7_7_5_02_duplicate_keys_different_quotes() {
-    let d = Doc::from_str("{a: 1, 'a': 2}\n").unwrap();
+    let d = Document::parse("{a: 1, 'a': 2}\n").unwrap();
     assert!(
         d.check_unique_keys().is_err(),
         "keys that differ only in quoting are duplicates"
@@ -727,7 +727,7 @@ fn ch_7_7_5_02_duplicate_keys_different_quotes() {
 
 #[test]
 fn ch_7_7_5_03_duplicate_keys_nested() {
-    let d = Doc::from_str("{outer: {a: 1, a: 2}}\n").unwrap();
+    let d = Document::parse("{outer: {a: 1, a: 2}}\n").unwrap();
     let err = d.check_unique_keys().unwrap_err().to_string();
     assert!(err.contains("`outer`"), "{err}");
 }

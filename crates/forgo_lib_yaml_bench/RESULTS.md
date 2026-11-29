@@ -96,7 +96,7 @@ forgo_lib_yaml against the best other library on each measurement: 23 wins, 4 ti
 
 | library | version | parser | events | tree |
 |---|---|---|:-:|---|
-| forgo_lib_yaml | 0.0.0 | own | ✓ | `Doc` (with comments, styles, spans) |
+| forgo_lib_yaml | 0.0.0 | own | ✓ | `Document` (with comments, styles, spans) |
 | serde_yaml | 0.9.34+deprecated | libyaml (C, transpiled) |  | `serde_yaml::Value` |
 | serde_yaml_ng | 0.10.0 | libyaml (C, transpiled) |  | `serde_yaml_ng::Value` |
 | serde_norway | 0.9.42 | libyaml (C, transpiled) |  | `serde_norway::Value` |

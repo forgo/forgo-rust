@@ -16,7 +16,7 @@ enum Expect {
 }
 
 fn run_bytes(bytes: &[u8]) -> Result<String, String> {
-    let evs = forgo_lib_yaml::events_from_bytes(bytes).map_err(|e| e.to_string())?;
+    let evs = forgo_lib_yaml::syntax::events_from_bytes(bytes).map_err(|e| e.to_string())?;
     Ok(evs
         .iter()
         .map(|(e, _)| to_test_event(e))
@@ -46,9 +46,7 @@ fn roundtrip(name: &str, input: &[u8]) -> Option<String> {
         Ok(t) => t,
         Err(e) => return Some(format!("{name}: decode failed: {e}")),
     };
-    let emitted = match forgo_lib_yaml::Doc::from_stream(&text)
-        .and_then(|docs| forgo_lib_yaml::Doc::to_stream_string(&docs))
-    {
+    let emitted = match forgo_lib_yaml::Stream::parse(&text).map(|docs| docs.to_string()) {
         Ok(out) => out,
         Err(e) => return Some(format!("{name}: compose/emit failed: {e}")),
     };
@@ -60,8 +58,8 @@ fn roundtrip(name: &str, input: &[u8]) -> Option<String> {
         ));
     }
     // Presentation: the re-parsed documents are equal, styles included.
-    let docs = forgo_lib_yaml::Doc::from_stream(&text).ok()?;
-    let again = forgo_lib_yaml::Doc::from_stream(&emitted).ok()?;
+    let docs = forgo_lib_yaml::Stream::parse(&text).ok()?;
+    let again = forgo_lib_yaml::Stream::parse(&emitted).ok()?;
     (docs != again).then(|| format!("{name}: re-parsed documents differ; emitted {emitted:?}"))
 }
 

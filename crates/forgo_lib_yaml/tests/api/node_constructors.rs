@@ -1,7 +1,7 @@
 //! Tests for Node construction helpers
 //!
 //! Covers:
-//! - Node::map(), seq(), string(), number(), boolean(), null()
+//! - Node::map(), seq(), string(), int(), float(), boolean(), null()
 
 use crate::api::*;
 use forgo_lib_yaml::{MapKey, Node, Scalar};
@@ -46,7 +46,7 @@ fn test_node_string_accepts_str_slice() {
 
 #[test]
 fn test_node_number_creates_number_scalar() {
-    let node = Node::number(42);
+    let node = Node::int(42);
     assert!(node.is_scalar());
     if let Node::Scalar(Scalar::Num { text }) = node {
         assert_eq!(text, "42");
@@ -57,25 +57,28 @@ fn test_node_number_creates_number_scalar() {
 
 #[test]
 fn test_node_number_accepts_string() {
-    let node = Node::number("2.5");
+    // Number text as written: a `Num` scalar built directly.
+    let node = Node::Scalar(Scalar::Num { text: "2.5".into() });
     assert_eq!(node.as_f64(), Some(2.5));
 }
 
 #[test]
 fn test_node_number_accepts_integer() {
-    let node = Node::number(123);
+    let node = Node::int(123);
     assert_eq!(node.as_i64(), Some(123));
 }
 
 #[test]
 fn test_node_number_accepts_float() {
-    let node = Node::number(2.5);
+    let node = Node::float(2.5);
     assert_eq!(node.as_f64(), Some(2.5));
 }
 
 #[test]
 fn test_node_number_preserves_formatting() {
-    let node = Node::number("0x42");
+    let node = Node::Scalar(Scalar::Num {
+        text: "0x42".into(),
+    });
     if let Node::Scalar(Scalar::Num { text }) = node {
         assert_eq!(text, "0x42");
     } else {
@@ -110,13 +113,13 @@ fn test_node_null_creates_null_scalar() {
 
 #[test]
 fn test_build_simple_map_with_constructors() {
-    let map_entries = vec![
+    let map_entries: Vec<(MapKey, _)> = vec![
         ("name".into(), str_elem("test-app")),
         ("version".into(), num_elem("1.0")),
         ("enabled".into(), bool_elem(true)),
     ];
 
-    let node = Node::Map(map_entries);
+    let node = Node::Map(map_entries.into());
 
     assert!(node.is_map());
     let map = node.as_map().unwrap();
@@ -165,7 +168,7 @@ fn test_nested_structure_with_constructors() {
     let outer_map: Vec<(MapKey, _)> = vec![("outer".into(), map_elem())];
 
     // This shows we need better helpers - we'll add them next!
-    let node = Node::Map(outer_map);
+    let node = Node::Map(outer_map.into());
     assert!(node.is_map());
 }
 
@@ -178,7 +181,7 @@ fn test_constructors_produce_correct_types() {
     assert!(Node::map().is_map());
     assert!(Node::seq().is_seq());
     assert!(Node::string("test").is_scalar());
-    assert!(Node::number(42).is_scalar());
+    assert!(Node::int(42).is_scalar());
     assert!(Node::boolean(true).is_scalar());
     assert!(Node::null().is_scalar());
     assert!(Node::null().is_null());
@@ -198,12 +201,12 @@ fn test_string_constructor_handles_special_chars() {
 
 #[test]
 fn test_number_constructor_handles_zero() {
-    let node = Node::number(0);
+    let node = Node::int(0);
     assert_eq!(node.as_i64(), Some(0));
 }
 
 #[test]
 fn test_number_constructor_handles_negative() {
-    let node = Node::number(-42);
+    let node = Node::int(-42);
     assert_eq!(node.as_i64(), Some(-42));
 }

@@ -139,11 +139,11 @@ rendered from them.
   byte for byte before it is timed.
 - serde-saphyr and noyalib stop at 1,024 and 1,000 documents by default
   (serde-saphyr also at depth 64). The benchmarks lift those limits.
-- Trees differ in what they keep: forgo_lib_yaml's `Doc` keeps comments,
+- Trees differ in what they keep: forgo_lib_yaml's `Document` keeps comments,
   styles and source spans, yaml-edit and noyalib's `cst` keep every byte,
   and the serde crates keep data only.
 - **emit** renders the whole tree: forgo_lib_yaml's documents are
-  `reformat`ted first, because an untouched parsed `Doc` writes its source
+  `reformat`ted first, because an untouched parsed `Document` writes its source
   text back (reported separately as write back). The lossless trees of
   yaml-edit and noyalib's `cst` always write their source back.
 

@@ -1,29 +1,28 @@
-//! A YAML 1.2.2 parser, emitter and editor that keeps your files as they
-//! are. No dependencies, no `unsafe`.
+//! YAML 1.2.2 for Rust, that keeps your files as they are.
 //!
-//! - [`Doc`] is a parsed document: read it ([`Doc::root`]), edit it
-//!   ([`Doc::root_mut`], [`Doc::visit_values_mut`] and friends) and write
-//!   it back ([`Doc::to_string`]). Untouched text stays byte for byte;
-//!   edits rewrite only what changed.
-//! - [`events`] is a streaming parser that yields [`Event`]s with source
-//!   [`Span`]s.
-//! - Values follow the YAML 1.2 core schema ([`Scalar`]); comments, styles,
-//!   anchors and tags are kept in each node's [`Meta`].
+//! - [`Document`]: parse one YAML document, read it by path
+//!   ([`Document::get`], [`Document::get_as`]), edit it
+//!   ([`Document::set`], [`Document::remove`]...) and write it back. The
+//!   text you didn't change stays byte for byte: comments, blank lines,
+//!   quoting and indentation.
+//! - [`Stream`]: every document of a multi-document file (`---`).
+//! - [`Elem`] and [`Node`]: the tree, to build YAML in code.
+//! - [`syntax`]: a streaming parser that yields events with their source
+//!   spans.
 //!
 //! ```
-//! use forgo_lib_yaml::{Doc, Node};
+//! use forgo_lib_yaml::Document;
 //!
-//! let mut doc = Doc::from_str("version: 1.4.2   # bump on release\nname: app\n")?;
-//! doc.visit_values_mut(&["version"], |v| {
-//!     *v.node_mut() = Node::string("1.5.0");
-//!     true
-//! });
-//! assert_eq!(doc.to_string()?, "version: 1.5.0   # bump on release\nname: app\n");
+//! let mut doc = Document::parse("version: 1.4.2   # bump on release\nname: app\n")?;
+//! assert_eq!(doc.get_as::<&str>("name")?, "app");
+//! doc.set("version", "1.5.0")?;
+//! assert_eq!(doc.to_string(), "version: 1.5.0   # bump on release\nname: app\n");
 //! # Ok::<(), forgo_lib_yaml::Error>(())
 //! ```
 //!
-//! Compliance (all 402 cases of the official yaml-test-suite), benchmarks
-//! and comparisons with other crates are in the
+//! No dependencies, no `unsafe`. Passes all 402 cases of the official
+//! yaml-test-suite. Compliance details, benchmarks and comparisons with
+//! other crates are in the
 //! [README](https://github.com/forgo/forgo-rust/tree/HEAD/crates/forgo_lib_yaml#readme).
 
 #![forbid(unsafe_code)]
@@ -36,28 +35,50 @@ pub struct ReadmeDoctests;
 
 mod ast;
 mod compose;
-mod editor;
+mod edit;
 mod emitter;
 mod emitter_helpers;
+mod error;
+mod path;
 mod preserve;
+mod read;
 mod schema;
+mod stream;
 pub mod syntax;
+mod typed;
 mod util;
 
-pub use ast::{Doc, Elem, Error, IntoPath, MapKey, Meta, Node, Scalar, Seg, SourceSpan, Style};
-pub use editor::{edit_file_in_place, normalize_string_list, try_normalize_string_list};
-pub use syntax::{
-    BlockHeader, Chomping, Event, Events, Mark, ScalarStyle, Span, Tag, events, events_from_bytes,
-};
+pub use ast::{Document, Elem, MapKey, Mapping, Meta, Node, Scalar, Style};
+pub use edit::{edit_file_in_place, edit_stream_in_place};
+pub use error::{Error, ErrorKind, Result};
+pub use path::{IntoPath, Path, Seg};
+pub use read::Select;
+pub use stream::Stream;
+pub use syntax::{BlockHeader, Chomping};
+pub use typed::FromValue;
 pub use util::needs_quotes;
+
+// Every type can be sent to and shared between threads: a document is
+// read from many threads at once without locks.
+const _: () = {
+    const fn send_sync<T: Send + Sync>() {}
+    send_sync::<Document>();
+    send_sync::<Stream>();
+    send_sync::<Elem>();
+    send_sync::<Error>();
+    send_sync::<Path<'static>>();
+    send_sync::<Select<'static>>();
+    send_sync::<ParseOptions>();
+    send_sync::<syntax::Events<'static>>();
+};
 
 /// Limits applied while composing documents.
 ///
 /// ```
-/// use forgo_lib_yaml::{Doc, ParseOptions};
+/// use forgo_lib_yaml::{Document, ParseOptions};
 ///
-/// let options = ParseOptions::default().with_max_depth(64);
-/// assert!(Doc::from_str_with("a: [[1]]\n", &options).is_ok());
+/// let options = ParseOptions::default().with_max_depth(1);
+/// assert!(Document::parse_with("a: [1]\n", &options).is_err());
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -81,70 +102,4 @@ impl ParseOptions {
         self.max_depth = max_depth;
         self
     }
-}
-
-// ============================================================================
-// Layer 1: Simple "Just Works" API
-// ============================================================================
-
-/// Parse the first document of a YAML stream (same as [`Doc::from_str`]).
-///
-/// # Examples
-///
-/// ```
-/// use forgo_lib_yaml::parse;
-///
-/// let doc = parse("name: test").unwrap();
-/// assert_eq!(doc.root().node().as_map().unwrap()[0].0.as_str(), Some("name"));
-/// ```
-pub fn parse(input: &str) -> Result<Doc, Error> {
-    Doc::from_str(input)
-}
-
-/// Write a document as YAML (same as [`Doc::to_string`]).
-///
-/// # Examples
-///
-/// ```
-/// use forgo_lib_yaml::{parse, stringify};
-///
-/// let doc = parse("name: test").unwrap();
-/// let yaml = stringify(&doc).unwrap();
-/// assert!(yaml.contains("name:"));
-/// ```
-pub fn stringify(doc: &Doc) -> Result<String, Error> {
-    doc.to_string()
-}
-
-/// Parse the first document of a YAML byte stream: UTF-8, UTF-16 or UTF-32,
-/// detected per YAML 1.2.2 §5.2, with or without a byte order mark (same as
-/// [`Doc::from_slice`]).
-///
-/// # Examples
-///
-/// ```
-/// use forgo_lib_yaml::parse_bytes;
-///
-/// // "a: 1" in UTF-16LE with a byte order mark
-/// let bytes: Vec<u8> = "\u{FEFF}a: 1".encode_utf16().flat_map(u16::to_le_bytes).collect();
-/// let doc = parse_bytes(&bytes).unwrap();
-/// assert_eq!(doc.root().node().as_map().unwrap()[0].1.node().as_i64(), Some(1));
-/// ```
-pub fn parse_bytes(bytes: &[u8]) -> Result<Doc, Error> {
-    Doc::from_slice(bytes)
-}
-
-/// Parse every document of a YAML stream (same as [`Doc::from_stream`]).
-///
-/// # Examples
-///
-/// ```
-/// use forgo_lib_yaml::parse_all;
-///
-/// let yaml = "---\ndoc: first\n---\ndoc: second";
-/// let docs = parse_all(yaml).unwrap();
-/// assert_eq!(docs.len(), 2);
-/// ```
-pub fn parse_all(input: &str) -> Result<Vec<Doc>, Error> {
-    Doc::from_stream(input)
 }

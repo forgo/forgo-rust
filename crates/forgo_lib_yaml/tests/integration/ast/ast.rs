@@ -11,12 +11,12 @@
 //! lexer, parser, AST, and emitter components. Unlike unit tests that test components
 //! in isolation, these validate that the system works correctly as a whole.
 
-use forgo_lib_yaml::{Doc, Node, Scalar, needs_quotes};
+use forgo_lib_yaml::{Document, Node, Scalar, needs_quotes};
 
 #[test]
 fn glued_colon_isnt_split_in_seq_item() {
-    let d = Doc::from_str("- k:v\n- x\n").unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse("- k:v\n- x\n").unwrap();
+    let out = d.to_string();
     // should remain a single scalar "k:v"
     let want = "- k:v";
     assert!(out.lines().any(|l| l == want));
@@ -25,30 +25,30 @@ fn glued_colon_isnt_split_in_seq_item() {
 #[test]
 fn anchor_and_comment_on_block_header() {
     let s = "a: &anc | # hdr\n  line\n";
-    let d = Doc::from_str(s).unwrap();
+    let d = Document::parse(s).unwrap();
 
     // --- dump parsed structure for key "a"
     {
         let root = d.root();
         eprintln!(
             "PARSED root meta: anchor={:?} style={:?} trailing={:?} leading={:?}",
-            root.meta.anchor,
-            root.meta.style,
-            root.meta.trailing_comment,
-            root.meta.leading_comments
+            root.meta().anchor(),
+            root.meta().style(),
+            root.meta().trailing_comment(),
+            root.meta().leading_comments()
         );
-        match &root.node {
+        match &root.node() {
             Node::Map(entries) => {
                 for (k, v) in entries {
                     eprintln!(
                         "ENTRY key={:?} meta: anchor={:?} style={:?} trailing={:?} leading={:?}",
                         k,
-                        v.meta.anchor,
-                        v.meta.style,
-                        v.meta.trailing_comment,
-                        v.meta.leading_comments
+                        v.meta().anchor(),
+                        v.meta().style(),
+                        v.meta().trailing_comment(),
+                        v.meta().leading_comments()
                     );
-                    match &v.node {
+                    match &v.node() {
                         Node::Scalar(Scalar::Str(body)) => {
                             eprintln!(
                                 "  SCALAR body (len={}): {:?}",
@@ -64,7 +64,7 @@ fn anchor_and_comment_on_block_header() {
         }
     }
 
-    let out = d.to_string().unwrap();
+    let out = d.to_string();
     // assert!(out.starts_with("a: &anc |"));
     // assert!(out.contains("# hdr"));
     // assert!(out.contains("\n  line\n"));
@@ -85,24 +85,24 @@ fn anchor_and_comment_on_block_header() {
 
 #[test]
 fn unicode_doesnt_break_needs_quotes() {
-    let d = Doc::from_str("k: café\n").unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse("k: café\n").unwrap();
+    let out = d.to_string();
     // café should not need quotes
     assert!(out.contains("k: café"));
 }
 
 #[test]
 fn colon_without_space_is_plain() {
-    let d = Doc::from_str("- k:v\n").unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse("- k:v\n").unwrap();
+    let out = d.to_string();
     let want = "- k:v";
     assert!(out.lines().any(|l| l == want));
 }
 
 #[test]
 fn colon_with_space_requires_quotes() {
-    let d = Doc::from_str("- \"k: v\"\n").unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse("- \"k: v\"\n").unwrap();
+    let out = d.to_string();
     // Emission may choose single or double quotes; just assert it's quoted.
     let line = out
         .lines()
@@ -113,22 +113,22 @@ fn colon_with_space_requires_quotes() {
 
 #[test]
 fn unicode_plain_is_ok() {
-    let d = Doc::from_str("k: café\n").unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse("k: café\n").unwrap();
+    let out = d.to_string();
     assert!(out.contains("k: café"));
 }
 
 #[test]
 fn leading_space_forces_quotes() {
-    let d = Doc::from_str("k: \" leading\"\n").unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse("k: \" leading\"\n").unwrap();
+    let out = d.to_string();
     assert!(out.contains("k: \" leading\"") || out.contains("k: ' leading'"));
 }
 
 #[test]
 fn inline_comment_hazard_forces_quotes() {
-    let d = Doc::from_str("k: \"x # not a comment\"\n").unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse("k: \"x # not a comment\"\n").unwrap();
+    let out = d.to_string();
     assert!(out.contains("\"x # not a comment\"") || out.contains("'x # not a comment'"));
 }
 
@@ -141,8 +141,8 @@ fn needs_quotes_colon_rules() {
 
 #[test]
 fn debug_emit_kv_glued() {
-    let d = forgo_lib_yaml::Doc::from_str("- k:v\n- x\n").unwrap();
-    let out = d.to_string().unwrap();
+    let d = forgo_lib_yaml::Document::parse("- k:v\n- x\n").unwrap();
+    let out = d.to_string();
     eprintln!("EMITTED:\n{out:?}\n");
     let want = "- k:v";
     assert!(out.lines().any(|l| l == want));

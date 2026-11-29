@@ -1,4 +1,4 @@
-//! Composer: parse events → documents (`Doc`), with comments attached.
+//! Composer: parse events → documents (`Document`), with comments attached.
 //!
 //! Comment placement (comments are scanned on the side and merged here by
 //! position):
@@ -19,24 +19,25 @@
 //! anchored scalars, aliases, collections) becomes `MapKey::Complex`.
 //! Duplicate keys are kept in order (lookups use the last one).
 
-use crate::ast::{Doc, Elem, Error, MapKey, Meta, Node, Scalar, SourceSpan, Style};
+use crate::ast::{Document, Elem, MapKey, Meta, Node, Scalar, SourceSpan, Style};
+use crate::error::Error;
 use crate::schema;
 use crate::syntax::{self, Comment, Event, Mark, ScalarStyle, Span, Tag};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
 
-/// Compose every document in `input`. A non-empty stream without documents
-/// gives one placeholder document that keeps its text and comments.
-pub(crate) fn compose_stream(input: &str) -> Result<Vec<Doc>, Error> {
+#[cfg(test)]
+fn compose_stream(input: &str) -> Result<Vec<Document>, Error> {
     compose_stream_with(input, &crate::ParseOptions::default())
 }
 
-/// [`compose_stream`] with explicit limits.
+/// Compose every document in `input`. A non-empty stream without documents
+/// gives one placeholder document that keeps its text and comments.
 pub(crate) fn compose_stream_with(
     input: &str,
     options: &crate::ParseOptions,
-) -> Result<Vec<Doc>, Error> {
+) -> Result<Vec<Document>, Error> {
     let mut docs = compose(input, options, true)?;
     if input.is_empty() {
         docs.clear();
@@ -44,10 +45,22 @@ pub(crate) fn compose_stream_with(
     Ok(docs)
 }
 
-/// Compose the first document, or a placeholder (null root, keeping the
-/// comments) when the stream has none.
-pub(crate) fn compose_first(input: &str, options: &crate::ParseOptions) -> Result<Doc, Error> {
-    Ok(compose(input, options, true)?.swap_remove(0))
+/// Compose the one document of `input`, or a placeholder (null root,
+/// keeping the comments) when it has none; more than one is an error.
+pub(crate) fn compose_one(input: &str, options: &crate::ParseOptions) -> Result<Document, Error> {
+    let mut docs = compose(input, options, true)?;
+    if docs.len() > 1 {
+        return Err(Error::at_offset(
+            crate::ErrorKind::MultipleDocuments,
+            input,
+            docs[1].origin.range.0,
+            format!(
+                "the text holds {} documents, not one: read it as a Stream",
+                docs.len()
+            ),
+        ));
+    }
+    Ok(docs.swap_remove(0))
 }
 
 /// Compose every document, keeping a copy of `input` in each when
@@ -57,7 +70,7 @@ pub(crate) fn compose(
     input: &str,
     options: &crate::ParseOptions,
     keep_source: bool,
-) -> Result<Vec<Doc>, Error> {
+) -> Result<Vec<Document>, Error> {
     let mut events = syntax::events(input);
     let mut c = Composer {
         src: input,
@@ -178,7 +191,7 @@ struct Composer<'a> {
     root: Option<Elem>,
     anchors: HashSet<String>,
     doc: Option<DocInfo>,
-    docs: Vec<Doc>,
+    docs: Vec<Document>,
     max_depth: usize,
     last: Last,
     /// The input uses CR line breaks (computed once).
@@ -192,14 +205,6 @@ fn source_tag(t: &Tag<'_>) -> String {
         format!("!<{}>", t.suffix)
     } else {
         format!("{}{}", t.handle, t.suffix)
-    }
-}
-
-fn syntax_err(m: Mark, msg: impl Into<String>) -> Error {
-    Error::Syntax {
-        line: m.line + 1,
-        col: m.col + 1,
-        msg: msg.into(),
     }
 }
 
@@ -396,7 +401,8 @@ impl<'a> Composer<'a> {
 
     fn check_depth(&self, span: Span) -> Result<(), Error> {
         if self.stack.len() >= self.max_depth {
-            return Err(syntax_err(
+            return Err(Error::at_mark(
+                crate::ErrorKind::Depth,
                 span.start,
                 format!(
                     "collections are nested more than {} levels deep (see ParseOptions::max_depth)",
@@ -431,7 +437,7 @@ impl<'a> Composer<'a> {
                     None => {
                         let source = self.source.clone().map(|s| (s, (0, len)));
                         self.docs
-                            .push(Doc::empty_with_comments(rest, self.saw_cr, source));
+                            .push(Document::empty_with_comments(rest, self.saw_cr, source));
                     }
                 }
             }
@@ -481,7 +487,7 @@ impl<'a> Composer<'a> {
                     .take()
                     .unwrap_or_else(|| Elem::new(Node::Scalar(Scalar::Null)));
                 let first = info.first;
-                self.docs.push(Doc::from_parts(
+                self.docs.push(Document::from_parts(
                     root,
                     first && self.leading_blank,
                     self.saw_cr,
@@ -552,7 +558,8 @@ impl<'a> Composer<'a> {
             }
             Event::Alias { name } => {
                 if !self.anchors.contains(name.as_ref()) {
-                    return Err(syntax_err(
+                    return Err(Error::at_mark(
+                        crate::ErrorKind::Alias,
                         span.start,
                         format!(
                             "alias `*{name}` refers to an anchor that is not defined before it"
@@ -598,7 +605,7 @@ impl<'a> Composer<'a> {
                 self.props_line_comment(flow, span, &mut meta);
                 self.stack.push(Frame {
                     elem: Elem {
-                        node: Node::Map(Vec::new()),
+                        node: Node::map(),
                         meta,
                     },
                     entry_leading: Vec::new(),
@@ -656,8 +663,8 @@ fn make_key(elem: Elem) -> MapKey {
 mod tests {
     use super::*;
 
-    fn one(input: &str) -> Doc {
-        compose_first(input, &crate::ParseOptions::default()).unwrap()
+    fn one(input: &str) -> Document {
+        compose_one(input, &crate::ParseOptions::default()).unwrap()
     }
 
     #[test]

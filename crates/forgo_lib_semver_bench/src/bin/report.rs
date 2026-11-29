@@ -287,7 +287,7 @@ fn node_eval(ranges: &[String], versions: &[String]) -> Result<Vec<NodeResult>, 
         return Err(String::from_utf8_lossy(&out.stderr).into_owned());
     }
     let json = String::from_utf8(out.stdout).map_err(|e| e.to_string())?;
-    let doc = forgo_lib_yaml::Doc::from_str(&json).map_err(|e| e.to_string())?;
+    let doc = forgo_lib_yaml::Document::parse(&json).map_err(|e| e.to_string())?;
     let items = doc.root().node().as_seq().ok_or("not a list")?;
     Ok(items
         .iter()

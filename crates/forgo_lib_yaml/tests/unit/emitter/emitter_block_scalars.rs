@@ -12,16 +12,16 @@
 //! tests which validate compliance, these tests validate internal correctness
 //! and error handling.
 
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::Document;
 
-fn doc(s: &str) -> Doc {
-    Doc::from_str(s).expect("parse")
+fn doc(s: &str) -> Document {
+    Document::parse(s).expect("parse")
 }
 
 #[test]
 fn multiline_string_defaults_to_literal_block() {
     let d = doc("msg: |\n  line1\n  line2\n");
-    let out = d.to_string().unwrap();
+    let out = d.to_string();
     // stays a block scalar (literal '|')
     assert!(out.contains("msg: |"), "{out}");
     assert!(out.contains("  line1"));
@@ -32,7 +32,7 @@ fn multiline_string_defaults_to_literal_block() {
 fn folded_block_with_chomp_is_preserved() {
     // parser records Folded(Some('-')) and prefer_block
     let d = doc("note: >-\n  a\n  b\n");
-    let out = d.to_string().unwrap();
+    let out = d.to_string();
     // emitter preserves '>-'
     assert!(out.contains("note: >-"), "{out}");
 }
@@ -40,6 +40,6 @@ fn folded_block_with_chomp_is_preserved() {
 #[test]
 fn block_scalar_trailing_comment_is_on_header_line() {
     let d = doc("msg: | # keep\n  hi\n");
-    let out = d.to_string().unwrap();
+    let out = d.to_string();
     assert!(out.contains("msg: | # keep"), "{out}");
 }
