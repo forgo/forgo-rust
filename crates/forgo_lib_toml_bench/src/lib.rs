@@ -1,6 +1,7 @@
 //! Inputs, contenders and measurements for the TOML benchmarks.
 
 pub mod measure;
+pub mod typed;
 
 /// The benchmark inputs: name, and what it is.
 pub const INPUTS: &[(&str, &str)] = &[

@@ -2,8 +2,9 @@
 
 Rust libraries for the formats a Rust project runs on (YAML, TOML and
 semantic versions), and the workspace's own developer tool, built on
-them. No third-party dependencies, no `unsafe`, and each library held to
-its specification's official test suite.
+them. No required third-party dependencies (serde is an option), no
+`unsafe`, and each library held to its specification's official test
+suite.
 
 ## The libraries
 
@@ -47,12 +48,15 @@ were. See its [README](crates/forgo_dev/README.md).
 | [forgo](crates/forgo) | binary | A CLI tool (binary `forgo`) |
 | [forgo_lib_cli](crates/forgo_lib_cli) | library | Common CLI features, such as the OAuth device code flow |
 
-## No third-party dependencies
+## No required third-party dependencies
 
-`Cargo.lock` holds only this workspace's crates. CI fails on any other
-crate that isn't listed in `.github/allowed-dependencies.txt` (`cargo x
-deps check`). The list has only wasm-bindgen, for `cargo x new wasm`
-crates, so adding anything else is a deliberate edit to it.
+The libraries use only the standard library. Their `serde` feature is
+optional, and adds serde_core (serde's traits) alone. CI fails on any
+crate in `Cargo.lock` that isn't listed in
+`.github/allowed-dependencies.txt` (`cargo x deps check`): serde's crates
+(for that feature and its tests) and wasm-bindgen (for `cargo x new wasm`
+crates) are the only ones, so adding anything else is a deliberate edit
+to it.
 
 The benchmark crates are outside the workspace, with their own
 lockfiles, so the crates they compare against never enter it (CI builds

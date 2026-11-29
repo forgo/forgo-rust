@@ -40,30 +40,30 @@ command = "cargo"
 args = ["fmt", "-p", "${@}", "--", "--check"]
 
 [tasks.clippy-check]
-description = "Run clippy on every target (tests and examples too), treating warnings as errors"
+description = "Run clippy on every target (tests and examples too) and feature (serde), treating warnings as errors"
 command = "cargo"
-args = ["clippy", "--all", "--all-targets", "--", "-D", "warnings"]
+args = ["clippy", "--all", "--all-targets", "--all-features", "--", "-D", "warnings"]
 
 [tasks.clippy-check-project]
-description = "Run clippy on every target (tests and examples too), treating warnings as errors"
+description = "Run clippy on every target (tests and examples too) and feature (serde), treating warnings as errors"
 command = "cargo"
-args = ["clippy", "-p", "${@}", "--all-targets", "--", "-D", "warnings"]
+args = ["clippy", "-p", "${@}", "--all-targets", "--all-features", "--", "-D", "warnings"]
 
 [tasks.doc-check-project]
 description = "Build a project's documentation, treating warnings (such as broken links) as errors"
 command = "cargo"
-args = ["doc", "-p", "${@}", "--no-deps"]
+args = ["doc", "-p", "${@}", "--no-deps", "--all-features"]
 env = { RUSTDOCFLAGS = "-D warnings" }
 
 [tasks.test]
-description = "Run all tests across the workspace"
+description = "Run all tests across the workspace, with every feature"
 command = "cargo"
-args = ["test", "--all"]
+args = ["test", "--all", "--all-features"]
 
 [tasks.test-project]
-description = "Run tests for a specific project (set PROJECT env variable)"
+description = "Run tests for a specific project, with every feature"
 command = "cargo"
-args = ["test", "-p", "${@}"]
+args = ["test", "-p", "${@}", "--all-features"]
 
 [tasks.run]
 description = "Build and run a specified project"

@@ -34,4 +34,10 @@ The first release (not yet published).
   positions while parsing. Each edit is checked, and an edit that can't
   keep the layout is refused.
 - Every type is `Send` and `Sync` (checked at compile time).
-- No dependencies, no `unsafe`. Minimum supported Rust version: 1.88.
+- serde (the optional `serde` feature, which adds only `serde_core`):
+  `from_str`, `from_slice`, `from_document` and `from_value` (which can
+  lend the document's strings), `to_string` and `to_item`; `Serialize`
+  for documents, values, items and date-times, `Deserialize` for items
+  and date-times. Errors name the value's path.
+- No required dependencies, no `unsafe`. Minimum supported Rust version:
+  1.88.

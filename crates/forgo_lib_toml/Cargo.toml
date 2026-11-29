@@ -5,14 +5,32 @@ edition = "2024"
 rust-version = "1.88"
 publish = false
 license = "MIT"
-description = "TOML 1.1 and 1.0 for Rust: a fast parser, an encoder, and editing that keeps the file's layout. Passes the full toml-test suite; no dependencies, no unsafe."
+description = "TOML 1.1 and 1.0 for Rust: a fast parser, an encoder, serde, and editing that keeps the file's layout. Passes the full toml-test suite; no required dependencies, no unsafe."
 repository = "https://github.com/forgo/forgo-rust"
 readme = "README.md"
 keywords = ["toml", "parser", "config", "cargo", "editor"]
 categories = ["parser-implementations", "encoding", "config"]
 
 [dependencies]
+# Only with the `serde` feature. serde_core holds serde's traits and
+# nothing else, so the feature builds no procedural macros.
+serde_core = { version = "1.0.220", optional = true, default-features = false, features = ["std"] }
+
+[features]
+# `from_str`, `to_string`, and `Serialize`/`Deserialize` for documents,
+# values, items and date-times.
+serde = ["dep:serde_core"]
 
 [dev-dependencies]
 # Reads toml-test's expected results (JSON) in tests/toml_test.rs.
 forgo_lib_yaml = { path = "../forgo_lib_yaml" }
+# The derive macros, for the serde tests and examples.
+serde = { version = "1.0.220", features = ["derive"] }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[[test]]
+name = "serde"
+required-features = ["serde"]
