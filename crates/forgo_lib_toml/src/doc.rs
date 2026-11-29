@@ -561,6 +561,7 @@ impl Document {
         }
     }
 
+    #[inline(always)]
     pub(crate) fn text(&self, t: Text) -> &str {
         let range = t.start as usize..t.end as usize;
         if t.side {
@@ -620,11 +621,13 @@ impl Document {
     }
 
     /// The root table.
+    #[inline]
     pub fn root(&self) -> Table<'_> {
         Table { doc: self, id: 0 }
     }
 
     /// The source text the document was parsed from.
+    #[inline]
     pub fn source(&self) -> &str {
         &self.src
     }
@@ -682,11 +685,13 @@ impl Document {
     }
 
     /// Table `t`'s first entry ([`NONE`] when it is empty).
+    #[inline]
     pub(crate) fn first_entry(&self, t: u32) -> u32 {
         self.tables[t as usize].first
     }
 
     /// How many keys table `t` has.
+    #[inline]
     pub(crate) fn table_len(&self, t: u32) -> usize {
         self.tables[t as usize].len as usize
     }
@@ -780,11 +785,13 @@ impl Document {
     }
 
     /// An array's item nodes.
+    #[inline]
     pub(crate) fn array_items(&self, a: u32) -> &[u32] {
         let a = &self.arrays[a as usize];
         &self.items[a.start as usize..(a.start + a.len) as usize]
     }
 
+    #[inline(always)]
     pub(crate) fn value(&self, node: u32) -> Value<'_> {
         match self.nodes[node as usize] {
             Node::String(t) => Value::String(self.text(t)),
@@ -826,6 +833,7 @@ pub enum Value<'a> {
 
 impl<'a> Value<'a> {
     /// The string, if this is one.
+    #[inline]
     pub fn as_str(&self) -> Option<&'a str> {
         match self {
             Value::String(s) => Some(s),
@@ -834,6 +842,7 @@ impl<'a> Value<'a> {
     }
 
     /// The integer, if this is one.
+    #[inline]
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             Value::Integer(i) => Some(*i),
@@ -842,11 +851,13 @@ impl<'a> Value<'a> {
     }
 
     /// The integer, if this is one and isn't negative.
+    #[inline]
     pub fn as_u64(&self) -> Option<u64> {
         self.as_i64().and_then(|i| u64::try_from(i).ok())
     }
 
     /// The float; an integer too, when it converts exactly.
+    #[inline]
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Value::Float(f) => Some(*f),
@@ -856,6 +867,7 @@ impl<'a> Value<'a> {
     }
 
     /// The boolean, if this is one.
+    #[inline]
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Value::Boolean(b) => Some(*b),
@@ -864,6 +876,7 @@ impl<'a> Value<'a> {
     }
 
     /// The date-time, if this is one.
+    #[inline]
     pub fn as_datetime(&self) -> Option<Datetime> {
         match self {
             Value::Datetime(d) => Some(*d),
@@ -872,6 +885,7 @@ impl<'a> Value<'a> {
     }
 
     /// The array, if this is one.
+    #[inline]
     pub fn as_array(&self) -> Option<Array<'a>> {
         match self {
             Value::Array(a) => Some(*a),
@@ -880,6 +894,7 @@ impl<'a> Value<'a> {
     }
 
     /// The table, if this is one.
+    #[inline]
     pub fn as_table(&self) -> Option<Table<'a>> {
         match self {
             Value::Table(t) => Some(*t),
@@ -889,6 +904,7 @@ impl<'a> Value<'a> {
 
     /// The type, as TOML names it: `string`, `integer`, `float`,
     /// `boolean`, `datetime`, `array` or `table`.
+    #[inline]
     pub fn type_name(&self) -> &'static str {
         match self {
             Value::String(_) => "string",
@@ -910,21 +926,25 @@ pub struct Table<'a> {
 }
 
 impl<'a> Table<'a> {
+    #[inline]
     fn data(&self) -> &'a TableData {
         &self.doc.tables[self.id as usize]
     }
 
     /// The number of keys.
+    #[inline]
     pub fn len(&self) -> usize {
         self.data().len as usize
     }
 
     /// Whether there are no keys.
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
     /// The value for `key`.
+    #[inline]
     pub fn get(&self, key: &str) -> Option<Value<'a>> {
         self.doc
             .find(&self.doc.src, self.id, key.as_bytes())
@@ -932,16 +952,19 @@ impl<'a> Table<'a> {
     }
 
     /// Whether `key` is defined.
+    #[inline]
     pub fn contains_key(&self, key: &str) -> bool {
         self.get(key).is_some()
     }
 
     /// The keys and values, in the order they were defined.
+    #[inline]
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (&'a str, Value<'a>)> + 'a {
         self.entries()
     }
 
     /// [`Table::iter`], as a type the crate can name.
+    #[inline]
     pub(crate) fn entries(&self) -> TableIter<'a> {
         TableIter {
             doc: self.doc,
@@ -951,11 +974,13 @@ impl<'a> Table<'a> {
     }
 
     /// The keys, in the order they were defined.
+    #[inline]
     pub fn keys(&self) -> impl ExactSizeIterator<Item = &'a str> + 'a {
         self.iter().map(|(k, _)| k)
     }
 
     /// Whether the table was written inline (`{ … }`).
+    #[inline]
     pub fn is_inline(&self) -> bool {
         self.data().kind == Kind::Inline
     }
@@ -970,6 +995,7 @@ pub(crate) struct TableIter<'a> {
 impl<'a> Iterator for TableIter<'a> {
     type Item = (&'a str, Value<'a>);
 
+    #[inline]
     fn next(&mut self) -> Option<(&'a str, Value<'a>)> {
         if self.next == NONE {
             return None;
@@ -980,6 +1006,7 @@ impl<'a> Iterator for TableIter<'a> {
         Some((self.doc.text(e.key), self.doc.value(e.node)))
     }
 
+    #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
         (self.left, Some(self.left))
     }
@@ -1008,32 +1035,38 @@ pub struct Array<'a> {
 }
 
 impl<'a> Array<'a> {
+    #[inline]
     fn items(&self) -> &'a [u32] {
         self.doc.array_items(self.id)
     }
 
     /// The number of items.
+    #[inline]
     pub fn len(&self) -> usize {
         self.items().len()
     }
 
     /// Whether there are no items.
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
     /// The item at `index`.
+    #[inline]
     pub fn get(&self, index: usize) -> Option<Value<'a>> {
         self.items().get(index).map(|&n| self.doc.value(n))
     }
 
     /// The items, in order.
+    #[inline]
     pub fn iter(&self) -> impl ExactSizeIterator<Item = Value<'a>> + 'a {
         let doc = self.doc;
         self.items().iter().map(move |&n| doc.value(n))
     }
 
     /// Whether this is an array of tables (`[[header]]`).
+    #[inline]
     pub fn is_array_of_tables(&self) -> bool {
         self.doc.arrays[self.id as usize].is_tables()
     }

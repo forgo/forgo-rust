@@ -244,6 +244,8 @@ fn scan(s: &[u8], mut i: usize, a: u8, b: u8) -> usize {
 }
 
 impl<'s> Parser<'s> {
+    #[cold]
+    #[inline(never)]
     fn err<T>(&self, at: usize, kind: ErrorKind, msg: impl Into<String>) -> Result<T, Error> {
         Err(Error::at(self.src, at, kind, msg))
     }
