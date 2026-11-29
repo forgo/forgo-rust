@@ -89,7 +89,7 @@ fn expected(what: &str, found: Value<'_>) -> Error {
 }
 
 /// The text of a scalar, as [`FromValue`] for strings reads it.
-fn text(e: &Elem) -> Option<&str> {
+pub(crate) fn text(e: &Elem) -> Option<&str> {
     match &e.node {
         Node::Scalar(Scalar::Str(s)) => Some(s),
         Node::Scalar(Scalar::Num { text }) => Some(text),

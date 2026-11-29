@@ -201,6 +201,11 @@ impl<'a> Value<'a> {
         }
     }
 
+    #[cfg_attr(not(feature = "serde"), allow(dead_code))]
+    pub(crate) fn doc(&self) -> &'a Document {
+        self.doc
+    }
+
     /// The element: for an alias, the anchored element it names.
     pub fn elem(&self) -> &'a Elem {
         self.elem

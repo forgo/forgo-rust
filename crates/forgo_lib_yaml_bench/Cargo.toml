@@ -21,7 +21,7 @@ license = "MIT"
 [workspace]
 
 [dependencies]
-forgo_lib_yaml = { path = "../forgo_lib_yaml" }
+forgo_lib_yaml = { path = "../forgo_lib_yaml", features = ["serde"] }
 forgo_bench_harness = { path = "../forgo_bench_harness" }
 granit-parser = "=2.2.0"
 libyaml-safer = "=0.3.0"
@@ -30,7 +30,7 @@ rowan = "0.16"
 rust-yaml = "=1.1.0"
 saphyr = "=0.4.0"
 saphyr-parser = "=0.4.0"
-serde = "1"
+serde = { version = "1", features = ["derive"] }
 serde-saphyr = "=2.2.0"
 serde_norway = "=0.9.42"
 serde_yaml = "=0.9.34"

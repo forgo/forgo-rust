@@ -22,13 +22,18 @@
 //! # Ok::<(), forgo_lib_yaml::Error>(())
 //! ```
 //!
-//! No dependencies, no `unsafe`. Passes all 402 cases of the official
-//! yaml-test-suite. Compliance details, benchmarks and comparisons with
-//! other crates are in the
+//! With the `serde` feature: `from_str` and `to_string` (and
+//! `from_str_all`, `from_slice`, `from_document`, `from_value`,
+//! `to_elem`) read YAML into Rust types and write them back.
+//!
+//! No required dependencies (serde is optional), no `unsafe`. Passes all
+//! 402 cases of the official yaml-test-suite. Compliance details,
+//! benchmarks and comparisons with other crates are in the
 //! [README](https://github.com/forgo/forgo-rust/tree/HEAD/crates/forgo_lib_yaml#readme).
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 /// The README's examples, compiled and run as doctests.
 #[cfg(doctest)]
@@ -45,6 +50,8 @@ mod path;
 mod preserve;
 mod read;
 mod schema;
+#[cfg(feature = "serde")]
+mod serde_impl;
 mod stream;
 pub mod syntax;
 mod typed;
@@ -55,6 +62,10 @@ pub use edit::{edit_file_in_place, edit_stream_in_place};
 pub use error::{Error, ErrorKind, Result};
 pub use path::{IntoPath, Path, Seg};
 pub use read::Select;
+#[cfg(feature = "serde")]
+pub use serde_impl::{
+    from_document, from_slice, from_str, from_str_all, from_value, to_elem, to_string,
+};
 pub use stream::Stream;
 pub use syntax::{BlockHeader, Chomping};
 pub use typed::FromValue;

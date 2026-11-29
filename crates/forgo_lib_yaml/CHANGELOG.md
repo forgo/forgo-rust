@@ -56,4 +56,15 @@ The first release (not yet published).
 - `syntax`: a streaming event parser with source spans; an event
   displays in the yaml-test-suite notation.
 - Every type is `Send` and `Sync` (checked at compile time).
-- No dependencies, no `unsafe`. Minimum supported Rust version: 1.88.
+- serde (the optional `serde` feature, which adds only `serde_core`):
+  `from_str` and `from_str_all` deserialize straight from the parser's
+  events (no tree), lending strings without escapes; `from_slice`;
+  `from_document` and `from_value` read what is parsed, lending its
+  strings. Aliases expand (at most a million nodes copied), merge keys
+  apply, enums read from strings, one-key mappings or `!Variant` tags,
+  and errors carry the path and position. `to_string` and `to_elem`
+  write exact floats and quote strings that would read as another type.
+  `Serialize` for documents, streams, values and the tree;
+  `Deserialize` for `Elem` and `Node`.
+- No required dependencies, no `unsafe`. Minimum supported Rust version:
+  1.88.

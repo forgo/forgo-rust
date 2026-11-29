@@ -231,6 +231,33 @@ fn run(args: &[String]) -> Result<Vec<f64>, String> {
             let tt = thread_timing(quick);
             shared(lib, text, threads, &tt).map(|r| vec![r])
         }
+        "typed" => {
+            let want = crate::typed::load("forgo_lib_yaml", name, text, true)?;
+            if crate::typed::load(lib, name, text, true)? != want {
+                return Err("wrong: reads different values than forgo_lib_yaml".into());
+            }
+            let secs = sample::per_call(
+                || {
+                    black_box(crate::typed::load(lib, name, black_box(text), false).ok());
+                },
+                t.warm,
+                t.window,
+            );
+            Ok(vec![mb / secs])
+        }
+        "typed-memory" => {
+            if !alloc::installed() {
+                return Err("memory needs the measure-mem binary".into());
+            }
+            let (r, m) = alloc::measure(|| crate::typed::load(lib, name, text, false));
+            r?;
+            Ok(vec![
+                m.allocations as f64,
+                m.peak as f64,
+                m.peak_rounded as f64,
+                m.kept as f64,
+            ])
+        }
         "edit" => {
             let doc = crate::libs::edits::doc_index(name);
             let out = crate::libs::edits::edit(lib, text, doc)?;

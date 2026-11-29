@@ -38,6 +38,10 @@ dependencies = [
 [[package]]
 name = "forgo_lib_yaml"
 version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_core",
+]
 
 [[package]]
 name = "proc-macro2"
