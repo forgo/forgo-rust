@@ -61,7 +61,7 @@ struct Stats {
 fn check(bytes: &[u8], opts: &ParseOptions, stats: &mut Stats) {
     stats.inputs += 1;
     let start = std::time::Instant::now();
-    let parsed = Document::from_slice(bytes, opts);
+    let parsed = Document::from_slice_with(bytes, opts);
     stats.slowest = stats.slowest.max(start.elapsed());
     let Ok(doc) = parsed else {
         return;

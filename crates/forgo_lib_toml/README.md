@@ -36,27 +36,37 @@ keywords = ["toml", "parser"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+anyhow = "1"
 "#)?;
 
-let package = doc.root().get("package").unwrap().as_table().unwrap();
-assert_eq!(package.get("name").unwrap().as_str(), Some("demo"));
-assert_eq!(package.get("keywords").unwrap().as_array().unwrap().len(), 2);
+// Values by path, as TOML writes keys: dotted, with [N] for an item.
+assert_eq!(doc.get("package.name").and_then(|v| v.as_str()), Some("demo"));
+assert_eq!(doc.get("package.keywords[1]").and_then(|v| v.as_str()), Some("parser"));
 
-// A path of keys from the root.
-let serde = doc.get(["dependencies", "serde"]).unwrap().as_table().unwrap();
-assert!(serde.is_inline());
+// Read straight into Rust types; `Option` for what may be missing.
+let version: &str = doc.get_as("package.version")?;
+let keywords: Vec<String> = doc.get_as("package.keywords")?;
+let edition: Option<String> = doc.get_as("package.edition")?;
+assert_eq!((version, keywords.len(), edition), ("0.4.2", 2, None));
 
-// Tables keep their keys in the order they were defined.
-assert_eq!(doc.root().keys().collect::<Vec<_>>(), ["package", "dependencies"]);
+// `*` matches every value of a table (or item of an array).
+let deps: Vec<String> = doc.select("dependencies.*").map(|(path, _)| path.to_string()).collect();
+assert_eq!(deps, ["dependencies.serde", "dependencies.anyhow"]);
 # Ok::<(), forgo_lib_toml::Error>(())
 ```
+
+A path is a string in TOML's key syntax (`package.version`,
+`dependencies."my.crate".features[0]`, `target.*.dependencies`), keys as
+they are with no syntax (`["package", "version"]`, so a key may hold a
+dot), or a [`Path`] built in code. A typed read that fails says where and
+why: ``"`package.version`: expected an integer, found a string"``.
 
 A [`Document`] owns its data; [`Table`], [`Array`] and [`Value`] are
 borrowed views of it, so reading allocates nothing. Strings without
 escapes point into the document's copy of the source text.
 
 ```rust
-use forgo_lib_toml::{Document, Offset, Value};
+use forgo_lib_toml::{Datetime, Document, Offset, Value};
 
 let doc = Document::parse("
 released = 1979-05-27T07:32:00.5-07:00
@@ -64,18 +74,16 @@ ratio = 0.25
 sizes = [1, 2, 3]
 ")?;
 
-let released = doc.root().get("released").unwrap().as_datetime().unwrap();
+let released: Datetime = doc.get_as("released")?;
 assert_eq!(released.date.unwrap().year, 1979);
 assert_eq!(released.time.unwrap().nanosecond, 500_000_000);
 assert_eq!(released.offset, Some(Offset::Minutes(-420)));
 assert_eq!(released.to_string(), "1979-05-27T07:32:00.5-07:00");
 
-let total: i64 = doc.root().get("sizes").unwrap().as_array().unwrap()
-    .iter()
-    .filter_map(|v| v.as_integer())
-    .sum();
+let total: i64 = doc.get_as::<Vec<i64>>("sizes")?.iter().sum();
 assert_eq!(total, 6);
 
+// Tables keep their keys in the order they were defined.
 for (key, value) in doc.root().iter() {
     match value {
         Value::Float(f) => assert_eq!((key, f), ("ratio", 0.25)),
@@ -105,11 +113,11 @@ default = [
 ]
 ")?;
 
-doc.set(["package", "version"], "0.2.0")?;
-doc.set(["dependencies", "serde", "version"], "1.0.219")?;
-doc.set(["dependencies", "anyhow"], "1")?;
-doc.remove(["dependencies", "tokio"])?;
-doc.edit_array(["features", "default"], |items| items.push(Item::from("serde")))?;
+doc.set("package.version", "0.2.0")?;
+doc.set("dependencies.serde.version", "1.0.219")?;
+doc.insert("dependencies.anyhow", "1")?;
+doc.remove("dependencies.tokio")?;
+doc.edit_array("features.default", |items| items.push(Item::from("serde")))?;
 
 assert_eq!(doc.to_string(), "\
 [package]
@@ -126,7 +134,7 @@ default = [
     \"serde\",
 ]
 ");
-# Ok::<(), Box<dyn std::error::Error>>(())
+# Ok::<(), forgo_lib_toml::Error>(())
 ```
 
 - [`Document::set`] replaces a value where it is written, or adds a key
@@ -140,10 +148,14 @@ default = [
   their comments move with them. [`Document::edit_string_set`] keeps an
   array of strings sorted and without duplicates, as for
   `[workspace].members`.
-- Paths take keys and indexes: `[Seg::Key("package"), Seg::Index(3),
-  Seg::Key("version")]` reaches into a `[[package]]` array of tables.
+- [`Document::insert`] sets a value only where there is none.
+- Paths reach into arrays of tables: `package[3].version` is the version
+  of the fourth `[[package]]`. A **wildcard** edits every match, or none:
+  `doc.edit_array("package[*].dependencies", ...)` edits every package's
+  list, and if one edit fails, the document is left as it was.
 - [`edit_file_in_place`] reads a file, edits it, and replaces it
-  atomically (a temporary file renamed over it), only if it changed.
+  atomically (a temporary file, flushed to disk and renamed over it), only
+  if it changed.
 
 **How edits are checked.** The new text of a value, or a new line in its
 section, is parsed where it is, in its context, by the same parser:
@@ -152,8 +164,8 @@ the value must read back as the one set. Removing lines or sections,
 and adding a section for a table that so far exists only as part of a
 longer `[header]`, re-parse the whole document and compare it with the
 old one: exactly the change, nothing else. An edit that fails leaves the document as it
-was. An edit that can't keep the layout returns
-`EditError::Unsupported`: for example replacing a table written as a
+was. An edit that can't keep the layout fails with
+`ErrorKind::Unsupported`: for example replacing a table written as a
 `[section]` with a value, or a removal from a list that would delete a
 comment.
 
@@ -185,7 +197,7 @@ version = \"0.1.0\"
 [features]
 default = [\"std\"]
 ");
-# Ok::<(), forgo_lib_toml::EncodeError>(())
+# Ok::<(), forgo_lib_toml::Error>(())
 ```
 
 The output uses TOML 1.0's syntax, so any TOML parser reads it.
@@ -211,19 +223,38 @@ assert!(Document::parse("point = { x = 1, y = 2, }").is_ok());
 
 ## Errors
 
+One [`Error`] type for everything: a kind ([`ErrorKind`]), a message, and
+where. In a document's text, the line and column; about a value, its
+path; from a file, the file.
+
 ```rust
 use forgo_lib_toml::{Document, ErrorKind};
 
 let err = Document::parse("[server]\nport = 8080\nport = 8081\n").unwrap_err();
 assert_eq!(err.kind(), ErrorKind::Duplicate);
-assert_eq!((err.line(), err.column()), (3, 1));
+assert_eq!((err.line(), err.column()), (Some(3), Some(1)));
 assert_eq!(err.to_string(), "the key `port` is already defined at line 3, column 1");
+assert_eq!(
+    err.with_file("server.toml").to_string(),
+    "server.toml:3:1: the key `port` is already defined"
+);
+
+let doc = Document::parse("[server]\nport = \"8080\"\n")?;
+let err = doc.get_as::<u16>("server.port").unwrap_err();
+assert_eq!(err.kind(), ErrorKind::Type);
+assert_eq!(err.to_string(), "`server.port`: expected an integer, found a string");
+# Ok::<(), forgo_lib_toml::Error>(())
 ```
 
-The kinds: `Syntax`, `String`, `Number`, `Datetime`, `Duplicate`, `Table`
-(defined twice, or extended where TOML doesn't allow it), `Depth`,
-`TooLarge` and `Encoding` (input that isn't UTF-8, from
-`Document::from_slice`).
+[`Document::read`] and [`edit_file_in_place`] add the file to every
+error, and an I/O error is the `source()` of an `ErrorKind::Io` error.
+
+| Kinds | When |
+|---|---|
+| `Syntax`, `String`, `Number`, `Datetime`, `Duplicate`, `Table` (defined twice, or extended where TOML doesn't allow it), `Depth`, `TooLarge`, `Encoding` (not UTF-8) | parsing |
+| `Path` (not a path), `NotFound`, `Type` (a value of another type, there or on the way) | reading and editing by path |
+| `Unsupported` (an edit that can't keep the layout), `Verify` (an edit that didn't read back as intended: a bug) | editing |
+| `Io`, `Custom` | files; your own (`Error::custom`) |
 
 ## Limits
 
@@ -311,3 +342,8 @@ Every forgo_lib_toml edit is checked, as described in [Edit](#edit).
 [`Document::edit_array`]: https://docs.rs/forgo_lib_toml/latest/forgo_lib_toml/struct.Document.html#method.edit_array
 [`Document::edit_string_set`]: https://docs.rs/forgo_lib_toml/latest/forgo_lib_toml/struct.Document.html#method.edit_string_set
 [`edit_file_in_place`]: https://docs.rs/forgo_lib_toml/latest/forgo_lib_toml/fn.edit_file_in_place.html
+[`Document::insert`]: https://docs.rs/forgo_lib_toml/latest/forgo_lib_toml/struct.Document.html#method.insert
+[`Document::read`]: https://docs.rs/forgo_lib_toml/latest/forgo_lib_toml/struct.Document.html#method.read
+[`Path`]: https://docs.rs/forgo_lib_toml/latest/forgo_lib_toml/struct.Path.html
+[`Error`]: https://docs.rs/forgo_lib_toml/latest/forgo_lib_toml/struct.Error.html
+[`ErrorKind`]: https://docs.rs/forgo_lib_toml/latest/forgo_lib_toml/enum.ErrorKind.html

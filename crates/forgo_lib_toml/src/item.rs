@@ -3,6 +3,7 @@
 
 use crate::datetime::Datetime;
 use crate::doc::{Document, Value};
+use crate::error::{Error, ErrorKind};
 use std::fmt::Write;
 
 /// An owned TOML value.
@@ -64,14 +65,145 @@ impl Item {
 
     /// Encode as a TOML document (this must be a table). The output uses
     /// TOML 1.0 syntax, so any TOML parser reads it.
-    pub fn to_toml_string(&self) -> Result<String, EncodeError> {
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Type`] when this isn't a table.
+    pub fn to_toml_string(&self) -> Result<String, Error> {
         let Item::Table(entries) = self else {
-            return Err(EncodeError("only a table can be a TOML document"));
+            return Err(Error::new(
+                ErrorKind::Type,
+                format!(
+                    "only a table can be a TOML document, not {}",
+                    crate::typed::a(self.type_name())
+                ),
+            ));
         };
         let mut out = String::new();
         let mut path = Vec::new();
         table(&mut out, &mut path, entries, false);
         Ok(out)
+    }
+}
+
+impl Item {
+    /// The string, if this is one.
+    pub fn as_str(&self) -> Option<&str> {
+        match self {
+            Item::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The integer, if this is one.
+    pub fn as_i64(&self) -> Option<i64> {
+        match self {
+            Item::Integer(i) => Some(*i),
+            _ => None,
+        }
+    }
+
+    /// The integer, if this is one and isn't negative.
+    pub fn as_u64(&self) -> Option<u64> {
+        self.as_i64().and_then(|i| u64::try_from(i).ok())
+    }
+
+    /// The float; an integer too, when it converts exactly.
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Item::Float(f) => Some(*f),
+            Item::Integer(i) => exact_f64(*i),
+            _ => None,
+        }
+    }
+
+    /// The boolean, if this is one.
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            Item::Boolean(b) => Some(*b),
+            _ => None,
+        }
+    }
+
+    /// The date-time, if this is one.
+    pub fn as_datetime(&self) -> Option<Datetime> {
+        match self {
+            Item::Datetime(d) => Some(*d),
+            _ => None,
+        }
+    }
+
+    /// The array's items, if this is one.
+    pub fn as_array(&self) -> Option<&[Item]> {
+        match self {
+            Item::Array(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// The table's entries, if this is one.
+    pub fn as_table(&self) -> Option<&[(String, Item)]> {
+        match self {
+            Item::Table(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// The value of `key`, if this is a table that has it.
+    pub fn get(&self, key: &str) -> Option<&Item> {
+        self.as_table()?
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
+    }
+
+    /// The type, as TOML names it: `string`, `integer`, `float`,
+    /// `boolean`, `datetime`, `array` or `table`.
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Item::String(_) => "string",
+            Item::Integer(_) => "integer",
+            Item::Float(_) => "float",
+            Item::Boolean(_) => "boolean",
+            Item::Datetime(_) => "datetime",
+            Item::Array(_) => "array",
+            Item::Table(_) => "table",
+        }
+    }
+}
+
+/// `i` as a float, when the conversion is exact.
+pub(crate) fn exact_f64(i: i64) -> Option<f64> {
+    let f = i as f64;
+    (f as i64 == i && f.abs() < 9_007_199_254_740_993.0).then_some(f)
+}
+
+impl std::str::FromStr for Item {
+    type Err = Error;
+
+    /// Reads a TOML value, as it would be written after `key = `:
+    /// `"text"`, `42`, `true`, `[1, 2]`, `{ a = 1 }`.
+    ///
+    /// ```
+    /// use forgo_lib_toml::Item;
+    ///
+    /// assert_eq!("[1, 2]".parse::<Item>()?, Item::array([Item::from(1), Item::from(2)]));
+    /// assert!("text".parse::<Item>().is_err());
+    /// # Ok::<(), forgo_lib_toml::Error>(())
+    /// ```
+    fn from_str(text: &str) -> Result<Item, Error> {
+        let not_a_value = || {
+            Error::new(
+                crate::ErrorKind::Syntax,
+                format!("`{text}` isn't a TOML value"),
+            )
+        };
+        let doc = Document::parse(&format!("x = {text}")).map_err(|_| not_a_value())?;
+        let root = doc.root();
+        match (root.len(), root.get("x")) {
+            (1, Some(v)) => Ok(v.to_item()),
+            _ => Err(not_a_value()),
+        }
     }
 }
 
@@ -92,18 +224,6 @@ impl std::fmt::Display for Item {
     }
 }
 
-/// Why an [`Item`] can't be encoded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct EncodeError(&'static str);
-
-impl std::fmt::Display for EncodeError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0)
-    }
-}
-
-impl std::error::Error for EncodeError {}
-
 macro_rules! item_from {
     ($($t:ty => $v:ident),* $(,)?) => {$(
         impl From<$t> for Item {
@@ -114,7 +234,54 @@ macro_rules! item_from {
     )*};
 }
 
-item_from!(&str => String, String => String, i64 => Integer, i32 => Integer, u32 => Integer, f64 => Float, bool => Boolean, Datetime => Datetime);
+item_from!(
+    &str => String,
+    String => String,
+    i64 => Integer,
+    i32 => Integer,
+    i16 => Integer,
+    i8 => Integer,
+    u32 => Integer,
+    u16 => Integer,
+    u8 => Integer,
+    f64 => Float,
+    f32 => Float,
+    bool => Boolean,
+    Datetime => Datetime,
+);
+
+impl From<&String> for Item {
+    fn from(s: &String) -> Item {
+        Item::String(s.clone())
+    }
+}
+
+impl<T: Into<Item>> From<Vec<T>> for Item {
+    /// An array.
+    fn from(items: Vec<T>) -> Item {
+        Item::Array(items.into_iter().map(Into::into).collect())
+    }
+}
+
+impl From<Value<'_>> for Item {
+    fn from(v: Value<'_>) -> Item {
+        v.to_item()
+    }
+}
+
+impl TryFrom<Item> for Document {
+    type Error = Error;
+
+    /// The table as a document: encoded as TOML, then parsed, so it can be
+    /// read and edited like any other.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Type`] when the item isn't a table.
+    fn try_from(item: Item) -> Result<Document, Error> {
+        Document::parse(&item.to_toml_string()?)
+    }
+}
 
 impl Value<'_> {
     /// An owned copy of the value.

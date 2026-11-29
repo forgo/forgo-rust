@@ -36,7 +36,7 @@ fn main() {
     };
     let mut input = Vec::new();
     std::io::stdin().read_to_end(&mut input).expect("stdin");
-    match Document::from_slice(&input, &ParseOptions::default().with_version(version)) {
+    match Document::from_slice_with(&input, &ParseOptions::default().with_version(version)) {
         Ok(doc) => println!("{}", describe(Value::Table(doc.root()))),
         Err(e) => {
             eprintln!("{e}");

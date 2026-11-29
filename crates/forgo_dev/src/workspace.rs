@@ -5,7 +5,7 @@
 //! sorted and without duplicates, in its own style (one entry per line, or
 //! on one line), with each entry's comments.
 
-use crate::error::{Error, Result, failed};
+use crate::error::{Result, failed};
 use forgo_lib_toml::{Document, ParseOptions};
 
 /// The workspace manifest, relative to the workspace root.
@@ -14,8 +14,10 @@ pub const CARGO_TOML: &str = "Cargo.toml";
 /// Parse a manifest (or any TOML file) for reading and editing; `what`
 /// names it in errors.
 pub fn parse(text: &str, what: &str) -> Result<Document> {
-    Document::parse_with(text, &ParseOptions::default().for_editing())
-        .map_err(|e| Error::Failed(format!("{what}: {e}")))
+    Ok(
+        Document::parse_with(text, &ParseOptions::default().for_editing())
+            .map_err(|e| e.with_file(what))?,
+    )
 }
 
 /// The manifest with `member` added to `[workspace].members`, or `Ok(None)`
@@ -72,8 +74,8 @@ fn edit(text: &str, change: impl FnOnce(&mut Vec<String>) -> bool) -> Result<Opt
     if !change(&mut items) {
         return Ok(None);
     }
-    doc.edit_string_set(["workspace", "members"], |m| *m = items)
-        .map_err(|e| Error::Failed(format!("{CARGO_TOML}: {e}")))?;
+    doc.edit_string_set("workspace.members", |m| *m = std::mem::take(&mut items))
+        .map_err(|e| e.with_file(CARGO_TOML))?;
     Ok(Some(doc.to_string()))
 }
 

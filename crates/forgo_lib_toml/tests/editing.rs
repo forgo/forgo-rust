@@ -1,9 +1,9 @@
 //! Editing: exact text after each edit. Every case also runs with CRLF
 //! line endings, where the result must be the same text with CRLF.
 
-use forgo_lib_toml::{Document, EditError, Item, Seg};
+use forgo_lib_toml::{Document, Error, ErrorKind, Item, Seg};
 
-type Edit = fn(&mut Document) -> Result<(), EditError>;
+type Edit = fn(&mut Document) -> forgo_lib_toml::Result<()>;
 
 fn edit(src: &str, f: Edit) -> String {
     let mut doc = Document::parse(src).unwrap_or_else(|e| panic!("{src:?}: {e}"));
@@ -21,7 +21,7 @@ fn check(src: &str, f: Edit, want: &str) {
     }
 }
 
-fn fails(src: &str, f: Edit) -> EditError {
+fn fails(src: &str, f: Edit) -> Error {
     let mut doc = Document::parse(src).unwrap();
     let err = f(&mut doc).expect_err("the edit should fail");
     assert_eq!(doc.to_string(), src, "a failed edit changes nothing");
@@ -88,7 +88,7 @@ fn replace_inside_inline_tables_arrays_and_dotted_keys() {
     );
     check(
         "a = [1, 2, 3]\n",
-        |d| d.set([Seg::Key("a"), Seg::Index(1)], 20),
+        |d| d.set([Seg::key("a"), Seg::Index(1)], 20),
         "a = [1, 20, 3]\n",
     );
     check(
@@ -115,7 +115,7 @@ fn replace_in_an_array_of_tables() {
         lock,
         |d| {
             d.set(
-                [Seg::Key("package"), Seg::Index(1), Seg::Key("version")],
+                [Seg::key("package"), Seg::Index(1), Seg::key("version")],
                 "2.1.0",
             )
         },
@@ -281,7 +281,7 @@ fn new_keys_in_array_of_tables_elements() {
         "[[bin]]\nname = \"a\"\n\n[[bin]]\nname = \"b\"\n",
         |d| {
             d.set(
-                [Seg::Key("bin"), Seg::Index(0), Seg::Key("path")],
+                [Seg::key("bin"), Seg::Index(0), Seg::key("path")],
                 "src/a.rs",
             )
         },
@@ -395,17 +395,17 @@ fn removing_dotted_keys_and_array_items() {
     );
     check(
         "a = [1, 2, 3]\n",
-        |d| d.remove([Seg::Key("a"), Seg::Index(0)]).map(drop),
+        |d| d.remove([Seg::key("a"), Seg::Index(0)]).map(drop),
         "a = [2, 3]\n",
     );
     check(
         "a = [1, 2, 3]\n",
-        |d| d.remove([Seg::Key("a"), Seg::Index(2)]).map(drop),
+        |d| d.remove([Seg::key("a"), Seg::Index(2)]).map(drop),
         "a = [1, 2]\n",
     );
     check(
         "a = [ 1 ]\n",
-        |d| d.remove([Seg::Key("a"), Seg::Index(0)]).map(drop),
+        |d| d.remove([Seg::key("a"), Seg::Index(0)]).map(drop),
         "a = []\n",
     );
 }
@@ -415,7 +415,7 @@ fn removing_array_of_tables_elements() {
     let src = "[[p]]\nn = 1\n\n[[p]]\nn = 2\n\n[[p]]\nn = 3\n";
     check(
         src,
-        |d| d.remove([Seg::Key("p"), Seg::Index(1)]).map(drop),
+        |d| d.remove([Seg::key("p"), Seg::Index(1)]).map(drop),
         "[[p]]\nn = 1\n\n[[p]]\nn = 3\n",
     );
     check(src, |d| d.remove(["p"]).map(drop), "");
@@ -427,7 +427,7 @@ fn removing_what_isnt_there() {
     assert!(!doc.remove(["nope"]).unwrap());
     assert!(!doc.remove(["package", "nope"]).unwrap());
     assert!(
-        !doc.remove([Seg::Key("features"), Seg::Key("default"), Seg::Index(5)])
+        !doc.remove([Seg::key("features"), Seg::key("default"), Seg::Index(5)])
             .unwrap()
     );
     assert_eq!(doc.to_string(), MANIFEST);
@@ -516,17 +516,17 @@ fn arrays_whose_items_share_lines_keep_their_layout() {
     );
     check(
         src,
-        |d| d.remove([Seg::Key("a"), Seg::Index(0)]).map(drop),
+        |d| d.remove([Seg::key("a"), Seg::Index(0)]).map(drop),
         "a = [2,  # two\n     3]\n",
     );
     check(
         "a = [1,\n  2, 3]\n",
-        |d| d.remove([Seg::Key("a"), Seg::Index(1)]).map(drop),
+        |d| d.remove([Seg::key("a"), Seg::Index(1)]).map(drop),
         "a = [1, 3]\n",
     );
     // Unless that would delete a comment.
-    let err = fails(src, |d| d.remove([Seg::Key("a"), Seg::Index(2)]).map(drop));
-    assert!(matches!(err, EditError::Unsupported(_)), "{err}");
+    let err = fails(src, |d| d.remove([Seg::key("a"), Seg::Index(2)]).map(drop));
+    assert_eq!(err.kind(), ErrorKind::Unsupported, "{err}");
 }
 
 #[test]
@@ -625,7 +625,7 @@ checksum = "5f0e2c6ed6606019b4e29e69dbaba95b11854410e5347d525002456dbbb786b6"
                 .position(|p| p.as_table().unwrap().get("name").unwrap().as_str() == Some("demo"))
                 .unwrap();
             d.set(
-                [Seg::Key("package"), Seg::Index(i), Seg::Key("version")],
+                [Seg::key("package"), Seg::Index(i), Seg::key("version")],
                 "0.2.0",
             )
         },
@@ -664,21 +664,31 @@ fn this_workspace_manifest() {
 #[test]
 fn edits_that_cant_keep_the_layout_fail_and_change_nothing() {
     let err = fails(MANIFEST, |d| d.set(["package"], 1));
-    assert!(matches!(err, EditError::Unsupported(_)), "{err}");
+    assert_eq!(err.kind(), ErrorKind::Unsupported, "{err}");
     let err = fails("[[p]]\n", |d| d.edit_array(["p"], |v| v.clear()).map(drop));
-    assert!(matches!(err, EditError::Unsupported(_)), "{err}");
+    assert_eq!(err.kind(), ErrorKind::Unsupported, "{err}");
 }
 
 #[test]
 fn paths_that_lead_nowhere() {
     let err = fails(MANIFEST, |d| d.set(["package", "name", "x"], 1));
-    assert_eq!(err.to_string(), "`package.name` isn't a table");
-    let err = fails("a = [1]\n", |d| d.set([Seg::Key("a"), Seg::Index(3)], 1));
-    assert_eq!(err.to_string(), "`a` has no item 3");
+    assert_eq!(err.kind(), ErrorKind::Type);
+    assert_eq!(
+        err.to_string(),
+        "`package.name`: expected a table (for the key `x`), found a string"
+    );
+    let err = fails("a = [1]\n", |d| d.set([Seg::key("a"), Seg::Index(3)], 1));
+    assert_eq!(err.kind(), ErrorKind::NotFound);
+    assert_eq!(err.to_string(), "`a`: no item 3");
     let err = fails("a = 1\n", |d| d.edit_array(["a"], |_| {}).map(drop));
-    assert_eq!(err.to_string(), "`a` isn't an array");
+    assert_eq!(err.kind(), ErrorKind::Type);
+    assert_eq!(err.to_string(), "`a`: expected an array, found an integer");
     let err = fails("a = [1]\n", |d| d.edit_string_set(["a"], |_| {}).map(drop));
-    assert_eq!(err.to_string(), "`a` holds items that aren't strings");
+    assert_eq!(err.kind(), ErrorKind::Type);
+    assert_eq!(
+        err.to_string(),
+        "`a`: expected an array of strings, found other items"
+    );
 }
 
 // ---------------------------------------------------------------------
@@ -706,7 +716,7 @@ fn files_are_replaced_only_when_they_change() {
     std::fs::write(&file, "not = [toml").unwrap();
     assert!(matches!(
         forgo_lib_toml::edit_file_in_place(&file, |_| Ok(())),
-        Err(EditError::Parse(_))
+        Err(e) if e.kind() == ErrorKind::Syntax
     ));
     std::fs::remove_dir_all(&dir).unwrap();
 }

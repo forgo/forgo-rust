@@ -24,12 +24,27 @@ pub(crate) fn parse_spans(src: &str, options: &ParseOptions) -> Result<Document,
 pub(crate) fn reparse_spans(doc: &mut Document) -> Result<(), Error> {
     let src = std::mem::replace(&mut doc.src, Box::from(""));
     let options = doc.options;
+    let file = doc.file.take();
     let mut old = std::mem::replace(doc, Document::placeholder());
     old.clear();
-    let mut new = run_in(old, &src, &options, true)?;
-    new.src = src;
-    *doc = new;
-    Ok(())
+    let result = run_in(old, &src, &options, true);
+    match result {
+        Ok(mut new) => {
+            new.src = src;
+            new.file = file;
+            *doc = new;
+            Ok(())
+        }
+        Err(e) => {
+            // The text parsed before: this can't happen, but leave the
+            // document as it was if it does.
+            if let Ok(mut back) = run(&src, &options, false) {
+                back.file = file;
+                *doc = back;
+            }
+            Err(e)
+        }
+    }
 }
 
 fn run(src: &str, options: &ParseOptions, spans: bool) -> Result<Document, Error> {
@@ -541,7 +556,7 @@ impl<'s> Parser<'s> {
             t = match self.doc.find_key(self.src, t, k) {
                 None => {
                     let (id, node) = self.doc.new_table(Kind::Implicit);
-                    self.doc.insert(self.src, t, k, node);
+                    self.doc.insert_entry(self.src, t, k, node);
                     self.defined(at);
                     id
                 }
@@ -577,7 +592,7 @@ impl<'s> Parser<'s> {
                     });
                     let a = (self.doc.arrays.len() - 1) as u32;
                     let node = self.doc.push_node(Node::Array(a));
-                    self.doc.insert(self.src, t, last, node);
+                    self.doc.insert_entry(self.src, t, last, node);
                     self.defined(at);
                     Ok(el)
                 }
@@ -607,7 +622,7 @@ impl<'s> Parser<'s> {
         match existing {
             None => {
                 let (id, node) = self.doc.new_table(Kind::Header);
-                self.doc.insert(self.src, t, last, node);
+                self.doc.insert_entry(self.src, t, last, node);
                 self.defined(at);
                 Ok(id)
             }
@@ -677,7 +692,7 @@ impl<'s> Parser<'s> {
                 format!("the key `{path}` is already defined"),
             );
         }
-        self.doc.insert(self.src, t, first, value);
+        self.doc.insert_entry(self.src, t, first, value);
         Ok(())
     }
 
@@ -721,7 +736,7 @@ impl<'s> Parser<'s> {
             t = match self.doc.find_key(self.src, t, k) {
                 None => {
                     let (id, node) = self.doc.new_table(Kind::Dotted(section));
-                    self.doc.insert(self.src, t, k, node);
+                    self.doc.insert_entry(self.src, t, k, node);
                     self.defined(at);
                     id
                 }
@@ -751,7 +766,7 @@ impl<'s> Parser<'s> {
                 format!("the key `{path}` is already defined"),
             );
         }
-        self.doc.insert(self.src, t, last, value);
+        self.doc.insert_entry(self.src, t, last, value);
         Ok(())
     }
 

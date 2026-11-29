@@ -9,176 +9,81 @@
 //! document.
 
 use crate::doc::{Document, Kind, NONE, Node, Spans, Table};
-use crate::error::Error;
+use crate::error::{Error, ErrorKind, Result};
 use crate::item::{self, Item};
+use crate::path::{IntoPath, Path, Seg};
 use crate::{ParseOptions, Value};
-use std::fmt::{self, Write as _};
-use std::path::Path;
+use std::fmt;
+use std::path::Path as FilePath;
 
 // ---------------------------------------------------------------------
-// Paths
+// Paths inside the editor
 // ---------------------------------------------------------------------
 
-/// One step of a path: a key of a table, or an index of an array.
-///
-/// An index also selects an element of an array of tables (`[[name]]`).
+/// One step of a path inside the editor: a public [`Path`] without
+/// wildcards, borrowing its keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Seg<'a> {
-    /// The value of this key in a table.
+pub(crate) enum Step<'a> {
     Key(&'a str),
-    /// The item at this index in an array.
     Index(usize),
 }
 
-impl<'a> From<&'a str> for Seg<'a> {
-    fn from(key: &'a str) -> Seg<'a> {
-        Seg::Key(key)
-    }
+/// The steps of a path without wildcards: on the stack for paths of up to
+/// eight steps, so an edit's path costs no allocation.
+struct Steps<'a> {
+    len: usize,
+    inline: [Step<'a>; 8],
+    heap: Vec<Step<'a>>,
 }
 
-impl<'a> From<&'a String> for Seg<'a> {
-    fn from(key: &'a String) -> Seg<'a> {
-        Seg::Key(key)
-    }
-}
+impl<'a> std::ops::Deref for Steps<'a> {
+    type Target = [Step<'a>];
 
-impl From<usize> for Seg<'_> {
-    fn from(index: usize) -> Self {
-        Seg::Index(index)
-    }
-}
-
-/// A path from the root table: keys (`&["package", "version"]`), or keys
-/// and indexes (`&[Seg::Key("package"), Seg::Index(0)]`).
-pub trait IntoPath<'a> {
-    /// The steps of the path.
-    fn into_path(self) -> Vec<Seg<'a>>;
-}
-
-impl<'a> IntoPath<'a> for &[&'a str] {
-    fn into_path(self) -> Vec<Seg<'a>> {
-        self.iter().map(|&k| Seg::Key(k)).collect()
-    }
-}
-
-impl<'a, const N: usize> IntoPath<'a> for &[&'a str; N] {
-    fn into_path(self) -> Vec<Seg<'a>> {
-        self.iter().map(|&k| Seg::Key(k)).collect()
-    }
-}
-
-impl<'a, const N: usize> IntoPath<'a> for [&'a str; N] {
-    fn into_path(self) -> Vec<Seg<'a>> {
-        self.iter().map(|&k| Seg::Key(k)).collect()
-    }
-}
-
-impl<'a> IntoPath<'a> for &Vec<&'a str> {
-    fn into_path(self) -> Vec<Seg<'a>> {
-        self.iter().map(|&k| Seg::Key(k)).collect()
-    }
-}
-
-impl<'a> IntoPath<'a> for &'a [String] {
-    fn into_path(self) -> Vec<Seg<'a>> {
-        self.iter().map(|k| Seg::Key(k)).collect()
-    }
-}
-
-impl<'a> IntoPath<'a> for &[Seg<'a>] {
-    fn into_path(self) -> Vec<Seg<'a>> {
-        self.to_vec()
-    }
-}
-
-impl<'a, const N: usize> IntoPath<'a> for &[Seg<'a>; N] {
-    fn into_path(self) -> Vec<Seg<'a>> {
-        self.to_vec()
-    }
-}
-
-impl<'a, const N: usize> IntoPath<'a> for [Seg<'a>; N] {
-    fn into_path(self) -> Vec<Seg<'a>> {
-        self.to_vec()
-    }
-}
-
-impl<'a> IntoPath<'a> for Vec<Seg<'a>> {
-    fn into_path(self) -> Vec<Seg<'a>> {
-        self
-    }
-}
-
-/// A path as TOML writes it: `package.metadata."a key"[2]`.
-fn show(path: &[Seg]) -> String {
-    let mut out = String::new();
-    for seg in path {
-        match seg {
-            Seg::Key(k) => {
-                if !out.is_empty() {
-                    out.push('.');
-                }
-                item::key(&mut out, k);
-            }
-            Seg::Index(i) => {
-                let _ = write!(out, "[{i}]");
-            }
+    fn deref(&self) -> &[Step<'a>] {
+        if self.len <= self.inline.len() {
+            &self.inline[..self.len]
+        } else {
+            &self.heap
         }
     }
-    if out.is_empty() {
-        out.push_str("the root table");
+}
+
+fn steps<'a>(path: &'a Path<'_>) -> Steps<'a> {
+    let step = |s: &'a Seg<'_>| match s {
+        Seg::Key(k) => Step::Key(k),
+        Seg::Index(i) => Step::Index(*i),
+        Seg::Wildcard => unreachable!("wildcards are expanded first"),
+    };
+    let segs = path.segments();
+    let mut out = Steps {
+        len: segs.len(),
+        inline: [Step::Index(0); 8],
+        heap: Vec::new(),
+    };
+    if segs.len() <= out.inline.len() {
+        for (slot, s) in out.inline.iter_mut().zip(segs) {
+            *slot = step(s);
+        }
+    } else {
+        out.heap = segs.iter().map(step).collect();
     }
     out
 }
 
-// ---------------------------------------------------------------------
-// Errors
-// ---------------------------------------------------------------------
-
-/// Why an edit wasn't made. The document is unchanged.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum EditError {
-    /// The path doesn't lead where the edit needs: a missing item, or a
-    /// value of another type on the way.
-    Path(String),
-    /// The edit can't be made without rewriting the document's layout,
-    /// for example replacing a table written as a `[section]` with a
-    /// value, or reordering a list whose items share lines.
-    Unsupported(String),
-    /// The edited text didn't read back as the edit intended. This is a
-    /// bug in the editor; nothing was changed.
-    Verify(String),
-    /// The file isn't valid TOML ([`edit_file_in_place`]).
-    Parse(Error),
-    /// Reading or writing the file failed ([`edit_file_in_place`]).
-    Io(std::io::Error),
+/// The steps as a public path.
+fn to_path(steps: &[Step]) -> Path<'static> {
+    steps
+        .iter()
+        .map(|s| match s {
+            Step::Key(k) => Seg::key(k.to_string()),
+            Step::Index(i) => Seg::Index(*i),
+        })
+        .collect()
 }
 
-impl fmt::Display for EditError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            EditError::Path(m) | EditError::Unsupported(m) | EditError::Verify(m) => f.write_str(m),
-            EditError::Parse(e) => fmt::Display::fmt(e, f),
-            EditError::Io(e) => fmt::Display::fmt(e, f),
-        }
-    }
-}
-
-impl std::error::Error for EditError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            EditError::Parse(e) => Some(e),
-            EditError::Io(e) => Some(e),
-            _ => None,
-        }
-    }
-}
-
-impl From<std::io::Error> for EditError {
-    fn from(e: std::io::Error) -> EditError {
-        EditError::Io(e)
-    }
+/// An error about the value at `steps`.
+fn at(kind: ErrorKind, steps: &[Step], message: impl Into<String>) -> Error {
+    Error::at_path(kind, &to_path(steps), message)
 }
 
 // ---------------------------------------------------------------------
@@ -186,29 +91,6 @@ impl From<std::io::Error> for EditError {
 // ---------------------------------------------------------------------
 
 impl Document {
-    /// The value at `path`: through tables by key and arrays by index.
-    ///
-    /// ```
-    /// use forgo_lib_toml::{Document, Seg};
-    ///
-    /// let doc = Document::parse("[[bin]]\nname = \"a\"\n[[bin]]\nname = \"b\"\n")?;
-    /// let path = [Seg::Key("bin"), Seg::Index(1), Seg::Key("name")];
-    /// assert_eq!(doc.get(&path).unwrap().as_str(), Some("b"));
-    /// assert_eq!(doc.get(["bin"]).unwrap().as_array().unwrap().len(), 2);
-    /// # Ok::<(), forgo_lib_toml::Error>(())
-    /// ```
-    pub fn get<'p>(&self, path: impl IntoPath<'p>) -> Option<Value<'_>> {
-        let mut v = Value::Table(self.root());
-        for seg in path.into_path() {
-            v = match (seg, v) {
-                (Seg::Key(k), Value::Table(t)) => t.get(k)?,
-                (Seg::Index(i), Value::Array(a)) => a.get(i)?,
-                _ => return None,
-            };
-        }
-        Some(v)
-    }
-
     /// Set the value at `path`, keeping the rest of the text.
     ///
     /// - An existing value is replaced where it is written; the key, the
@@ -219,7 +101,9 @@ impl Document {
     ///   that exists, except under the root, where a new `[section]` is
     ///   added at the end of the document.
     ///
-    /// New values are written in TOML 1.0's syntax, tables inline.
+    /// New values are written in TOML 1.0's syntax, tables inline. With a
+    /// wildcard, every match is set, or none (see
+    /// [Wildcards](Document#wildcards)).
     ///
     /// ```
     /// use forgo_lib_toml::Document;
@@ -229,9 +113,9 @@ impl Document {
     /// name = \"demo\"
     /// version = \"0.1.0\"   # bumped by CI
     /// ")?;
-    /// doc.set(["package", "version"], "0.2.0")?;
-    /// doc.set(["package", "edition"], "2024")?;
-    /// doc.set(["dependencies", "serde"], "1")?;
+    /// doc.set("package.version", "0.2.0")?;
+    /// doc.set("package.edition", "2024")?;
+    /// doc.set("dependencies.serde", "1")?;
     /// assert_eq!(doc.to_string(), "\
     /// [package]
     /// name = \"demo\"
@@ -241,22 +125,60 @@ impl Document {
     /// [dependencies]
     /// serde = \"1\"
     /// ");
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// # Ok::<(), forgo_lib_toml::Error>(())
     /// ```
-    pub fn set<'p>(
-        &mut self,
-        path: impl IntoPath<'p>,
-        value: impl Into<Item>,
-    ) -> Result<(), EditError> {
-        let path = path.into_path();
+    ///
+    /// # Errors
+    ///
+    /// The document is unchanged after any error:
+    ///
+    /// - [`ErrorKind::Path`]: `path` isn't a path, or is the root.
+    /// - [`ErrorKind::Type`]: a step meets a value that isn't a table or
+    ///   array.
+    /// - [`ErrorKind::NotFound`]: an index past the end of an array.
+    /// - [`ErrorKind::Unsupported`]: the edit can't keep the layout (for
+    ///   example, replacing a table written as a `[section]` with a value).
+    /// - [`ErrorKind::Verify`]: the edited text didn't read back as
+    ///   intended (a bug in the editor).
+    pub fn set<'p>(&mut self, path: impl IntoPath<'p>, value: impl Into<Item>) -> Result<()> {
         let value = value.into();
-        if path.is_empty() {
-            return Err(EditError::Path("can't replace the root table".into()));
-        }
-        self.ensure_spans()?;
-        let w = self.walk(&path)?;
-        let change = Ed::new(self).plan_set(&w, &path, &value)?;
-        self.apply(change, &path, Expect::Value(&value))
+        let r = path.into_path().and_then(|path| {
+            self.each(&path, |doc, steps| {
+                doc.set_steps(steps, &value).map(|_| false)
+            })
+            .map(|_| ())
+        });
+        r.map_err(|e| self.tag(e))
+    }
+
+    /// Set the value at `path` only if nothing is there: like
+    /// [`Document::set`], but never replacing a value. Returns whether it
+    /// set one.
+    ///
+    /// ```
+    /// use forgo_lib_toml::Document;
+    ///
+    /// let mut doc = Document::parse("[package]\nedition = \"2021\"\n")?;
+    /// assert!(doc.insert("package.license", "MIT")?);
+    /// assert!(!doc.insert("package.edition", "2024")?);
+    /// assert_eq!(doc.to_string(), "[package]\nedition = \"2021\"\nlicense = \"MIT\"\n");
+    /// # Ok::<(), forgo_lib_toml::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::set`].
+    pub fn insert<'p>(&mut self, path: impl IntoPath<'p>, value: impl Into<Item>) -> Result<bool> {
+        let value = value.into();
+        let r = path.into_path().and_then(|path| {
+            self.each(&path, |doc, steps| {
+                if doc.lookup(&to_path(steps))?.is_some() {
+                    return Ok(false);
+                }
+                doc.set_steps(steps, &value).map(|_| true)
+            })
+        });
+        r.map_err(|e| self.tag(e))
     }
 
     /// Remove the value at `path` and everything that writes it: its
@@ -279,26 +201,21 @@ impl Document {
     /// [dev-dependencies]
     /// proptest = \"1\"
     /// ")?;
-    /// assert!(doc.remove(["dependencies", "clap"])?);
-    /// assert!(doc.remove(["dev-dependencies"])?);
-    /// assert!(!doc.remove(["build-dependencies"])?);
+    /// assert!(doc.remove("dependencies.clap")?);
+    /// assert!(doc.remove("dev-dependencies")?);
+    /// assert!(!doc.remove("build-dependencies")?);
     /// assert_eq!(doc.to_string(), "[dependencies]\nserde = \"1\"\n");
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// # Ok::<(), forgo_lib_toml::Error>(())
     /// ```
-    pub fn remove<'p>(&mut self, path: impl IntoPath<'p>) -> Result<bool, EditError> {
-        let path = path.into_path();
-        if path.is_empty() {
-            return Err(EditError::Path("can't remove the root table".into()));
-        }
-        self.ensure_spans()?;
-        let w = self.walk(&path)?;
-        if w.found() < path.len() {
-            return Ok(false);
-        }
-        let gone = self.removal_root(&w, &path);
-        let change = Ed::new(self).plan_remove(&w, &path, gone)?;
-        self.apply(change, &path[..gone], Expect::Gone)?;
-        Ok(true)
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::set`].
+    pub fn remove<'p>(&mut self, path: impl IntoPath<'p>) -> Result<bool> {
+        let r = path
+            .into_path()
+            .and_then(|path| self.each(&path, |doc, steps| doc.remove_steps(steps)));
+        r.map_err(|e| self.tag(e))
     }
 
     /// Change the array at `path` as a list of items. Items that stay
@@ -307,7 +224,8 @@ impl Document {
     /// (indentation, trailing comma). Returns whether anything changed.
     ///
     /// When the array is missing and `f` adds items, it is created as by
-    /// [`set`](Document::set).
+    /// [`set`](Document::set). With a wildcard, `f` is called for each
+    /// match.
     ///
     /// ```
     /// use forgo_lib_toml::{Document, Item};
@@ -318,8 +236,8 @@ impl Document {
     ///     \"serde\",
     /// ]
     /// ")?;
-    /// doc.edit_array(["features"], |items| {
-    ///     items.retain(|i| i != &Item::from("serde"));
+    /// doc.edit_array("features", |items| {
+    ///     items.retain(|i| i.as_str() != Some("serde"));
     ///     items.push(Item::from("alloc"));
     /// })?;
     /// assert_eq!(doc.to_string(), "\
@@ -328,34 +246,187 @@ impl Document {
     ///     \"alloc\",
     /// ]
     /// ");
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// # Ok::<(), forgo_lib_toml::Error>(())
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::set`]; [`ErrorKind::Type`] when the value isn't an
+    /// array, and [`ErrorKind::Unsupported`] for an array of tables
+    /// (`[[…]]` sections, edited one table at a time).
     pub fn edit_array<'p>(
         &mut self,
         path: impl IntoPath<'p>,
-        f: impl FnOnce(&mut Vec<Item>),
-    ) -> Result<bool, EditError> {
-        let path = path.into_path();
+        mut f: impl FnMut(&mut Vec<Item>),
+    ) -> Result<bool> {
+        let r = path
+            .into_path()
+            .and_then(|path| self.each(&path, |doc, steps| doc.edit_array_steps(steps, &mut f)));
+        r.map_err(|e| self.tag(e))
+    }
+
+    /// Change an array of strings as a sorted set: `f` edits the strings,
+    /// then they are sorted and duplicates dropped, keeping each one's
+    /// text and comments as [`edit_array`](Document::edit_array) does.
+    /// Returns whether anything changed.
+    ///
+    /// ```
+    /// use forgo_lib_toml::Document;
+    ///
+    /// let mut doc = Document::parse("\
+    /// [workspace]
+    /// members = [
+    ///     \"crates/b\",
+    ///     \"crates/a\",
+    /// ]
+    /// ")?;
+    /// doc.edit_string_set("workspace.members", |m| m.push("crates/c".into()))?;
+    /// assert_eq!(doc.to_string(), "\
+    /// [workspace]
+    /// members = [
+    ///     \"crates/a\",
+    ///     \"crates/b\",
+    ///     \"crates/c\",
+    /// ]
+    /// ");
+    /// # Ok::<(), forgo_lib_toml::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::edit_array`]; [`ErrorKind::Type`] when an item isn't
+    /// a string.
+    pub fn edit_string_set<'p>(
+        &mut self,
+        path: impl IntoPath<'p>,
+        mut f: impl FnMut(&mut Vec<String>),
+    ) -> Result<bool> {
+        let r = path.into_path().and_then(|path| {
+            self.each(&path, |doc, steps| {
+                let mut not_strings = false;
+                let changed = doc.edit_array_steps(steps, &mut |items: &mut Vec<Item>| {
+                    let Some(mut strings) = items
+                        .iter()
+                        .map(|i| i.as_str().map(str::to_string))
+                        .collect::<Option<Vec<String>>>()
+                    else {
+                        not_strings = true;
+                        return;
+                    };
+                    f(&mut strings);
+                    strings.sort();
+                    strings.dedup();
+                    *items = strings.into_iter().map(Item::String).collect();
+                })?;
+                if not_strings {
+                    return Err(at(
+                        ErrorKind::Type,
+                        steps,
+                        "expected an array of strings, found other items",
+                    ));
+                }
+                Ok(changed)
+            })
+        });
+        r.map_err(|e| self.tag(e))
+    }
+
+    /// Runs `edit` on the path, or on every match of a wildcard: all of
+    /// them or, if one fails, none. Returns whether any edit changed the
+    /// document.
+    fn each(
+        &mut self,
+        path: &Path<'_>,
+        mut edit: impl FnMut(&mut Document, &[Step]) -> Result<bool>,
+    ) -> Result<bool> {
+        if path.is_empty() {
+            return Err(Error::new(
+                ErrorKind::Path,
+                "the root table can't be replaced or removed",
+            ));
+        }
+        if !path.has_wildcard() {
+            return edit(self, &steps(path));
+        }
+        // Expand every wildcard over the values there are; the steps after
+        // the last one may lead to values that don't exist yet.
+        let last = path
+            .segments()
+            .iter()
+            .rposition(|s| *s == Seg::Wildcard)
+            .expect("a wildcard");
+        let prefix: Path<'_> = path.segments()[..=last].iter().cloned().collect();
+        let mut targets: Vec<Path<'static>> = self.select(&prefix).map(|(p, _)| p).collect();
+        for p in &mut targets {
+            for seg in &path.segments()[last + 1..] {
+                p.push(seg.clone().into_owned());
+            }
+        }
+        // Later matches first, so removing one doesn't move the others.
+        let before = self.clone();
+        let mut changed = false;
+        for target in targets.iter().rev() {
+            match edit(self, &steps(target)) {
+                Ok(c) => changed |= c,
+                Err(e) => {
+                    *self = before;
+                    return Err(e);
+                }
+            }
+        }
+        Ok(changed)
+    }
+
+    fn set_steps(&mut self, path: &[Step], value: &Item) -> Result<()> {
         self.ensure_spans()?;
-        let w = self.walk(&path)?;
+        let w = self.walk(path)?;
+        let change = Ed::new(self).plan_set(&w, path, value)?;
+        self.apply(change, path, Expect::Value(value))
+    }
+
+    fn remove_steps(&mut self, path: &[Step]) -> Result<bool> {
+        self.ensure_spans()?;
+        let w = self.walk(path)?;
+        if w.found() < path.len() {
+            return Ok(false);
+        }
+        let gone = self.removal_root(&w, path);
+        let change = Ed::new(self).plan_remove(&w, path, gone)?;
+        self.apply(change, &path[..gone], Expect::Gone)?;
+        Ok(true)
+    }
+
+    fn edit_array_steps(
+        &mut self,
+        path: &[Step],
+        f: &mut dyn FnMut(&mut Vec<Item>),
+    ) -> Result<bool> {
+        self.ensure_spans()?;
+        let w = self.walk(path)?;
         if w.found() < path.len() {
             let mut items = Vec::new();
             f(&mut items);
             if items.is_empty() {
                 return Ok(false);
             }
-            self.set(path, Item::Array(items))?;
+            self.set_steps(path, &Item::Array(items))?;
             return Ok(true);
         }
         let node = w.node();
         let Node::Array(a) = self.nodes[node as usize] else {
-            return Err(EditError::Path(format!("`{}` isn't an array", show(&path))));
+            let found = self.value(node).type_name();
+            return Err(at(
+                ErrorKind::Type,
+                path,
+                format!("expected an array, found {}", crate::typed::a(found)),
+            ));
         };
         if self.arrays[a as usize].is_tables() {
-            return Err(EditError::Unsupported(format!(
-                "`{}` is an array of tables (`[[…]]` sections); edit its tables one by one",
-                show(&path)
-            )));
+            return Err(at(
+                ErrorKind::Unsupported,
+                path,
+                "an array of tables (`[[…]]` sections): edit its tables one by one",
+            ));
         }
         let old: Vec<Item> = self
             .array_items(a)
@@ -385,83 +456,23 @@ impl Document {
         let list = ed.array_list(node, a);
         let text = ed
             .rebuild(&list, &parts)
-            .map_err(|why| unsupported(&path, why))?;
+            .map_err(|why| unsupported(path, why))?;
         let change = Change::Value {
             start: list.open,
             end: list.close + 1,
             text,
-            slot: w.slot(w.found(), self, &path),
+            slot: w.slot(w.found(), self, path),
             depth: w.depth(w.found(), self),
             expect: Some(Item::Array(items.clone())),
         };
-        self.apply(change, &path, Expect::Items(&items))?;
+        self.apply(change, path, Expect::Items(&items))?;
         Ok(true)
     }
 
-    /// Change an array of strings as a sorted set: `f` edits the strings,
-    /// then they are sorted and duplicates dropped, keeping each one's
-    /// text and comments as [`edit_array`](Document::edit_array) does.
-    /// An error if an item isn't a string. Returns whether anything
-    /// changed.
-    ///
-    /// ```
-    /// use forgo_lib_toml::Document;
-    ///
-    /// let mut doc = Document::parse("\
-    /// [workspace]
-    /// members = [
-    ///     \"crates/b\",
-    ///     \"crates/a\",
-    /// ]
-    /// ")?;
-    /// doc.edit_string_set(["workspace", "members"], |m| m.push("crates/c".into()))?;
-    /// assert_eq!(doc.to_string(), "\
-    /// [workspace]
-    /// members = [
-    ///     \"crates/a\",
-    ///     \"crates/b\",
-    ///     \"crates/c\",
-    /// ]
-    /// ");
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn edit_string_set<'p>(
-        &mut self,
-        path: impl IntoPath<'p>,
-        f: impl FnOnce(&mut Vec<String>),
-    ) -> Result<bool, EditError> {
-        let path = path.into_path();
-        let mut not_strings = false;
-        let changed = self.edit_array(path.clone(), |items| {
-            let Some(mut strings) = items
-                .iter()
-                .map(|i| match i {
-                    Item::String(s) => Some(s.clone()),
-                    _ => None,
-                })
-                .collect::<Option<Vec<String>>>()
-            else {
-                not_strings = true;
-                return;
-            };
-            f(&mut strings);
-            strings.sort();
-            strings.dedup();
-            *items = strings.into_iter().map(Item::String).collect();
-        })?;
-        if not_strings {
-            return Err(EditError::Path(format!(
-                "`{}` holds items that aren't strings",
-                show(&path)
-            )));
-        }
-        Ok(changed)
-    }
-
     /// Parse again with positions, once, for edits.
-    fn ensure_spans(&mut self) -> Result<(), EditError> {
+    fn ensure_spans(&mut self) -> Result<()> {
         if self.spans.is_none() {
-            crate::parse::reparse_spans(self).map_err(EditError::Parse)?;
+            crate::parse::reparse_spans(self)?;
         }
         Ok(())
     }
@@ -472,12 +483,13 @@ impl Document {
     /// in their context (which checks them), and the rest of the document
     /// only moves. Anything else is spliced and the whole text parsed
     /// again and compared with the old document ([`commit`]).
-    fn apply(&mut self, change: Change, path: &[Seg], expect: Expect) -> Result<(), EditError> {
+    fn apply(&mut self, change: Change, path: &[Step], expect: Expect) -> Result<()> {
         let failed = |why: &str| {
-            EditError::Verify(format!(
-                "editing `{}` {why}; nothing was changed",
-                show(path)
-            ))
+            at(
+                ErrorKind::Verify,
+                path,
+                format!("the edit {why}; nothing was changed"),
+            )
         };
         let (start, end, text) = match &change {
             Change::Reparse(_) => {
@@ -578,8 +590,8 @@ impl Document {
             let mut probe = Some(0u32);
             for seg in path {
                 probe = probe.and_then(|n| match (*seg, self.nodes[n as usize]) {
-                    (Seg::Key(k), Node::Table(t)) => self.find(&self.src, t, k.as_bytes()),
-                    (Seg::Index(i), Node::Array(a)) => self.array_items(a).get(i).copied(),
+                    (Step::Key(k), Node::Table(t)) => self.find(&self.src, t, k.as_bytes()),
+                    (Step::Index(i), Node::Array(a)) => self.array_items(a).get(i).copied(),
                     _ => None,
                 });
             }
@@ -636,38 +648,35 @@ impl Document {
 
     /// Apply `splices`, read the text back, and check it holds exactly
     /// the change: then it becomes the document.
-    fn commit(
-        &mut self,
-        splices: Vec<Splice>,
-        path: &[Seg],
-        expect: Expect,
-    ) -> Result<(), EditError> {
+    fn commit(&mut self, splices: Vec<Splice>, path: &[Step], expect: Expect) -> Result<()> {
         let text = apply(&self.src, splices);
         let new = crate::parse::parse_spans(&text, &self.options).map_err(|e| {
-            EditError::Verify(format!(
-                "editing `{}` made text that doesn't parse ({e}); nothing was changed",
-                show(path)
-            ))
+            at(
+                ErrorKind::Verify,
+                path,
+                format!("the edit made text that doesn't parse ({e}); nothing was changed"),
+            )
         })?;
         if !same_except(self, Some(0), &new, Some(0), path, &expect) {
-            return Err(EditError::Verify(format!(
-                "editing `{}` didn't read back as intended; nothing was changed",
-                show(path)
-            )));
+            return Err(at(
+                ErrorKind::Verify,
+                path,
+                "the edit didn't read back as intended; nothing was changed",
+            ));
         }
         *self = new;
         Ok(())
     }
 
     /// Follow `path` as far as it exists.
-    fn walk(&self, path: &[Seg]) -> Result<Walk, EditError> {
+    fn walk(&self, path: &[Step]) -> Result<Walk> {
         let mut w = Walk {
             nodes: vec![0],
             entries: Vec::new(),
         };
         for (n, seg) in path.iter().enumerate() {
             let next = match (*seg, self.nodes[w.node() as usize]) {
-                (Seg::Key(k), Node::Table(t)) => {
+                (Step::Key(k), Node::Table(t)) => {
                     match self.find_entry(&self.src, t, k.as_bytes()) {
                         Some(e) => {
                             w.entries.push(e);
@@ -676,24 +685,34 @@ impl Document {
                         None => break,
                     }
                 }
-                (Seg::Index(i), Node::Array(a)) => match self.array_items(a).get(i) {
+                (Step::Index(i), Node::Array(a)) => match self.array_items(a).get(i) {
                     Some(&item) => {
                         w.entries.push(NONE);
                         item
                     }
                     None => break,
                 },
-                (Seg::Key(_), _) => {
-                    return Err(EditError::Path(format!(
-                        "`{}` isn't a table",
-                        show(&path[..n])
-                    )));
+                (Step::Key(k), _) => {
+                    let found = self.value(w.node()).type_name();
+                    return Err(at(
+                        ErrorKind::Type,
+                        &path[..n],
+                        format!(
+                            "expected a table (for the key `{k}`), found {}",
+                            crate::typed::a(found)
+                        ),
+                    ));
                 }
-                (Seg::Index(_), _) => {
-                    return Err(EditError::Path(format!(
-                        "`{}` isn't an array",
-                        show(&path[..n])
-                    )));
+                (Step::Index(i), _) => {
+                    let found = self.value(w.node()).type_name();
+                    return Err(at(
+                        ErrorKind::Type,
+                        &path[..n],
+                        format!(
+                            "expected an array (for index {i}), found {}",
+                            crate::typed::a(found)
+                        ),
+                    ));
                 }
             };
             w.nodes.push(next);
@@ -704,7 +723,7 @@ impl Document {
     /// How much of `path` a removal takes away: the target, and the
     /// tables above it that it would leave empty and that nothing else
     /// defines.
-    fn removal_root(&self, w: &Walk, path: &[Seg]) -> usize {
+    fn removal_root(&self, w: &Walk, path: &[Step]) -> usize {
         let mut m = path.len();
         while m > 1 {
             let vanishes = match self.nodes[w.nodes[m - 1] as usize] {
@@ -737,45 +756,82 @@ impl fmt::Display for Document {
     }
 }
 
-/// Read a TOML file, let `f` edit it, and write it back if it changed:
-/// to a temporary file next to it, then renamed over it, keeping its
-/// permissions. Returns whether the file changed.
+/// Read a TOML file, let `f` edit it, and write it back if it changed.
+/// Returns whether the file changed.
+///
+/// The file is replaced atomically: the new text goes to a temporary file
+/// next to it (with the file's permissions), which is flushed to disk and
+/// renamed over the file. A failed edit, or an edit that changes nothing,
+/// leaves the file untouched. The document is parsed for editing
+/// ([`ParseOptions::for_editing`]), and remembers the file, so errors name
+/// it.
 ///
 /// ```no_run
 /// use forgo_lib_toml::edit_file_in_place;
 ///
-/// edit_file_in_place("Cargo.toml", |doc| {
-///     doc.edit_string_set(["workspace", "members"], |m| m.push("crates/new".into()))?;
+/// let changed = edit_file_in_place("Cargo.toml", |doc| {
+///     doc.edit_string_set("workspace.members", |m| m.push("crates/new".into()))?;
 ///     Ok(())
 /// })?;
-/// # Ok::<(), forgo_lib_toml::EditError>(())
+/// # Ok::<(), forgo_lib_toml::Error>(())
 /// ```
+///
+/// # Errors
+///
+/// [`ErrorKind::Io`] when the file can't be read or written (with the I/O
+/// error as the source), a parse error, or `f`'s error; each with the
+/// file ([`Error::file`]).
 pub fn edit_file_in_place(
-    path: impl AsRef<Path>,
-    f: impl FnOnce(&mut Document) -> Result<(), EditError>,
-) -> Result<bool, EditError> {
+    path: impl AsRef<FilePath>,
+    f: impl FnOnce(&mut Document) -> Result<()>,
+) -> Result<bool> {
     let path = path.as_ref();
-    let bytes = std::fs::read(path)?;
-    let mut doc = Document::from_slice(&bytes, &ParseOptions::default().for_editing())
-        .map_err(EditError::Parse)?;
-    f(&mut doc)?;
-    if doc.src.as_bytes() == bytes {
+    let mut doc = Document::read_with(path, &ParseOptions::default().for_editing())?;
+    let before = doc.src.clone();
+    f(&mut doc).map_err(|e| e.with_file(path))?;
+    if doc.src == before {
         return Ok(false);
     }
-    write_atomically(path, doc.src.as_bytes())?;
+    write_atomically(path, doc.src.as_bytes()).map_err(|e| Error::from(e).with_file(path))?;
     Ok(true)
 }
 
-fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// Write `bytes` over `path` atomically: to a temporary file in the same
+/// directory (with `path`'s permissions), flushed to disk, then renamed
+/// over `path`, and the directory flushed where that's possible.
+pub(crate) fn write_atomically(path: &FilePath, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let tmp = path.with_file_name(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     let result = (|| {
-        std::fs::write(&tmp, bytes)?;
-        std::fs::set_permissions(&tmp, std::fs::metadata(path)?.permissions())?;
-        std::fs::rename(&tmp, path)
+        let permissions = std::fs::metadata(path)?.permissions();
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        file.write_all(bytes)?;
+        file.set_permissions(permissions)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)?;
+        // The rename itself is durable once the directory is flushed (on
+        // Unix; Windows can't open a directory as a file).
+        #[cfg(unix)]
+        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty())
+            && let Ok(d) = std::fs::File::open(dir)
+        {
+            let _ = d.sync_all();
+        }
+        Ok(())
     })();
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -801,7 +857,7 @@ fn same_except(
     x: Option<u32>,
     b: &Document,
     y: Option<u32>,
-    path: &[Seg],
+    path: &[Step],
     expect: &Expect,
 ) -> bool {
     let Some((seg, rest)) = path.split_first() else {
@@ -818,7 +874,7 @@ fn same_except(
         };
     };
     match *seg {
-        Seg::Key(k) => {
+        Step::Key(k) => {
             let old = match x.map(|n| a.nodes[n as usize]) {
                 Some(Node::Table(t)) => Some(t),
                 None => None,
@@ -842,7 +898,7 @@ fn same_except(
                     expect,
                 )
         }
-        Seg::Index(i) => {
+        Step::Index(i) => {
             let (Some(Node::Array(p)), Some(Node::Array(q))) = (
                 x.map(|n| a.nodes[n as usize]),
                 y.map(|n| b.nodes[n as usize]),
@@ -1089,10 +1145,10 @@ impl Walk {
     }
 
     /// Where node `j` of the walk (after the root) is held.
-    fn slot(&self, j: usize, doc: &Document, path: &[Seg]) -> Slot {
+    fn slot(&self, j: usize, doc: &Document, path: &[Step]) -> Slot {
         match path[j - 1] {
-            Seg::Key(_) => Slot::Entry(self.entries[j - 1]),
-            Seg::Index(i) => match doc.nodes[self.nodes[j - 1] as usize] {
+            Step::Key(_) => Slot::Entry(self.entries[j - 1]),
+            Step::Index(i) => match doc.nodes[self.nodes[j - 1] as usize] {
                 Node::Array(a) => Slot::Item(a, i),
                 _ => unreachable!("an index steps into an array"),
             },
@@ -1235,8 +1291,12 @@ fn dotted<'k>(keys: impl IntoIterator<Item = &'k str>) -> String {
     s
 }
 
-fn unsupported(path: &[Seg], why: String) -> EditError {
-    EditError::Unsupported(format!("can't edit `{}` in place: {why}", show(path)))
+fn unsupported(path: &[Step], why: String) -> Error {
+    at(
+        ErrorKind::Unsupported,
+        path,
+        format!("can't edit it in place: {why}"),
+    )
 }
 
 fn line_start(src: &str, pos: usize) -> usize {
@@ -1286,7 +1346,7 @@ impl<'d> Ed<'d> {
 
     // -- set ------------------------------------------------------------
 
-    fn plan_set(&self, w: &Walk, path: &[Seg], value: &Item) -> Result<Change, EditError> {
+    fn plan_set(&self, w: &Walk, path: &[Step], value: &Item) -> Result<Change> {
         let found = w.found();
         if found == path.len() {
             let node = w.node();
@@ -1310,21 +1370,20 @@ impl<'d> Ed<'d> {
         let mut keys = Vec::new();
         for (n, seg) in path.iter().enumerate().skip(found) {
             match seg {
-                Seg::Key(k) => keys.push(*k),
-                Seg::Index(i) => {
-                    return Err(EditError::Path(format!(
-                        "`{}` has no item {i}",
-                        show(&path[..n])
-                    )));
+                Step::Key(k) => keys.push(*k),
+                Step::Index(i) => {
+                    return Err(at(ErrorKind::NotFound, &path[..n], format!("no item {i}")));
                 }
             }
         }
         let parent = w.node();
         let Node::Table(t) = self.doc.nodes[parent as usize] else {
-            return Err(EditError::Path(format!(
-                "`{}` isn't a table",
-                show(&path[..found])
-            )));
+            let what = self.doc.value(parent).type_name();
+            return Err(at(
+                ErrorKind::Type,
+                &path[..found],
+                format!("expected a table, found {}", crate::typed::a(what)),
+            ));
         };
         let pair = |prefix: &[&str]| {
             let mut s = dotted(prefix.iter().chain(&keys).copied());
@@ -1350,8 +1409,8 @@ impl<'d> Ed<'d> {
                 let prefix: Vec<&str> = path[j..found]
                     .iter()
                     .filter_map(|seg| match seg {
-                        Seg::Key(k) => Some(*k),
-                        Seg::Index(_) => None,
+                        Step::Key(k) => Some(*k),
+                        Step::Index(_) => None,
                     })
                     .collect();
                 if self.kind(s) == Kind::Inline {
@@ -1366,8 +1425,8 @@ impl<'d> Ed<'d> {
                 let head: Vec<&str> = path[..found]
                     .iter()
                     .filter_map(|seg| match seg {
-                        Seg::Key(k) => Some(*k),
-                        Seg::Index(_) => None,
+                        Step::Key(k) => Some(*k),
+                        Step::Index(_) => None,
                     })
                     .collect();
                 let header = format!("[{}]", dotted(head));
@@ -1502,8 +1561,8 @@ impl<'d> Ed<'d> {
         keys: &[&str],
         value: &Item,
         pair: String,
-        path: &[Seg],
-    ) -> Result<Change, EditError> {
+        path: &[Step],
+    ) -> Result<Change> {
         let node = w.nodes[j];
         let list = self.inline_list(node);
         let mut parts: Vec<Part> = (0..list.elems.len()).map(Part::Old).collect();
@@ -1525,11 +1584,11 @@ impl<'d> Ed<'d> {
 
     // -- remove ---------------------------------------------------------
 
-    fn plan_remove(&self, w: &Walk, path: &[Seg], gone: usize) -> Result<Change, EditError> {
+    fn plan_remove(&self, w: &Walk, path: &[Step], gone: usize) -> Result<Change> {
         let n = path.len();
         let target = w.nodes[n];
         let container = w.nodes[n - 1];
-        if let (Node::Array(a), Seg::Index(i)) = (self.doc.nodes[container as usize], path[n - 1])
+        if let (Node::Array(a), Step::Index(i)) = (self.doc.nodes[container as usize], path[n - 1])
             && !self.doc.arrays[a as usize].is_tables()
         {
             let list = self.array_list(container, a);
@@ -1595,8 +1654,8 @@ impl<'d> Ed<'d> {
             let keys: Vec<&str> = path[j..gone]
                 .iter()
                 .map(|seg| match seg {
-                    Seg::Key(k) => *k,
-                    Seg::Index(_) => unreachable!("inline tables hold keys"),
+                    Step::Key(k) => *k,
+                    Step::Index(_) => unreachable!("inline tables hold keys"),
                 })
                 .collect();
             let mut expect = self.doc.value(*owner).to_item();

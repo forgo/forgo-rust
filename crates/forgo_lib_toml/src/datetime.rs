@@ -332,3 +332,38 @@ impl fmt::Display for Datetime {
         Ok(())
     }
 }
+
+impl std::str::FromStr for Datetime {
+    type Err = crate::Error;
+
+    /// Reads a date-time as TOML writes it: `1979-05-27T07:32:00Z`,
+    /// `1979-05-27 07:32:00-07:00`, `1979-05-27`, `07:32:00` (seconds may
+    /// be left out, as TOML 1.1 allows).
+    ///
+    /// ```
+    /// use forgo_lib_toml::Datetime;
+    ///
+    /// let d: Datetime = "1979-05-27T07:32:00Z".parse()?;
+    /// assert_eq!(d.date.unwrap().year, 1979);
+    /// # Ok::<(), forgo_lib_toml::Error>(())
+    /// ```
+    fn from_str(text: &str) -> Result<Datetime, crate::Error> {
+        use crate::{Error, ErrorKind};
+        match parse(text.as_bytes(), 0, true) {
+            Ok((d, end)) if end == text.len() => Ok(d),
+            Ok((_, end)) => Err(Error::at(
+                text,
+                end,
+                ErrorKind::Datetime,
+                "unexpected text after the date or time",
+            )),
+            Err(DtError::Syntax(at)) => Err(Error::at(
+                text,
+                at,
+                ErrorKind::Datetime,
+                "malformed date or time",
+            )),
+            Err(DtError::Range(at, why)) => Err(Error::at(text, at, ErrorKind::Datetime, why)),
+        }
+    }
+}

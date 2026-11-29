@@ -2,12 +2,12 @@
 //! value, add keys to every table (and under new tables), remove the
 //! value, and reverse and extend every array.
 //!
-//! No edit may panic or fail its own check (`EditError::Verify` is a
+//! No edit may panic or fail its own check (`ErrorKind::Verify` is a
 //! bug). Each edit that succeeds is checked again here, independently of
 //! the crate's check: the path holds what was asked, and every other
 //! value is as it was.
 
-use forgo_lib_toml::{Document, EditError, Item, ParseOptions, Seg, TomlVersion, Value};
+use forgo_lib_toml::{Document, ErrorKind, Item, ParseOptions, Seg, TomlVersion, Value};
 use std::path::Path;
 
 fn corpus() -> Vec<(String, String, TomlVersion)> {
@@ -47,7 +47,7 @@ enum P {
 fn segs(path: &[P]) -> Vec<Seg<'_>> {
     path.iter()
         .map(|p| match p {
-            P::Key(k) => Seg::Key(k),
+            P::Key(k) => Seg::key(k),
             P::Index(i) => Seg::Index(*i),
         })
         .collect()
@@ -173,7 +173,7 @@ fn run(
     doc: &Document,
     what: &str,
     stats: &mut Stats,
-    f: impl FnOnce(&mut Document) -> Result<(), EditError>,
+    f: impl FnOnce(&mut Document) -> forgo_lib_toml::Result<()>,
     check: impl FnOnce(&Document) -> Result<(), String>,
 ) {
     let mut edited = doc.clone();
@@ -191,7 +191,8 @@ fn run(
             .unwrap_or_else(|e| panic!("{name}: {what}: {e}"));
             assert!(same(&again.to_item(), &edited.to_item()), "{name}: {what}");
         }
-        Err(EditError::Unsupported(why)) => {
+        Err(e) if e.kind() == ErrorKind::Unsupported => {
+            let why = e.message();
             stats.unsupported += 1;
             if std::env::var("SHOW_UNSUPPORTED").is_ok() {
                 let why = why.split(": ").last().unwrap_or("").to_string();
@@ -207,7 +208,12 @@ fn run(
                 "{name}: {what}: a failed edit changed the text"
             );
         }
-        Err(EditError::Path(_)) => {
+        Err(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::Type | ErrorKind::NotFound | ErrorKind::Path
+            ) =>
+        {
             stats.path += 1;
             assert_eq!(
                 edited.to_string(),
@@ -422,7 +428,9 @@ fn chains_of_edits_on_one_document() {
                         "{name}: edit {n} at {path:?}"
                     );
                 }
-                Err(EditError::Verify(e)) => panic!("{name}: edit {n} at {path:?}: {e}\n{before}"),
+                Err(e) if e.kind() == ErrorKind::Verify => {
+                    panic!("{name}: edit {n} at {path:?}: {e}\n{before}")
+                }
                 Err(_) => assert_eq!(
                     doc.to_string(),
                     before.to_string(),
