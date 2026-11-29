@@ -18,6 +18,7 @@
 //!
 //! Not published; built inside each benchmark crate's own lockfile.
 
+pub mod ab;
 pub mod alloc;
 pub mod child;
 pub mod format;
