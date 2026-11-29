@@ -106,33 +106,52 @@ pub(crate) fn float_value(s: &str) -> Option<f64> {
     }
 }
 
-/// Resolve a scalar's text using its style and resolved tag.
-pub(crate) fn resolve(text: String, style: ScalarStyle, tag: Option<&str>) -> Scalar {
+/// What a scalar resolves to, from its text, style and resolved tag.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Kind {
+    Null,
+    Bool(bool),
+    /// Core-schema integer text.
+    Int,
+    /// Core-schema float text (or an integer tagged `!!float`).
+    Float,
+    Str,
+}
+
+/// Resolve a scalar without taking its text.
+pub(crate) fn kind(text: &str, style: ScalarStyle, tag: Option<&str>) -> Kind {
     let core = tag.and_then(|t| t.strip_prefix(CORE));
     match (tag, core) {
-        (None, _) if style == ScalarStyle::Plain => resolve_plain(text),
-        (None, _) | (Some("!"), _) => Scalar::Str(text),
-        (_, Some("str")) => Scalar::Str(text),
-        (_, Some("null")) if is_null(&text) => Scalar::Null,
-        (_, Some("bool")) => match parse_bool(&text) {
-            Some(b) => Scalar::Bool(b),
-            None => Scalar::Str(text),
-        },
-        (_, Some("int")) if is_int(&text) => Scalar::Num { text },
-        (_, Some("float")) if is_float(&text) || is_int(&text) => Scalar::Num { text },
-        _ => Scalar::Str(text),
+        (None, _) if style == ScalarStyle::Plain => {
+            if is_null(text) {
+                Kind::Null
+            } else if let Some(b) = parse_bool(text) {
+                Kind::Bool(b)
+            } else if is_int(text) {
+                Kind::Int
+            } else if is_float(text) {
+                Kind::Float
+            } else {
+                Kind::Str
+            }
+        }
+        (None, _) | (Some("!"), _) => Kind::Str,
+        (_, Some("str")) => Kind::Str,
+        (_, Some("null")) if is_null(text) => Kind::Null,
+        (_, Some("bool")) => parse_bool(text).map_or(Kind::Str, Kind::Bool),
+        (_, Some("int")) if is_int(text) => Kind::Int,
+        (_, Some("float")) if is_float(text) || is_int(text) => Kind::Float,
+        _ => Kind::Str,
     }
 }
 
-fn resolve_plain(text: String) -> Scalar {
-    if is_null(&text) {
-        Scalar::Null
-    } else if let Some(b) = parse_bool(&text) {
-        Scalar::Bool(b)
-    } else if is_int(&text) || is_float(&text) {
-        Scalar::Num { text }
-    } else {
-        Scalar::Str(text)
+/// Resolve a scalar's text using its style and resolved tag.
+pub(crate) fn resolve(text: String, style: ScalarStyle, tag: Option<&str>) -> Scalar {
+    match kind(&text, style, tag) {
+        Kind::Null => Scalar::Null,
+        Kind::Bool(b) => Scalar::Bool(b),
+        Kind::Int | Kind::Float => Scalar::Num { text },
+        Kind::Str => Scalar::Str(text),
     }
 }
 

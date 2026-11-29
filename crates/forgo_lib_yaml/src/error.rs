@@ -181,6 +181,17 @@ impl Error {
         e
     }
 
+    /// The same error at byte `offset` of `src`, unless it already says
+    /// where it is.
+    #[cfg_attr(not(feature = "serde"), allow(dead_code))]
+    pub(crate) fn or_at(self, src: &str, offset: usize) -> Error {
+        if self.0.position.is_some() {
+            self
+        } else {
+            self.at_offset_of(src, offset)
+        }
+    }
+
     /// The same error under `base`: its path, if it has one, is relative
     /// to `base`; without one, it's about `base` itself.
     pub(crate) fn within(mut self, base: &Path<'_>) -> Error {

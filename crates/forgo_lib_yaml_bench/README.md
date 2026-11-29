@@ -131,6 +131,7 @@ rendered from them.
 | threads | MB/s | each thread loads its own copy, from one thread to every core |
 | shared tree | reads/s | one loaded tree read from every thread |
 | edit | µs | parse, five edits, write, keeping everything else byte for byte |
+| typed | MB/s, count, bytes | read the k8s and CI streams into Rust types through serde (`src/typed.rs`), each library's values checked against forgo_lib_yaml's first |
 | build | s, bytes | a small program per crate, built clean; its stripped size |
 
 - MB is 10⁶ bytes. Inputs are generated, so every run uses the same text.
