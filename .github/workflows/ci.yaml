@@ -64,6 +64,7 @@ jobs:
         run: |
           rustup toolchain install "$MSRV" --profile minimal
           cargo +"$MSRV" check -p "$CRATE"
+          cargo +"$MSRV" check -p "$CRATE" --all-features
 
   test:
     runs-on: ubuntu-latest

@@ -20,6 +20,7 @@
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 /// The README's examples, compiled and run as doctests.
 #[cfg(doctest)]
@@ -34,6 +35,8 @@ mod item;
 mod parse;
 mod path;
 mod read;
+#[cfg(feature = "serde")]
+mod serde_impl;
 mod typed;
 
 pub use datetime::{Date, Datetime, Offset, Time};
@@ -43,6 +46,8 @@ pub use error::{Error, ErrorKind, Result};
 pub use item::Item;
 pub use path::{IntoPath, Path, Seg};
 pub use read::Select;
+#[cfg(feature = "serde")]
+pub use serde_impl::{from_document, from_slice, from_str, from_value, to_item, to_string};
 pub use typed::FromValue;
 
 // Every type can be sent to and shared between threads: a document is

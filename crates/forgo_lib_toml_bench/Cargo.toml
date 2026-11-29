@@ -20,16 +20,16 @@ license = "MIT"
 [workspace]
 
 [dependencies]
-forgo_lib_toml = { path = "../forgo_lib_toml" }
+forgo_lib_toml = { path = "../forgo_lib_toml", features = ["serde"] }
 forgo_bench_harness = { path = "../forgo_bench_harness" }
 basic-toml = "=0.1.10"
 boml = "=2.0.1"
-serde = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 taplo = "=0.14.0"
 toml = "=1.2.3"
 toml-span = "=0.7.2"
-toml-spanner = { version = "=1.0.3", features = ["to-toml"] }
+toml-spanner = { version = "=1.0.3", features = ["to-toml", "derive"] }
 toml_edit = "=0.25.21"
 toml_parser = "=1.1.7"
 

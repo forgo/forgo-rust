@@ -185,6 +185,33 @@ fn run(args: &[String]) -> Result<Vec<f64>, String> {
             let tt = thread_timing(quick);
             (c.shared)(text, threads, tt.warm, tt.window).map(|reads| vec![reads])
         }
+        "typed" => {
+            let want = crate::typed::load("forgo_lib_toml", input, text, true)?;
+            if crate::typed::load(krate, input, text, true)? != want {
+                return Err("wrong: reads different values than forgo_lib_toml".into());
+            }
+            let secs = sample::per_call(
+                || {
+                    black_box(crate::typed::load(krate, input, black_box(text), false).ok());
+                },
+                t.warm,
+                t.window,
+            );
+            Ok(vec![text.len() as f64 / secs / 1e6])
+        }
+        "typed-memory" => {
+            if !alloc::installed() {
+                return Err("memory needs the measure-mem binary".into());
+            }
+            let (r, m) = alloc::measure(|| crate::typed::load(krate, input, text, false));
+            r?;
+            Ok(vec![
+                m.allocations as f64,
+                m.peak as f64,
+                m.peak_rounded as f64,
+                m.kept as f64,
+            ])
+        }
         "write" => write(krate, text, &t).map(|s| vec![s * 1e6]),
         "edit" => edit(krate, input, text, &t).map(|s| vec![s * 1e6]),
         other => Err(format!("no section {other}")),

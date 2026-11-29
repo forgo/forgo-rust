@@ -143,6 +143,24 @@ const SCORED: &[Scored] = &[
         pick: every,
     },
     Scored {
+        section: "typed",
+        index: 0,
+        metric: "Typed load (serde, or the crate's own), MB/s",
+        better: Better::Higher,
+        forgo: FORGO,
+        format: sig,
+        pick: every,
+    },
+    Scored {
+        section: "typed-memory",
+        index: 1,
+        metric: "Typed load, peak heap",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: bytes,
+        pick: every,
+    },
+    Scored {
         section: "build",
         index: 0,
         metric: "Clean release build, s",
@@ -359,6 +377,27 @@ fn measure(args: &Args) -> Run {
             child::interleave("edit", &jobs, rounds, timeout)
         });
     }
+    if args.wants("typed") {
+        use forgo_lib_toml_bench::typed;
+        run.section("typed", 2.0, || {
+            let mut jobs = Vec::new();
+            for input in typed::INPUTS {
+                for krate in typed::LOADERS {
+                    jobs.push(job(&m, "typed", krate, input, input, &[], quick));
+                }
+            }
+            child::interleave("typed", &jobs, rounds, timeout)
+        });
+        run.section("typed-memory", 2.0, || {
+            let mut jobs = Vec::new();
+            for input in typed::INPUTS {
+                for krate in typed::LOADERS {
+                    jobs.push(job(&mm, "typed-memory", krate, input, input, &[], quick));
+                }
+            }
+            child::interleave("typed-memory", &jobs, 1, timeout)
+        });
+    }
     // Builds take minutes: in full runs, or when asked for.
     if (!quick && args.only.is_empty()) || args.only.iter().any(|s| s == "build") {
         let (times, sizes) = build(quick);
@@ -543,6 +582,7 @@ fn render(runs: &[Run], strict: bool) {
     shared(runs);
     writing(runs);
     editing(runs);
+    typed(runs);
     builds(runs);
     method(runs);
 }
@@ -841,6 +881,53 @@ fn editing(runs: &[Run]) {
         }
         .render(runs)
     );
+    println!();
+}
+
+fn typed(runs: &[Run]) {
+    if !has(runs, "typed") {
+        return not_measured("Typed loads");
+    }
+    use forgo_lib_toml_bench::typed;
+    println!("## Typed loads\n");
+    println!(
+        "Reading the real files into Rust types (`src/typed.rs`: a lock file, a workspace manifest's members and dependencies, a pyproject's project): through serde for forgo_lib_toml, `toml` and basic-toml, and through toml-spanner's own `FromToml` derive on the same types. Every crate's values are checked against forgo_lib_toml's before it is timed. MB/s, higher is better. \"borrowed\" deserializes the parsed document into types that borrow its strings (`from_document`).\n"
+    );
+    let inputs: Vec<String> = typed::INPUTS.iter().map(|s| s.to_string()).collect();
+    print!(
+        "{}",
+        Grid {
+            section: "typed",
+            index: 0,
+            crates: crates(runs, "typed"),
+            inputs: inputs.clone(),
+            titles: None,
+            better: Better::Higher,
+            format: sig,
+        }
+        .render(runs)
+    );
+    if has(runs, "typed-memory") {
+        for (title, index, format) in [
+            ("Allocations", 0, int as fn(f64) -> String),
+            ("Peak heap", 1, bytes),
+        ] {
+            println!("\n**{title}** for one typed load:\n");
+            print!(
+                "{}",
+                Grid {
+                    section: "typed-memory",
+                    index,
+                    crates: crates(runs, "typed-memory"),
+                    inputs: inputs.clone(),
+                    titles: None,
+                    better: Better::Lower,
+                    format,
+                }
+                .render(runs)
+            );
+        }
+    }
     println!();
 }
 

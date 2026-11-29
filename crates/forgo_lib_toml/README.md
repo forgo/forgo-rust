@@ -1,8 +1,8 @@
 # forgo_lib_toml
 
 [TOML](https://toml.io) 1.1 and 1.0 for Rust: read documents, edit them
-in place, build them in code, and write them. No dependencies, no
-`unsafe`.
+in place, build them in code, and write them; with serde, straight into
+your types. No required dependencies (serde is optional), no `unsafe`.
 
 - **Complete.** Passes every case of
   [toml-test](https://github.com/toml-lang/toml-test), TOML's official
@@ -202,6 +202,66 @@ default = [\"std\"]
 
 The output uses TOML 1.0's syntax, so any TOML parser reads it.
 `Document::to_item` and `Value::to_item` copy parsed values into items.
+
+## serde
+
+With the `serde` feature (`cargo add forgo_lib_toml --features serde`),
+TOML reads into your types and back:
+
+```rust
+# #[cfg(feature = "serde")] {
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Deserialize, Serialize)]
+struct Manifest {
+    package: Package,
+    #[serde(default)]
+    dependencies: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Package {
+    name: String,
+    version: String,
+    edition: Option<String>,
+}
+
+let m: Manifest = forgo_lib_toml::from_str("\
+[package]
+name = \"demo\"
+version = \"0.1.0\"
+
+[dependencies]
+anyhow = \"1\"
+")?;
+assert_eq!((m.package.name.as_str(), m.package.edition.as_deref()), ("demo", None));
+
+// `None` fields are left out; tables become sections.
+assert_eq!(forgo_lib_toml::to_string(&m)?, "\
+[package]
+name = \"demo\"
+version = \"0.1.0\"
+
+[dependencies]
+anyhow = \"1\"
+");
+# }
+# Ok::<(), forgo_lib_toml::Error>(())
+```
+
+- `from_str` and `from_slice` parse and deserialize; `from_document` and
+  `from_value` deserialize what is already parsed, and can lend `&str`s
+  from the document to your types.
+- `to_string` writes a document, `to_item` builds an [`Item`].
+  `Document`, `Value`, `Item` and `Datetime` are `Serialize`; `Item` and
+  `Datetime` are `Deserialize`.
+- A date-time reads as its RFC 3339 text into a `String`, and typed into a
+  `Datetime`. An enum reads from a string, or from a table with one key.
+- An error names the value: ``"`package.version`: invalid type: integer
+  `1`, expected a string"``.
+- The feature depends on `serde_core` only (serde's traits); your
+  `#[derive]`s use the same traits.
 
 ## Versions
 

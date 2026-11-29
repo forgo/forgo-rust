@@ -938,6 +938,11 @@ impl<'a> Table<'a> {
 
     /// The keys and values, in the order they were defined.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (&'a str, Value<'a>)> + 'a {
+        self.entries()
+    }
+
+    /// [`Table::iter`], as a type the crate can name.
+    pub(crate) fn entries(&self) -> TableIter<'a> {
         TableIter {
             doc: self.doc,
             next: self.data().first,
@@ -956,7 +961,7 @@ impl<'a> Table<'a> {
     }
 }
 
-struct TableIter<'a> {
+pub(crate) struct TableIter<'a> {
     doc: &'a Document,
     next: u32,
     left: usize,
