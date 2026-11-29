@@ -2,7 +2,7 @@
 //! errors: the API forgo_lib_yaml shares with forgo_lib_toml.
 
 use forgo_lib_yaml::{
-    Document, Elem, ErrorKind, MapKey, Mapping, Node, Path, Scalar, Seg, Stream, Style,
+    Document, Elem, ErrorKind, MapKey, Mapping, Node, Path, Scalar, Seg, Stream, Style, Value,
 };
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -34,7 +34,7 @@ fn doc() -> Document {
     Document::parse(WORKFLOW).unwrap()
 }
 
-fn texts<'a>(found: impl Iterator<Item = (Path<'static>, &'a Elem)>) -> Vec<String> {
+fn texts<'a>(found: impl Iterator<Item = (Path<'static>, Value<'a>)>) -> Vec<String> {
     found.map(|(p, e)| format!("{p} = {e}")).collect()
 }
 
@@ -109,18 +109,18 @@ fn paths_display_as_they_parse() {
 #[test]
 fn keys_as_they_are_have_no_syntax() {
     let doc = Document::parse("a.b: 1\na:\n  b: 2\n'*': 3\n").unwrap();
-    assert_eq!(doc.get(["a.b"]).and_then(Elem::as_i64), Some(1));
-    assert_eq!(doc.get("a.b").and_then(Elem::as_i64), Some(2));
-    assert_eq!(doc.get(r#""a.b""#).and_then(Elem::as_i64), Some(1));
+    assert_eq!(doc.get(["a.b"]).and_then(|v| v.as_i64()), Some(1));
+    assert_eq!(doc.get("a.b").and_then(|v| v.as_i64()), Some(2));
+    assert_eq!(doc.get(r#""a.b""#).and_then(|v| v.as_i64()), Some(1));
     // In an array of keys, `*` is a key, not a wildcard.
-    assert_eq!(doc.get(["*"]).and_then(Elem::as_i64), Some(3));
+    assert_eq!(doc.get(["*"]).and_then(|v| v.as_i64()), Some(3));
     let keys = vec!["a".to_string(), "b".to_string()];
-    assert_eq!(doc.get(&keys).and_then(Elem::as_i64), Some(2));
+    assert_eq!(doc.get(&keys).and_then(|v| v.as_i64()), Some(2));
     let path = Path::root().join("a").join("b");
-    assert_eq!(doc.get(&path).and_then(Elem::as_i64), Some(2));
+    assert_eq!(doc.get(&path).and_then(|v| v.as_i64()), Some(2));
     assert_eq!(
         doc.get([Seg::key("a"), Seg::key("b")])
-            .and_then(Elem::as_i64),
+            .and_then(|v| v.as_i64()),
         Some(2)
     );
 }
@@ -132,18 +132,21 @@ fn keys_as_they_are_have_no_syntax() {
 #[test]
 fn get_follows_mappings_and_sequences() {
     let d = doc();
-    assert_eq!(d.get("name").and_then(Elem::as_str), Some("CI"));
+    assert_eq!(d.get("name").and_then(|v| v.as_str()), Some("CI"));
     assert_eq!(
-        d.get("jobs.test.steps[1].run").and_then(Elem::as_str),
+        d.get("jobs.test.steps[1].run").and_then(|v| v.as_str()),
         Some("cargo test")
     );
     assert_eq!(
-        d.get("on.push.branches[0]").and_then(Elem::as_str),
+        d.get("on.push.branches[0]").and_then(|v| v.as_str()),
         Some("main")
     );
     // Keys that aren't strings match by their text.
-    assert_eq!(d.get("env.200").and_then(Elem::as_str), Some("ok"));
-    assert_eq!(d.get(r#"env."1.0""#).and_then(Elem::as_str), Some("quoted"));
+    assert_eq!(d.get("env.200").and_then(|v| v.as_str()), Some("ok"));
+    assert_eq!(
+        d.get(r#"env."1.0""#).and_then(|v| v.as_str()),
+        Some("quoted")
+    );
     // Missing, past the end, or through a scalar: nothing.
     assert!(d.get("jobs.deploy").is_none());
     assert!(d.get("jobs.test.steps[2]").is_none());
@@ -151,7 +154,7 @@ fn get_follows_mappings_and_sequences() {
     assert!(d.get("not a path").is_none());
     // A wildcard gets the first match.
     assert_eq!(
-        d.get("jobs.*.runs-on").and_then(Elem::as_str),
+        d.get("jobs.*.runs-on").and_then(|v| v.as_str()),
         Some("ubuntu-24.04")
     );
     assert!(d.contains("jobs.lint"));
@@ -577,17 +580,17 @@ fn mappings_look_keys_up_and_keep_order() {
         .unwrap()
         .meta_mut()
         .set_trailing_comment(None);
-    assert_eq!(m.get("b").and_then(Elem::as_i64), Some(3));
+    assert_eq!(m.get("b").and_then(|v| v.as_i64()), Some(3));
     assert!(!m.insert("a", 9));
     assert!(m.insert("c", 4));
     m.push("a", 5);
     assert_eq!(
-        m.get("a").and_then(Elem::as_i64),
+        m.get("a").and_then(|v| v.as_i64()),
         Some(5),
         "the last entry counts"
     );
     assert_eq!(m.remove("a").and_then(|e| e.as_i64()), Some(5));
-    assert_eq!(m.get("a").and_then(Elem::as_i64), Some(2));
+    assert_eq!(m.get("a").and_then(|v| v.as_i64()), Some(2));
     m.insert_at(0, "first", true);
     assert_eq!(
         m.keys().map(ToString::to_string).collect::<Vec<_>>(),
@@ -602,9 +605,9 @@ fn mappings_look_keys_up_and_keep_order() {
     // Scalar keys match by text; null keys by any null spelling.
     let d = Document::parse("200: ok\n~: nothing\ntrue: yes\n").unwrap();
     let m = d.root().as_map().unwrap();
-    assert_eq!(m.get("200").and_then(Elem::as_str), Some("ok"));
-    assert_eq!(m.get("null").and_then(Elem::as_str), Some("nothing"));
-    assert_eq!(m.get("true").and_then(Elem::as_str), Some("yes"));
+    assert_eq!(m.get("200").and_then(|v| v.as_str()), Some("ok"));
+    assert_eq!(m.get("null").and_then(|v| v.as_str()), Some("nothing"));
+    assert_eq!(m.get("true").and_then(|v| v.as_str()), Some("yes"));
 }
 
 // ---------------------------------------------------------------------

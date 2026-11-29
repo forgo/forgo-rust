@@ -2,7 +2,7 @@
 //! so forgo_lib_yaml reads it).
 
 use crate::error::{Error, Result, failed};
-use forgo_lib_yaml::{Document, Elem};
+use forgo_lib_yaml::{Document, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -61,38 +61,35 @@ pub fn workspace_packages(root: &Path) -> Result<Vec<Package>> {
 pub fn parse_packages(json: &str) -> Result<Vec<Package>> {
     let bad = || Error::Failed("unexpected `cargo metadata` output".into());
     let doc = Document::parse(json).map_err(|e| Error::Failed(format!("cargo metadata: {e}")))?;
-    let packages = doc.get("packages").and_then(Elem::as_seq).ok_or_else(bad)?;
+    let text = |v: Value<'_>, key: &str| v.get([key]).and_then(|f| f.as_str()).map(str::to_string);
+    let packages = doc
+        .get("packages")
+        .and_then(|v| v.as_seq())
+        .ok_or_else(bad)?;
     packages
         .iter()
         .map(|p| {
-            let name = field(p, "name").and_then(Elem::as_str).ok_or_else(bad)?;
-            let manifest = field(p, "manifest_path")
-                .and_then(Elem::as_str)
-                .ok_or_else(bad)?;
-            let deps = field(p, "dependencies")
-                .and_then(Elem::as_seq)
+            let name = text(p, "name").ok_or_else(bad)?;
+            let manifest = text(p, "manifest_path").ok_or_else(bad)?;
+            let deps = p
+                .get("dependencies")
+                .and_then(|d| d.as_seq())
                 .map(|deps| {
                     deps.iter()
                         .filter_map(|d| {
-                            let name = field(d, "name")?.as_str()?;
-                            let path = field(d, "path").and_then(Elem::as_str);
                             Some(Dependency {
-                                name: name.to_string(),
-                                path: path.map(PathBuf::from),
+                                name: text(d, "name")?,
+                                path: text(d, "path").map(PathBuf::from),
                             })
                         })
                         .collect()
                 })
                 .unwrap_or_default();
             Ok(Package {
-                name: name.to_string(),
+                name,
                 manifest: PathBuf::from(manifest),
                 deps,
             })
         })
         .collect()
-}
-
-fn field<'e>(e: &'e Elem, key: &str) -> Option<&'e Elem> {
-    e.as_map()?.get(key)
 }

@@ -9,7 +9,6 @@ mod event;
 pub mod input;
 mod parser;
 mod scanner;
-pub mod test_event;
 
 pub use event::{BlockHeader, Chomping, Event, Mark, ScalarStyle, Span, Tag};
 pub use parser::Events;

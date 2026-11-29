@@ -190,7 +190,7 @@ struct Run {
 }
 
 fn run_subject(yaml: Vec<u8>) -> Run {
-    use forgo_lib_yaml::syntax::{input, test_event::to_test_event, uncovered_content};
+    use forgo_lib_yaml::syntax::{input, uncovered_content};
 
     let text = match input::decode(&yaml) {
         Ok(t) => t.into_owned(),
@@ -212,7 +212,7 @@ fn run_subject(yaml: Vec<u8>) -> Run {
     let mut error = None;
     for r in forgo_lib_yaml::syntax::events(&text) {
         match r {
-            Ok((ev, _)) => lines.push(to_test_event(&ev)),
+            Ok((ev, _)) => lines.push(ev.to_string()),
             Err(e) => {
                 error = Some(e.to_string());
                 break;

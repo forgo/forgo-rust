@@ -198,7 +198,7 @@ impl Document {
         let r = path.into_path().and_then(|path| {
             self.each(&path, true, |doc, p| {
                 // Only strings: check before changing anything.
-                if let Some(Node::Seq(items)) = doc.lookup(p)?.map(Elem::node) {
+                if let Some(Node::Seq(items)) = doc.lookup_raw(p)?.map(Elem::node) {
                     let other = items
                         .iter()
                         .enumerate()
@@ -370,7 +370,7 @@ impl Document {
             return Err(Error::new(ErrorKind::Path, "the root can't be removed"));
         };
         // Walk without changing anything: nothing to remove isn't an edit.
-        if self.lookup(path)?.is_none() {
+        if self.lookup_raw(path)?.is_none() {
             return Ok(false);
         }
         let parent = descend(self.root_mut(), parents, false)?.expect("found");
@@ -389,7 +389,7 @@ impl Document {
         path: &Path<'_>,
         f: &mut dyn FnMut(&mut Vec<Elem>),
     ) -> Result<bool> {
-        match self.lookup(path)? {
+        match self.lookup_raw(path)? {
             None => {
                 let mut items = Vec::new();
                 f(&mut items);

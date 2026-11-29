@@ -207,3 +207,90 @@ impl Event<'_> {
         }
     }
 }
+
+impl std::fmt::Display for Event<'_> {
+    /// The event in the yaml-test-suite notation (a `test.event` line, as
+    /// libyaml's `run-parser-test-suite` prints it): `+MAP {}`,
+    /// `=VAL &a <tag:yaml.org,2002:str> :x`, `=ALI *a`.
+    ///
+    /// ```
+    /// use forgo_lib_yaml::syntax::events;
+    ///
+    /// let lines: Vec<String> = events("a: [1, 'two']\n")
+    ///     .map(|r| r.map(|(event, _)| event.to_string()))
+    ///     .collect::<Result<_, _>>()?;
+    /// assert_eq!(lines, [
+    ///     "+STR", "+DOC", "+MAP", "=VAL :a", "+SEQ []", "=VAL :1", "=VAL 'two", "-SEQ", "-MAP", "-DOC", "-STR",
+    /// ]);
+    /// # Ok::<(), forgo_lib_yaml::Error>(())
+    /// ```
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        fn props(
+            f: &mut std::fmt::Formatter<'_>,
+            anchor: &Option<std::borrow::Cow<'_, str>>,
+            tag: &Option<Tag<'_>>,
+        ) -> std::fmt::Result {
+            if let Some(a) = anchor {
+                write!(f, " &{a}")?;
+            }
+            if let Some(t) = tag {
+                write!(f, " <{}>", t.resolved)?;
+            }
+            Ok(())
+        }
+        match self {
+            Event::StreamStart => f.write_str("+STR"),
+            Event::StreamEnd => f.write_str("-STR"),
+            Event::DocumentStart { explicit, .. } => {
+                f.write_str(if *explicit { "+DOC ---" } else { "+DOC" })
+            }
+            Event::DocumentEnd { explicit } => {
+                f.write_str(if *explicit { "-DOC ..." } else { "-DOC" })
+            }
+            Event::MappingStart { anchor, tag, flow } => {
+                f.write_str(if *flow { "+MAP {}" } else { "+MAP" })?;
+                props(f, anchor, tag)
+            }
+            Event::MappingEnd => f.write_str("-MAP"),
+            Event::SequenceStart { anchor, tag, flow } => {
+                f.write_str(if *flow { "+SEQ []" } else { "+SEQ" })?;
+                props(f, anchor, tag)
+            }
+            Event::SequenceEnd => f.write_str("-SEQ"),
+            Event::Scalar {
+                anchor,
+                tag,
+                value,
+                style,
+                ..
+            } => {
+                f.write_str("=VAL")?;
+                props(f, anchor, tag)?;
+                f.write_str(match style {
+                    ScalarStyle::Plain => " :",
+                    ScalarStyle::SingleQuoted => " '",
+                    ScalarStyle::DoubleQuoted => " \"",
+                    ScalarStyle::Literal => " |",
+                    ScalarStyle::Folded => " >",
+                })?;
+                let mut from = 0;
+                for (i, c) in value.char_indices() {
+                    let escaped = match c {
+                        '\\' => "\\\\",
+                        '\0' => "\\0",
+                        '\u{8}' => "\\b",
+                        '\n' => "\\n",
+                        '\r' => "\\r",
+                        '\t' => "\\t",
+                        _ => continue,
+                    };
+                    f.write_str(&value[from..i])?;
+                    f.write_str(escaped)?;
+                    from = i + c.len_utf8();
+                }
+                f.write_str(&value[from..])
+            }
+            Event::Alias { name } => write!(f, "=ALI *{name}"),
+        }
+    }
+}

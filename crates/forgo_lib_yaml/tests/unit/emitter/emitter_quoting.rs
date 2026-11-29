@@ -38,7 +38,7 @@ fn glued_colon_plain_scalar_is_emitted_unchanged() {
     let d = doc("k :v\n");
     assert_eq!(d.root().node().as_str(), Some("k :v"));
     let out = d.to_string();
-    // Content is never rewritten (quotes are allowed until needs_quotes is exact).
+    // The content is never rewritten (quoting it would be allowed too).
     assert!(out == "k :v\n" || out == "\"k :v\"\n", "{out}");
     assert_eq!(doc(&out).root().node().as_str(), Some("k :v"));
 }

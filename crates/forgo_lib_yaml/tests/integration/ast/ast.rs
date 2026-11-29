@@ -11,7 +11,7 @@
 //! lexer, parser, AST, and emitter components. Unlike unit tests that test components
 //! in isolation, these validate that the system works correctly as a whole.
 
-use forgo_lib_yaml::{Document, Node, Scalar, needs_quotes};
+use forgo_lib_yaml::{Document, Mapping, Node, Scalar};
 
 #[test]
 fn glued_colon_isnt_split_in_seq_item() {
@@ -84,7 +84,7 @@ fn anchor_and_comment_on_block_header() {
 }
 
 #[test]
-fn unicode_doesnt_break_needs_quotes() {
+fn unicode_is_written_plain() {
     let d = Document::parse("k: café\n").unwrap();
     let out = d.to_string();
     // café should not need quotes
@@ -132,11 +132,18 @@ fn inline_comment_hazard_forces_quotes() {
     assert!(out.contains("\"x # not a comment\"") || out.contains("'x # not a comment'"));
 }
 
+/// `s` written as a block mapping's value.
+fn written(s: &str) -> String {
+    let mut root = Mapping::new();
+    root.set("k", s);
+    Document::new(root).to_string()
+}
+
 #[test]
-fn needs_quotes_colon_rules() {
-    assert!(!needs_quotes("k:v")); // glued colon ok
-    assert!(needs_quotes("k: v")); // colon + space must quote
-    assert!(needs_quotes("key:")); // trailing colon must quote
+fn colon_rules_for_plain_values() {
+    assert_eq!(written("k:v"), "k: k:v\n"); // glued colon ok
+    assert_eq!(written("k: v"), "k: \"k: v\"\n"); // colon + space must quote
+    assert_eq!(written("key:"), "k: \"key:\"\n"); // trailing colon must quote
 }
 
 #[test]

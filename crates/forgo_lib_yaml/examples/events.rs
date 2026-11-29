@@ -9,7 +9,7 @@
 //! Reads standard input when no path is given. Exits with status 1 after
 //! printing the events that precede a syntax error.
 
-use forgo_lib_yaml::syntax::{input::decode, test_event::to_test_event};
+use forgo_lib_yaml::syntax::input::decode;
 use std::io::Read;
 
 fn main() {
@@ -32,7 +32,7 @@ fn main() {
     });
     for r in forgo_lib_yaml::syntax::events(&text) {
         match r {
-            Ok((ev, _)) => println!("{}", to_test_event(&ev)),
+            Ok((ev, _)) => println!("{ev}"),
             Err(e) => {
                 eprintln!("{e}");
                 std::process::exit(1);

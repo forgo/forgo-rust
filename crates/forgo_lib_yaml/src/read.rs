@@ -1,22 +1,27 @@
 //! Reading a [`Document`] by path: [`Document::get`], [`Document::get_as`],
-//! [`Document::contains`] and [`Document::select`], and their mutable
-//! forms [`Document::get_mut`] and [`Document::select_mut`].
+//! [`Document::contains`] and [`Document::select`], which read values as
+//! YAML means them (aliases resolved, merge keys applied), and
+//! [`Document::get_mut`] and [`Document::select_mut`], which hand out the
+//! elements as written, to change.
 
-use crate::ast::{Document, Elem, Node};
+use crate::ast::{Document, Elem, MapKey, Node};
 use crate::error::{Error, ErrorKind, Result};
 use crate::path::{IntoPath, Path, Seg};
 use crate::typed::{FromValue, a};
+use crate::view::Value;
 
 impl Document {
-    /// The element at `path`, or `None` if nothing is there.
+    /// The value at `path`, or `None` if nothing is there.
     ///
     /// `path` is a string in the [`Path`] syntax (`"spec.replicas"`,
     /// `"steps[0].uses"`), keys as they are (`["metadata", "labels"]`), or
     /// a [`Path`]. A key matches a string key, or a scalar key by its text;
-    /// if a key repeats, the last entry counts. A malformed string reads as
-    /// nothing ([`Document::get_as`] and [`Path::parse`] say what is wrong
-    /// with it). With a wildcard, this is the first match
-    /// ([`Document::select`] gives them all).
+    /// if a key repeats, the last entry counts. Aliases read as the nodes
+    /// they name, and `<<` merge keys add their mappings' entries (see
+    /// [`Value`]). A malformed string reads as nothing
+    /// ([`Document::get_as`] and [`Path::parse`] say what is wrong with
+    /// it). With a wildcard, this is the first match ([`Document::select`]
+    /// gives them all).
     ///
     /// ```
     /// use forgo_lib_yaml::Document;
@@ -26,19 +31,20 @@ impl Document {
     ///   - uses: actions/checkout@v7
     ///   - run: cargo test
     /// ")?;
-    /// assert_eq!(doc.get("steps[0].uses").and_then(|e| e.as_str()), Some("actions/checkout@v7"));
+    /// assert_eq!(doc.get("steps[0].uses").and_then(|v| v.as_str()), Some("actions/checkout@v7"));
     /// assert!(doc.get("steps[2]").is_none());
     /// # Ok::<(), forgo_lib_yaml::Error>(())
     /// ```
-    pub fn get<'p>(&self, path: impl IntoPath<'p>) -> Option<&Elem> {
+    pub fn get<'p>(&self, path: impl IntoPath<'p>) -> Option<Value<'_>> {
         let path = path.into_path().ok()?;
         self.lookup(&path).ok().flatten()
     }
 
-    /// The element at `path`, to change in place. The document's other
-    /// entries keep their text when it's written. [`Elem::set`] replaces
-    /// the value and keeps the element's comments, as [`Document::set`]
-    /// does.
+    /// The element at `path`, as written, to change in place: the path
+    /// doesn't go through aliases or merge keys (an edit through one would
+    /// change every place that uses it). The document's other entries keep
+    /// their text when it's written. [`Elem::set`] replaces the value and
+    /// keeps the element's comments, as [`Document::set`] does.
     ///
     /// ```
     /// use forgo_lib_yaml::Document;
@@ -57,9 +63,9 @@ impl Document {
 
     /// The value at `path`, read as `T`: a string (a plain scalar reads as
     /// the text it was written as, so `version: 1.10` is `"1.10"`), a
-    /// number, a boolean, an element or node, or an `Option`, `Vec` or map
-    /// of these (see [`FromValue`]). `Option<T>` reads a missing value, or a
-    /// null, as `None`.
+    /// number, a boolean, a [`Value`] or element, or an `Option`, `Vec` or
+    /// map of these (see [`FromValue`]). `Option<T>` reads a missing value,
+    /// or a null, as `None`.
     ///
     /// ```
     /// use forgo_lib_yaml::Document;
@@ -80,13 +86,24 @@ impl Document {
     /// - [`ErrorKind::Type`]: the value isn't a `T` (or is out of its
     ///   range), or a step of `path` meets a value that isn't a mapping or
     ///   sequence.
+    /// - [`ErrorKind::Alias`]: reading the value copies more than a million
+    ///   nodes through aliases (a few lines of YAML can describe a huge
+    ///   value), or an alias names a node that contains it.
     ///
     /// Every error has the path ([`Error::path`]).
     pub fn get_as<'a, 'p, T: FromValue<'a>>(&'a self, path: impl IntoPath<'p>) -> Result<T> {
         let read = || {
             let path = path.into_path()?;
             match self.lookup(&path)? {
-                Some(v) => T::from_value(v).map_err(|e| e.within(&path)),
+                Some(v) => {
+                    if T::COPIES
+                        && self.may_alias()
+                        && matches!(v.node(), Node::Map(_) | Node::Seq(_))
+                    {
+                        crate::view::check_expansion(v).map_err(|e| e.within(&path))?;
+                    }
+                    T::from_value(v).map_err(|e| e.within(&path))
+                }
                 None => T::from_missing()
                     .ok_or_else(|| Error::at_path(ErrorKind::NotFound, &path, "not set")),
             }
@@ -99,10 +116,10 @@ impl Document {
         self.get(path).is_some()
     }
 
-    /// Every element a path matches, with its path, in document order: `*`
-    /// steps through every value of a mapping or item of a sequence.
-    /// Without a wildcard, it matches at most one. A malformed string
-    /// matches nothing.
+    /// Every value a path matches, with its path, in document order: `*`
+    /// steps through every value of a mapping (merged entries included) or
+    /// item of a sequence. Without a wildcard, it matches at most one. A
+    /// malformed string matches nothing.
     ///
     /// ```
     /// use forgo_lib_yaml::Document;
@@ -114,7 +131,7 @@ impl Document {
     /// ")?;
     /// let found: Vec<String> = doc
     ///     .select("jobs.*.runs-on")
-    ///     .map(|(path, e)| format!("{path} = {}", e.as_str().unwrap()))
+    ///     .map(|(path, v)| format!("{path} = {v}"))
     ///     .collect();
     /// assert_eq!(found, ["jobs.test.runs-on = ubuntu-latest", "jobs.lint.runs-on = macos-latest"]);
     /// # Ok::<(), forgo_lib_yaml::Error>(())
@@ -122,19 +139,20 @@ impl Document {
     pub fn select<'p>(&self, path: impl IntoPath<'p>) -> Select<'_> {
         let mut out = Vec::new();
         if let Ok(path) = path.into_path() {
-            collect(&self.root, path.segments(), &mut Path::root(), &mut out);
+            collect(self.value(), path.segments(), &mut Path::root(), &mut out);
         }
         Select {
             matches: out.into_iter(),
         }
     }
 
-    /// Every element a path matches, to change in place, with their paths,
-    /// in document order. The matches never overlap: they are all at the
-    /// same depth.
+    /// Every element a path matches, as written, to change in place, with
+    /// their paths, in document order. Like [`Document::get_mut`], the path
+    /// doesn't go through aliases or merge keys. The matches never overlap:
+    /// they are all at the same depth.
     ///
     /// ```
-    /// use forgo_lib_yaml::{Document, Elem};
+    /// use forgo_lib_yaml::Document;
     ///
     /// let mut doc = Document::parse("\
     /// jobs:
@@ -144,9 +162,9 @@ impl Document {
     ///     runs-on: ubuntu-22.04
     /// ")?;
     /// for (_, runner) in doc.select_mut("jobs.*.runs-on") {
-    ///     *runner = Elem::string("ubuntu-24.04");
+    ///     runner.set("ubuntu-24.04");
     /// }
-    /// assert_eq!(doc.select("jobs.*.runs-on").filter(|(_, e)| e.as_str() == Some("ubuntu-24.04")).count(), 2);
+    /// assert_eq!(doc.select("jobs.*.runs-on").filter(|(_, v)| v.as_str() == Some("ubuntu-24.04")).count(), 2);
     /// # Ok::<(), forgo_lib_yaml::Error>(())
     /// ```
     pub fn select_mut<'p>(&mut self, path: impl IntoPath<'p>) -> Vec<(Path<'static>, &mut Elem)> {
@@ -162,45 +180,24 @@ impl Document {
         out
     }
 
-    /// The element at `path`: `Ok(None)` when a key or index is missing;
-    /// an error when a step meets a value that isn't a mapping or
-    /// sequence. With a wildcard, the first match.
-    pub(crate) fn lookup(&self, path: &Path<'_>) -> Result<Option<&Elem>> {
-        if path.has_wildcard() {
-            return Ok(self.select(path).next().map(|(_, v)| v));
-        }
+    /// The value at `path`: `Ok(None)` when a key or index is missing; an
+    /// error when a step meets a value that isn't a mapping or sequence.
+    /// With a wildcard, the first match.
+    pub(crate) fn lookup(&self, path: &Path<'_>) -> Result<Option<Value<'_>>> {
+        walk(self.value(), path.segments())
+    }
+
+    /// The element at `path` as written (no aliases followed, no merge keys
+    /// applied), for edits; no wildcards. Errors as [`Document::lookup`].
+    pub(crate) fn lookup_raw(&self, path: &Path<'_>) -> Result<Option<&Elem>> {
+        let segs = path.segments();
         let mut e = &self.root;
-        for (i, seg) in path.segments().iter().enumerate() {
+        for (i, seg) in segs.iter().enumerate() {
             let next = match (seg, &e.node) {
-                (Seg::Key(k), Node::Map(entries)) => entries
-                    .iter()
-                    .rev()
-                    .find(|(key, _)| key.matches_text(k))
-                    .map(|(_, v)| v),
+                (Seg::Key(k), Node::Map(entries)) => entries.get(k),
                 (Seg::Index(n), Node::Seq(items)) => items.get(*n),
-                (Seg::Key(k), other) => {
-                    let at: Path<'_> = path.segments()[..i].iter().cloned().collect();
-                    return Err(Error::at_path(
-                        ErrorKind::Type,
-                        &at,
-                        format!(
-                            "expected a mapping (for the key `{k}`), found {}",
-                            a(other.type_name())
-                        ),
-                    ));
-                }
-                (Seg::Index(n), other) => {
-                    let at: Path<'_> = path.segments()[..i].iter().cloned().collect();
-                    return Err(Error::at_path(
-                        ErrorKind::Type,
-                        &at,
-                        format!(
-                            "expected a sequence (for index {n}), found {}",
-                            a(other.type_name())
-                        ),
-                    ));
-                }
-                (Seg::Wildcard, _) => unreachable!("handled above"),
+                (Seg::Wildcard, _) => unreachable!("wildcards are expanded first"),
+                (_, other) => return Err(step_error(segs, i, other)),
             };
             match next {
                 Some(n) => e = n,
@@ -211,56 +208,101 @@ impl Document {
     }
 }
 
+/// The error for step `i` of `segs` meeting `found`, which isn't the
+/// mapping or sequence the step needs.
+fn step_error(segs: &[Seg<'_>], i: usize, found: &Node) -> Error {
+    let at: Path<'_> = segs[..i].iter().cloned().collect();
+    let what = match &segs[i] {
+        Seg::Key(k) => format!("a mapping (for the key `{k}`)"),
+        Seg::Index(n) => format!("a sequence (for index {n})"),
+        Seg::Wildcard => "a mapping or a sequence".to_string(),
+    };
+    Error::at_path(
+        ErrorKind::Type,
+        &at,
+        format!("expected {what}, found {}", a(found.type_name())),
+    )
+}
+
+/// Follow `segs` from `from`, through aliases and merge keys: the value
+/// there (with a wildcard, the first match), `Ok(None)` when a key or
+/// index is missing.
+pub(crate) fn walk<'a>(from: Value<'a>, segs: &[Seg<'_>]) -> Result<Option<Value<'a>>> {
+    let mut v = from;
+    for (i, seg) in segs.iter().enumerate() {
+        let next = match seg {
+            Seg::Key(k) => match v.as_map() {
+                Some(m) => m.get(k),
+                None => return Err(step_error(segs, i, v.node())),
+            },
+            Seg::Index(n) => match v.as_seq() {
+                Some(s) => s.get(*n),
+                None => return Err(step_error(segs, i, v.node())),
+            },
+            Seg::Wildcard => {
+                let mut out = Vec::new();
+                collect(v, &segs[i..], &mut Path::root(), &mut out);
+                return Ok(out.into_iter().next().map(|(_, v)| v));
+            }
+        };
+        match next {
+            Some(n) => v = n,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(v))
+}
+
 /// The text of a mapping key, for paths: its string, or a scalar key's
 /// text (`200`, `true`); `None` for other keys.
-fn key_text(k: &crate::ast::MapKey) -> Option<String> {
+fn key_text(k: &MapKey) -> Option<String> {
     k.as_str().map(str::to_string)
 }
 
-/// Every match of `segs` under `e` (at `at`), in document order.
+/// Every match of `segs` under `v` (at `at`), in document order.
 fn collect<'a>(
-    e: &'a Elem,
+    v: Value<'a>,
     segs: &[Seg<'_>],
     at: &mut Path<'static>,
-    out: &mut Vec<(Path<'static>, &'a Elem)>,
+    out: &mut Vec<(Path<'static>, Value<'a>)>,
 ) {
     let Some((seg, rest)) = segs.split_first() else {
-        out.push((at.clone(), e));
+        out.push((at.clone(), v));
         return;
     };
-    match (seg, &e.node) {
-        (Seg::Key(k), Node::Map(entries)) => {
-            if let Some((key, v)) = entries.iter().rev().find(|(key, _)| key.matches_text(k)) {
-                at.push(Seg::key(key_text(key).unwrap_or_else(|| k.to_string())));
-                collect(v, rest, at, out);
+    match seg {
+        Seg::Key(k) => {
+            if let Some(child) = v.as_map().and_then(|m| m.get(k)) {
+                at.push(Seg::key(k.to_string()));
+                collect(child, rest, at, out);
                 at.pop();
             }
         }
-        (Seg::Index(n), Node::Seq(items)) => {
-            if let Some(item) = items.get(*n) {
+        Seg::Index(n) => {
+            if let Some(child) = v.as_seq().and_then(|s| s.get(*n)) {
                 at.push(Seg::Index(*n));
-                collect(item, rest, at, out);
+                collect(child, rest, at, out);
                 at.pop();
             }
         }
-        (Seg::Wildcard, Node::Map(entries)) => {
-            for (key, v) in entries {
-                // Keys that aren't text (collections, aliases) can't be
-                // named by a path.
-                let Some(k) = key_text(key) else { continue };
-                at.push(Seg::key(k));
-                collect(v, rest, at, out);
-                at.pop();
+        Seg::Wildcard => {
+            if let Some(m) = v.as_map() {
+                for (key, child) in m.iter() {
+                    // Keys that aren't text (collections, aliases) can't
+                    // be named by a path.
+                    let Some(k) = key_text(key) else { continue };
+                    at.push(Seg::key(k));
+                    collect(child, rest, at, out);
+                    at.pop();
+                }
+            } else if let Some(s) = v.as_seq() {
+                for (n, child) in s.iter().enumerate() {
+                    at.push(Seg::Index(n));
+                    collect(child, rest, at, out);
+                    at.pop();
+                }
             }
         }
-        (Seg::Wildcard, Node::Seq(items)) => {
-            for (n, item) in items.iter().enumerate() {
-                at.push(Seg::Index(n));
-                collect(item, rest, at, out);
-                at.pop();
-            }
-        }
-        _ => {}
     }
 }
 
@@ -276,12 +318,8 @@ fn collect_mut<'a>(
     };
     match (seg, &mut e.node) {
         (Seg::Key(k), Node::Map(entries)) => {
-            if let Some((key, v)) = entries
-                .iter_mut()
-                .rev()
-                .find(|(key, _)| key.matches_text(k))
-            {
-                at.push(Seg::key(key_text(key).unwrap_or_else(|| k.to_string())));
+            if let Some(v) = entries.get_mut(k) {
+                at.push(Seg::key(k.to_string()));
                 collect_mut(v, rest, at, out);
                 at.pop();
             }
@@ -312,15 +350,15 @@ fn collect_mut<'a>(
     }
 }
 
-/// The elements a path matches, with their paths: see
+/// The values a path matches, with their paths: see
 /// [`Document::select`].
 #[derive(Clone, Debug)]
 pub struct Select<'a> {
-    matches: std::vec::IntoIter<(Path<'static>, &'a Elem)>,
+    matches: std::vec::IntoIter<(Path<'static>, Value<'a>)>,
 }
 
 impl<'a> Iterator for Select<'a> {
-    type Item = (Path<'static>, &'a Elem);
+    type Item = (Path<'static>, Value<'a>);
 
     fn next(&mut self) -> Option<Self::Item> {
         self.matches.next()
