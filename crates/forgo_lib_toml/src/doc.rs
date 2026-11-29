@@ -109,9 +109,38 @@ impl ArrayData {
 /// [dependencies]
 /// serde = { version = "1", features = ["derive"] }
 /// "#)?;
-/// assert_eq!(doc.get(["package", "version"]).unwrap().as_str(), Some("1.2.3"));
-/// let serde = doc.get(["dependencies", "serde"]).unwrap().as_table().unwrap();
-/// assert_eq!(serde.get("features").unwrap().as_array().unwrap().len(), 1);
+/// assert_eq!(doc.get("package.version").and_then(|v| v.as_str()), Some("1.2.3"));
+/// let features: Vec<&str> = doc.get_as("dependencies.serde.features")?;
+/// assert_eq!(features, ["derive"]);
+/// # Ok::<(), forgo_lib_toml::Error>(())
+/// ```
+///
+/// # Paths
+///
+/// Every method that reads or edits a value takes its path: a string in
+/// TOML's key syntax (`package.version`, `bin[0].name`,
+/// `dependencies."my.crate"`), keys as they are (`["package",
+/// "version"]`), or a [`Path`](crate::Path). See [`IntoPath`](crate::IntoPath).
+///
+/// # Wildcards
+///
+/// A `*` step matches every value of a table, or every item of an array.
+/// [`Document::select`] gives every match; [`Document::get`],
+/// [`Document::get_as`] and [`Document::contains`] look at the first.
+///
+/// The edits ([`set`](Document::set), [`insert`](Document::insert),
+/// [`remove`](Document::remove), [`edit_array`](Document::edit_array),
+/// [`edit_string_set`](Document::edit_string_set)) are made at every
+/// match, or, if one fails, at none: the document is left as it was. The
+/// steps up to the last `*` select values that exist; the steps after it
+/// may lead to new ones, so `bin[*].test` adds `test` to every `[[bin]]`.
+///
+/// ```
+/// use forgo_lib_toml::Document;
+///
+/// let mut doc = Document::parse("[[bin]]\nname = \"a\"\n\n[[bin]]\nname = \"b\"\n")?;
+/// doc.set("bin[*].test", false)?;
+/// assert_eq!(doc.select("bin[*].test").count(), 2);
 /// # Ok::<(), forgo_lib_toml::Error>(())
 /// ```
 #[derive(Clone)]
@@ -133,6 +162,8 @@ pub struct Document {
     pub(crate) options: ParseOptions,
     /// Where its parts are, once an edit has needed them.
     pub(crate) spans: Option<Box<Spans>>,
+    /// The file it was read from ([`Document::read`]), for errors.
+    pub(crate) file: Option<std::sync::Arc<std::path::Path>>,
 }
 
 /// Where the parts of a document are in its text, for editing: recorded
@@ -331,6 +362,7 @@ impl Document {
             indexes: Vec::new(),
             options: ParseOptions::default(),
             spans: None,
+            file: None,
         }
     }
 
@@ -349,6 +381,7 @@ impl Document {
             indexes: Vec::new(),
             options: ParseOptions::default(),
             spans: None,
+            file: None,
         }
     }
 
@@ -479,18 +512,41 @@ impl Document {
     }
 
     /// Parse TOML 1.1 text.
+    ///
+    /// # Errors
+    ///
+    /// When `text` isn't valid TOML: the [`Error`] says what is wrong and
+    /// where (its line and column).
     pub fn parse(text: &str) -> Result<Document, Error> {
         crate::parse::parse(text, &ParseOptions::default())
     }
 
     /// Parse with options (the TOML version, the nesting limit, editing).
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::parse`].
     pub fn parse_with(text: &str, options: &ParseOptions) -> Result<Document, Error> {
         crate::parse::parse(text, options)
     }
 
     /// Parse bytes: UTF-8, with or without a byte order mark (one; the
     /// parser skips it).
-    pub fn from_slice(bytes: &[u8], options: &ParseOptions) -> Result<Document, Error> {
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::parse`], and [`ErrorKind::Encoding`](crate::ErrorKind::Encoding)
+    /// for bytes that aren't UTF-8.
+    pub fn from_slice(bytes: &[u8]) -> Result<Document, Error> {
+        Document::from_slice_with(bytes, &ParseOptions::default())
+    }
+
+    /// Parse bytes with options.
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::from_slice`].
+    pub fn from_slice_with(bytes: &[u8], options: &ParseOptions) -> Result<Document, Error> {
         match std::str::from_utf8(bytes) {
             Ok(text) => crate::parse::parse(text, options),
             Err(e) => {
@@ -511,6 +567,55 @@ impl Document {
             &self.side[range]
         } else {
             &self.src[range]
+        }
+    }
+
+    /// Read and parse a file. The document remembers the file: every error
+    /// it returns later names it, as [`Error::file`].
+    ///
+    /// ```no_run
+    /// use forgo_lib_toml::Document;
+    ///
+    /// let manifest = Document::read("Cargo.toml")?;
+    /// let name: &str = manifest.get_as("package.name")?;
+    /// # Ok::<(), forgo_lib_toml::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Io`](crate::ErrorKind::Io) when the file can't be read
+    /// (with the I/O error as its source), and as [`Document::from_slice`];
+    /// with the file.
+    pub fn read(path: impl AsRef<std::path::Path>) -> Result<Document, Error> {
+        Document::read_with(path, &ParseOptions::default())
+    }
+
+    /// Read and parse a file with options.
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::read`].
+    pub fn read_with(
+        path: impl AsRef<std::path::Path>,
+        options: &ParseOptions,
+    ) -> Result<Document, Error> {
+        let path = path.as_ref();
+        let bytes = std::fs::read(path).map_err(|e| Error::from(e).with_file(path))?;
+        let mut doc = Document::from_slice_with(&bytes, options).map_err(|e| e.with_file(path))?;
+        doc.file = Some(std::sync::Arc::from(path));
+        Ok(doc)
+    }
+
+    /// The file the document was read from ([`Document::read`]).
+    pub fn file(&self) -> Option<&std::path::Path> {
+        self.file.as_deref()
+    }
+
+    /// An error from this document: with its file, if it has one.
+    pub(crate) fn tag(&self, e: Error) -> Error {
+        match &self.file {
+            Some(f) if e.file().is_none() => e.with_file(f.to_path_buf()),
+            _ => e,
         }
     }
 
@@ -605,7 +710,7 @@ impl Document {
     }
 
     /// Add `key` (not already in `t`) for `node`.
-    pub(crate) fn insert(&mut self, src: &str, t: u32, key: Text, node: u32) {
+    pub(crate) fn insert_entry(&mut self, src: &str, t: u32, key: Text, node: u32) {
         let idx = self.entries.len() as u32;
         self.entries.push(Entry {
             key,
@@ -729,17 +834,23 @@ impl<'a> Value<'a> {
     }
 
     /// The integer, if this is one.
-    pub fn as_integer(&self) -> Option<i64> {
+    pub fn as_i64(&self) -> Option<i64> {
         match self {
             Value::Integer(i) => Some(*i),
             _ => None,
         }
     }
 
-    /// The float, if this is one.
-    pub fn as_float(&self) -> Option<f64> {
+    /// The integer, if this is one and isn't negative.
+    pub fn as_u64(&self) -> Option<u64> {
+        self.as_i64().and_then(|i| u64::try_from(i).ok())
+    }
+
+    /// The float; an integer too, when it converts exactly.
+    pub fn as_f64(&self) -> Option<f64> {
         match self {
             Value::Float(f) => Some(*f),
+            Value::Integer(i) => crate::item::exact_f64(*i),
             _ => None,
         }
     }
@@ -932,5 +1043,22 @@ impl PartialEq for Array<'_> {
 impl fmt::Debug for Array<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl std::str::FromStr for Document {
+    type Err = Error;
+
+    /// [`Document::parse`].
+    fn from_str(text: &str) -> Result<Document, Error> {
+        Document::parse(text)
+    }
+}
+
+impl fmt::Display for Value<'_> {
+    /// The value as TOML writes it inline: `"text"`, `1.5`, `[1, 2]`,
+    /// `{ a = 1 }`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.to_item(), f)
     }
 }

@@ -282,7 +282,7 @@ fn run_valid(dir: &Path, version: &str) -> (usize, Vec<String>) {
         let json = std::fs::read_to_string(&json_path).unwrap();
         let expected =
             forgo_lib_yaml::Doc::from_str(&json).unwrap_or_else(|e| panic!("{case}: {e}"));
-        match Document::from_slice(&bytes, &opts) {
+        match Document::from_slice_with(&bytes, &opts) {
             Err(e) => failures.push(format!("{case}: rejected: {e}")),
             Ok(doc) => {
                 if let Err(why) = compare("", Value::Table(doc.root()), expected.root()) {
@@ -300,7 +300,7 @@ fn run_invalid(dir: &Path, version: &str) -> (usize, Vec<String>) {
     let mut failures = Vec::new();
     for case in &invalid {
         let bytes = std::fs::read(dir.join(case)).unwrap();
-        if let Ok(doc) = Document::from_slice(&bytes, &opts) {
+        if let Ok(doc) = Document::from_slice_with(&bytes, &opts) {
             failures.push(format!("{case}: accepted: {doc:?}"));
         }
     }

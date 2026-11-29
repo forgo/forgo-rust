@@ -100,9 +100,9 @@ fn edits(manifest: &str, lockfile: &str) {
         let mut d = forgo_lib_toml::Document::parse(s).unwrap();
         d.set(
             [
-                forgo_lib_toml::Seg::Key("package"),
+                forgo_lib_toml::Seg::key("package"),
                 forgo_lib_toml::Seg::Index(100),
-                forgo_lib_toml::Seg::Key("version"),
+                forgo_lib_toml::Seg::key("version"),
             ],
             "9.9.9",
         )
@@ -117,9 +117,9 @@ fn edits(manifest: &str, lockfile: &str) {
             let mut d = forgo_lib_toml::Document::parse_with(s, &options).unwrap();
             d.set(
                 [
-                    forgo_lib_toml::Seg::Key("package"),
+                    forgo_lib_toml::Seg::key("package"),
                     forgo_lib_toml::Seg::Index(100),
-                    forgo_lib_toml::Seg::Key("version"),
+                    forgo_lib_toml::Seg::key("version"),
                 ],
                 "9.9.9",
             )

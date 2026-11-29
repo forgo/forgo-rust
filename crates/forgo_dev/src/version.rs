@@ -10,7 +10,7 @@ use crate::fsx::{self, Plan};
 use crate::names::validate_name;
 use crate::workspace::{self, CARGO_TOML};
 use forgo_lib_semver::{Bump, Req, Version};
-use forgo_lib_toml::{Item, Seg, Value};
+use forgo_lib_toml::{Item, Value};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -173,8 +173,8 @@ fn set(root: &Path, name: &str, new: &Version, dry: bool) -> Result<String> {
     // The version itself, and which crates have it.
     let affected = if located.inherited {
         let mut doc = workspace::parse(&fsx::read(&root_manifest)?, CARGO_TOML)?;
-        doc.set(["workspace", "package", "version"], new_text.as_str())
-            .map_err(|e| Error::Failed(format!("{CARGO_TOML}: {e}")))?;
+        doc.set("workspace.package.version", new_text.as_str())
+            .map_err(|e| e.with_file(CARGO_TOML))?;
         plan.edit(root_manifest.clone(), doc.to_string());
         let affected = inheriting(root, &members)?;
         report.push_str(&format!(
@@ -186,8 +186,8 @@ fn set(root: &Path, name: &str, new: &Version, dry: bool) -> Result<String> {
     } else {
         let path = located.dir.join(CARGO_TOML);
         let mut doc = workspace::parse(&fsx::read(&path)?, &format!("crates/{name}/{CARGO_TOML}"))?;
-        doc.set(["package", "version"], new_text.as_str())
-            .map_err(|e| Error::Failed(format!("crates/{name}/{CARGO_TOML}: {e}")))?;
+        doc.set("package.version", new_text.as_str())
+            .map_err(|e| e.with_file(format!("crates/{name}/{CARGO_TOML}")))?;
         plan.edit(path, doc.to_string());
         report.push_str(&format!("{name}: {} → {new_text}\n", located.version));
         vec![name.to_string()]
@@ -243,7 +243,7 @@ fn set(root: &Path, name: &str, new: &Version, dry: bool) -> Result<String> {
                 path_keys.push(&key);
                 path_keys.push("version");
                 doc.set(path_keys.as_slice(), new_text.as_str())
-                    .map_err(|e| Error::Failed(format!("{rel}: {e}")))?;
+                    .map_err(|e| e.with_file(&rel))?;
                 changed.push(format!(
                     "{}.{key}.version: \"{old}\" → \"{new_text}\"",
                     table.join(".")
@@ -279,35 +279,22 @@ fn set(root: &Path, name: &str, new: &Version, dry: bool) -> Result<String> {
             }
         }
         for (i, _) in &updates {
-            lock.set(
-                [Seg::Key("package"), Seg::Index(*i), Seg::Key("version")],
-                new_text.as_str(),
-            )
-            .map_err(|e| Error::Failed(format!("Cargo.lock: {e}")))?;
+            lock.set(format!("package[{i}].version").as_str(), new_text.as_str())
+                .map_err(|e| e.with_file("Cargo.lock"))?;
         }
         // `dependencies = ["name version"]` where a name is ambiguous.
-        let count = lock
-            .get(["package"])
-            .and_then(|p| p.as_array())
-            .map_or(0, |p| p.len());
-        for i in 0..count {
-            let path = [Seg::Key("package"), Seg::Index(i), Seg::Key("dependencies")];
-            if lock.get(path).is_none() {
-                continue;
-            }
-            lock.edit_array(path, |deps| {
-                for d in deps.iter_mut() {
-                    if let Item::String(s) = d {
-                        for (old, new) in &renames {
-                            if s == old || s.starts_with(&format!("{old} ")) {
-                                *s = s.replacen(old.as_str(), new, 1);
-                            }
+        lock.edit_array("package[*].dependencies", |deps| {
+            for d in deps.iter_mut() {
+                if let Item::String(s) = d {
+                    for (old, new) in &renames {
+                        if s == old || s.starts_with(&format!("{old} ")) {
+                            *s = s.replacen(old.as_str(), new, 1);
                         }
                     }
                 }
-            })
-            .map_err(|e| Error::Failed(format!("Cargo.lock: {e}")))?;
-        }
+            }
+        })
+        .map_err(|e| e.with_file("Cargo.lock"))?;
         if !updates.is_empty() {
             plan.edit(lock_path, lock.to_string());
         }

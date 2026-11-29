@@ -250,9 +250,9 @@ fn forgo_edit(input: &str, s: &str, opts: &ParseOptions) -> Result<String, Strin
     } else {
         d.set(
             [
-                Seg::Key("package"),
+                Seg::key("package"),
                 Seg::Index(LOCK_INDEX),
-                Seg::Key("version"),
+                Seg::key("version"),
             ],
             "9.9.9",
         )

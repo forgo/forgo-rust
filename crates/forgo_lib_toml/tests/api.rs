@@ -38,7 +38,7 @@ fn errors_say_what_and_where() {
         let e = err(src);
         assert_eq!(
             (e.kind(), e.line(), e.column()),
-            (*kind, *line, *col),
+            (*kind, Some(*line), Some(*col)),
             "{src:?}: {e}"
         );
     }
@@ -46,7 +46,7 @@ fn errors_say_what_and_where() {
         err("a = 1\na = 2\n").to_string(),
         "the key `a` is already defined at line 2, column 1"
     );
-    let bad = Document::from_slice(b"a = \"\xff\"", &ParseOptions::default()).unwrap_err();
+    let bad = Document::from_slice(b"a = \"\xff\"").unwrap_err();
     assert_eq!(bad.kind(), ErrorKind::Encoding);
 }
 
@@ -60,7 +60,7 @@ fn large_tables_use_an_index() {
     let root = doc.root();
     assert_eq!(root.len(), 5000);
     for i in (0..5000).step_by(97) {
-        assert_eq!(root.get(&format!("k{i}")).unwrap().as_integer(), Some(i));
+        assert_eq!(root.get(&format!("k{i}")).unwrap().as_i64(), Some(i));
     }
     assert!(root.get("k5000").is_none());
     // Duplicates are found through the index too.
