@@ -114,6 +114,7 @@ impl Error {
     }
 
     /// An error at byte `offset` of `src`.
+    #[cold]
     pub(crate) fn at(
         src: &str,
         offset: usize,
