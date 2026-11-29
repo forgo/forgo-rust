@@ -9,6 +9,11 @@ use forgo_lib_toml_bench::{mutations, only_split_pairs, readings, same, toml_tes
 #[test]
 fn forgo_lib_toml_agrees_with_the_other_toml_1_1_parsers() {
     let Some(docs) = toml_test_valid() else {
+        // CI requires the data, as it does for forgo_lib_toml's own tests.
+        assert!(
+            std::env::var_os("TOML_TEST_SUITE_REQUIRED").is_none(),
+            "no toml-test data: run crates/forgo_lib_toml/scripts/fetch-toml-test.sh"
+        );
         eprintln!("skipped: no toml-test data (crates/forgo_lib_toml/scripts/fetch-toml-test.sh)");
         return;
     };

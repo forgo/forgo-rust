@@ -112,6 +112,39 @@ jobs:
       - name: Run forgo_dev tests
         run: cargo test -p forgo_dev
 
+  bench:
+    # The benchmark crates aren't workspace members: build each one (with
+    # the crates it compares against, from its own lockfile, on its pinned
+    # toolchain) and run its tests, so a library change can't break them
+    # unseen. The TOML bench's tests check forgo_lib_toml agrees with the
+    # other TOML 1.1 parsers on 51,000 documents.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        bench:
+          - forgo_lib_semver_bench
+          - forgo_lib_toml_bench
+          - forgo_lib_yaml_bench
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+      - name: Set up Rust (the bench crate's toolchain)
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          rust-src-dir: crates/${{ matrix.bench }}
+      - name: Fetch the toml-test suite
+        if: matrix.bench == 'forgo_lib_toml_bench'
+        run: crates/forgo_lib_toml/scripts/fetch-toml-test.sh
+      - name: Build every target
+        working-directory: crates/${{ matrix.bench }}
+        run: cargo build --release --locked --all-targets
+      - name: Test
+        working-directory: crates/${{ matrix.bench }}
+        env:
+          TOML_TEST_SUITE_REQUIRED: "1"
+        run: cargo test --release --locked
+
   dependencies:
     # The workspace has no third-party dependencies apart from wasm-bindgen
     # (for `cargo x new wasm` crates). Any other crate in Cargo.lock must be

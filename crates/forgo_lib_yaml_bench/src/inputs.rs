@@ -176,6 +176,44 @@ pub fn synthetic_inputs() -> Vec<Input> {
     ]
 }
 
+/// One input by name (generating only that one): a synthetic input, or
+/// "1 KB".
+pub fn input(name: &str) -> Option<Input> {
+    if name == "1 KB" {
+        return Some(small_document());
+    }
+    let (docs, about, text) = match name {
+        "k8s" => (800, "", k8s_manifests(800)),
+        "CI" => (1500, "", ci_workflows(1500)),
+        "deep" => (1, "", deep_nesting(120, 40)),
+        "long" => (1, "", long_scalars(40, 8000)),
+        "flow" => (1, "", flow_heavy(8000)),
+        _ => return None,
+    };
+    let about = synthetic_about(name).unwrap_or(about);
+    let name = INPUT_NAMES.iter().find(|n| **n == name)?;
+    Some(Input {
+        name,
+        about,
+        docs,
+        text,
+    })
+}
+
+/// The inputs' names, in report order.
+pub const INPUT_NAMES: &[&str] = &["k8s", "CI", "deep", "long", "flow", "1 KB"];
+
+fn synthetic_about(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "k8s" => "800 Kubernetes Deployments (block maps, flow maps, quoted strings)",
+        "CI" => "1,500 CI workflows (anchors, merge keys, block scalars, comments)",
+        "deep" => "40 × 120-level nested mappings and flow sequences",
+        "long" => "long literal, folded, double-quoted and plain scalars",
+        "flow" => "8,000 flow mappings with nested flow collections",
+        _ => return None,
+    })
+}
+
 /// One Kubernetes Deployment, about 1 KB: a typical small config file.
 pub fn small_document() -> Input {
     Input {

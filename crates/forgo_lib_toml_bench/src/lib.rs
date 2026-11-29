@@ -1,4 +1,41 @@
-//! Inputs for the TOML benchmarks.
+//! Inputs, contenders and measurements for the TOML benchmarks.
+
+pub mod measure;
+
+/// The benchmark inputs: name, and what it is.
+pub const INPUTS: &[(&str, &str)] = &[
+    ("zed Cargo.lock", "zed's lock file (real)"),
+    ("zed Cargo.toml", "zed's workspace manifest (real)"),
+    ("ruff pyproject.toml", "ruff's Python project file (real)"),
+    ("Cargo.lock 1 MB", "4,500 packages (generated)"),
+    ("mixed 1 MB", "every kind of value (generated)"),
+    ("mixed 5 MiB", "the same, larger (generated)"),
+    ("Cargo.toml 1 KB", "a small manifest"),
+];
+
+/// A real input fetched by `scripts/fetch-inputs.sh`.
+pub fn real(file: &str) -> Result<String, String> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("inputs")
+        .join(file);
+    std::fs::read_to_string(&path)
+        .map_err(|e| format!("{}: {e} (run scripts/fetch-inputs.sh)", path.display()))
+}
+
+/// An input's text, by name (the editing inputs "manifest" and "lock file"
+/// are the 1 KB manifest and zed's lock file).
+pub fn input_text(name: &str) -> Result<String, String> {
+    match name {
+        "zed Cargo.lock" | "lock file" => real("zed-Cargo.lock"),
+        "zed Cargo.toml" => real("zed-Cargo.toml"),
+        "ruff pyproject.toml" => real("ruff-pyproject.toml"),
+        "Cargo.lock 1 MB" => Ok(lockfile(4500)),
+        "mixed 1 MB" => Ok(mixed(1024)),
+        "mixed 5 MiB" => Ok(mixed(5 * 1024)),
+        "Cargo.toml 1 KB" | "manifest" => Ok(MANIFEST.to_string()),
+        other => Err(format!("no input {other}")),
+    }
+}
 
 /// A Cargo.lock-shaped document with `n` packages.
 pub fn lockfile(n: usize) -> String {
@@ -94,6 +131,7 @@ path = "src/main.rs"
 // ---------------------------------------------------------------------------
 
 use forgo_lib_toml::{Datetime, Item};
+use std::time::Duration;
 
 /// A TOML crate under comparison.
 pub struct Contender {
@@ -106,6 +144,41 @@ pub struct Contender {
     /// Parse and read every value; a number that depends on all of them,
     /// or `None` if the document is rejected.
     pub load: fn(&str) -> Option<u64>,
+    /// Parse, and while holding the result call
+    /// `forgo_bench_harness::alloc::checkpoint` (to count what it keeps);
+    /// whether the document was accepted.
+    pub hold: fn(&str) -> bool,
+    /// Parse once, then read every value from `threads` threads at once,
+    /// over a window after a warm-up: reads per second, or why not.
+    pub shared: fn(&'static str, usize, Duration, Duration) -> Result<f64, String>,
+}
+
+/// Reads of one document from many threads (it must be `Sync`).
+fn reads<D: Sync>(
+    doc: &D,
+    walk: fn(&D) -> u64,
+    threads: usize,
+    warm: Duration,
+    window: Duration,
+) -> f64 {
+    forgo_bench_harness::sample::shared(threads, doc, walk, warm, window)
+}
+
+/// Holds a parse result while recording what it keeps.
+fn held<T>(result: Option<T>) -> bool {
+    match result {
+        Some(r) => {
+            forgo_bench_harness::alloc::checkpoint();
+            std::hint::black_box(&r);
+            true
+        }
+        None => false,
+    }
+}
+
+/// For crates whose result isn't read value by value here.
+fn no_walk(_: &'static str, _: usize, _: Duration, _: Duration) -> Result<f64, String> {
+    Err("no walk: the result isn't read value by value".into())
 }
 
 /// Folds what a walk reads into one number, so nothing is optimized away.
@@ -249,6 +322,21 @@ pub const CONTENDERS: &[Contender] = &[
             walk_forgo(forgo_lib_toml::Value::Table(doc.root()), &mut sum);
             Some(sum.0)
         },
+        hold: |s| held(forgo_lib_toml::Document::parse(s).ok()),
+        shared: |s, threads, warm, window| {
+            let doc = forgo_lib_toml::Document::parse(s).map_err(|e| e.to_string())?;
+            Ok(reads(
+                &doc,
+                |d| {
+                    let mut sum = Sum::default();
+                    walk_forgo(forgo_lib_toml::Value::Table(d.root()), &mut sum);
+                    sum.0
+                },
+                threads,
+                warm,
+                window,
+            ))
+        },
     },
     Contender {
         name: "toml-spanner",
@@ -268,6 +356,11 @@ pub const CONTENDERS: &[Contender] = &[
             }
             Some(sum.0)
         },
+        hold: |s| {
+            let arena = toml_spanner::Arena::new();
+            held(toml_spanner::parse(s, &arena).ok())
+        },
+        shared: |_, _, _, _| Err("not Sync: its document borrows an arena that isn't".into()),
     },
     Contender {
         name: "toml (DeTable)",
@@ -282,6 +375,24 @@ pub const CONTENDERS: &[Contender] = &[
                 walk_de(v.get_ref(), &mut sum);
             }
             Some(sum.0)
+        },
+        hold: |s| held(toml::de::DeTable::parse(s).ok()),
+        shared: |s, threads, warm, window| {
+            let t = toml::de::DeTable::parse(s).map_err(|e| e.to_string())?;
+            Ok(reads(
+                &t,
+                |t| {
+                    let mut sum = Sum::default();
+                    for (k, v) in t.get_ref().iter() {
+                        sum.str(k.get_ref());
+                        walk_de(v.get_ref(), &mut sum);
+                    }
+                    sum.0
+                },
+                threads,
+                warm,
+                window,
+            ))
         },
     },
     Contender {
@@ -298,6 +409,24 @@ pub const CONTENDERS: &[Contender] = &[
             }
             Some(sum.0)
         },
+        hold: |s| held(s.parse::<toml::Table>().ok()),
+        shared: |s, threads, warm, window| {
+            let t = s.parse::<toml::Table>().map_err(|e| e.to_string())?;
+            Ok(reads(
+                &t,
+                |t| {
+                    let mut sum = Sum::default();
+                    for (k, v) in t {
+                        sum.str(k);
+                        walk_toml(v, &mut sum);
+                    }
+                    sum.0
+                },
+                threads,
+                warm,
+                window,
+            ))
+        },
     },
     Contender {
         name: "toml_edit",
@@ -309,6 +438,23 @@ pub const CONTENDERS: &[Contender] = &[
             let mut sum = Sum::default();
             walk_edit(d.as_item(), &mut sum);
             Some(sum.0)
+        },
+        hold: |s| held(s.parse::<toml_edit::DocumentMut>().ok()),
+        shared: |s, threads, warm, window| {
+            let d = s
+                .parse::<toml_edit::DocumentMut>()
+                .map_err(|e| e.to_string())?;
+            Ok(reads(
+                &d,
+                |d| {
+                    let mut sum = Sum::default();
+                    walk_edit(d.as_item(), &mut sum);
+                    sum.0
+                },
+                threads,
+                warm,
+                window,
+            ))
         },
     },
     Contender {
@@ -322,6 +468,21 @@ pub const CONTENDERS: &[Contender] = &[
             walk_json(&v, &mut sum);
             Some(sum.0)
         },
+        hold: |s| held(basic_toml::from_str::<serde_json::Value>(s).ok()),
+        shared: |s, threads, warm, window| {
+            let v = basic_toml::from_str::<serde_json::Value>(s).map_err(|e| e.to_string())?;
+            Ok(reads(
+                &v,
+                |v| {
+                    let mut sum = Sum::default();
+                    walk_json(v, &mut sum);
+                    sum.0
+                },
+                threads,
+                warm,
+                window,
+            ))
+        },
     },
     Contender {
         name: "toml-span",
@@ -333,6 +494,8 @@ pub const CONTENDERS: &[Contender] = &[
                 .ok()
                 .map(|v| std::hint::black_box(&v).span.end as u64)
         },
+        hold: |s| held(toml_span::parse(s).ok()),
+        shared: no_walk,
     },
     Contender {
         name: "boml",
@@ -344,6 +507,8 @@ pub const CONTENDERS: &[Contender] = &[
                 .ok()
                 .map(|t| std::hint::black_box(&t).len() as u64)
         },
+        hold: |s| held(boml::parse(s).ok()),
+        shared: no_walk,
     },
     Contender {
         name: "taplo",
@@ -362,6 +527,16 @@ pub const CONTENDERS: &[Contender] = &[
             dom.validate().ok()?;
             Some(std::hint::black_box(&dom).flat_iter().count() as u64)
         },
+        hold: |s| {
+            let p = taplo::parser::parse(s);
+            if !p.errors.is_empty() {
+                return false;
+            }
+            let dom = p.into_dom();
+            let ok = dom.validate().is_ok();
+            held(ok.then_some(dom))
+        },
+        shared: no_walk,
     },
 ];
 

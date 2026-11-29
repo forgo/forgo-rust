@@ -55,7 +55,8 @@ deps check`). The list has only wasm-bindgen, for `cargo x new wasm`
 crates, so adding anything else is a deliberate edit to it.
 
 The benchmark crates are outside the workspace, with their own
-lockfiles, so the crates they compare against never enter it. A daily
+lockfiles, so the crates they compare against never enter it (CI builds
+them and runs their tests separately). A daily
 security audit checks every lockfile, theirs included.
 
 ## Layout
@@ -69,13 +70,14 @@ forgo-rust/
 │   ├── actions/setup-rust/     # toolchain, cache, cargo-make
 │   ├── allowed-dependencies.txt
 │   └── workflows/
-│       ├── ci.yaml             # lint, MSRV, tests (Linux and Windows), dependencies
+│       ├── ci.yaml             # lint, MSRV, tests (Linux and Windows), bench crates, dependencies
 │       ├── release.yaml        # check and publish a merged version (manual)
 │       └── audit.yaml          # daily security audit of every lockfile
 └── crates/
     ├── forgo_lib_yaml/         # and forgo_lib_yaml_bench/
     ├── forgo_lib_toml/         # and forgo_lib_toml_bench/
     ├── forgo_lib_semver/       # and forgo_lib_semver_bench/
+    ├── forgo_bench_harness/    # how the benchmark crates measure
     ├── forgo_dev/              # cargo x
     ├── forgo_lib_cli/
     └── forgo/

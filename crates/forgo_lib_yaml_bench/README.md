@@ -3,25 +3,30 @@
 Compares `forgo_lib_yaml` with the other Rust YAML libraries: compliance
 with the official yaml-test-suite, and speed and memory on the same inputs.
 
-This crate is outside the Cargo workspace and has its own `Cargo.lock`, so
-the compared crates never reach the main lockfile, audit or release.
+This crate is outside the Cargo workspace, with its own `Cargo.lock` and
+pinned toolchain (`rust-toolchain.toml`), so the compared crates never reach
+the main lockfile, audit or release.
 
 ## Run
 
 ```sh
 crates/forgo_lib_yaml/scripts/fetch-yaml-test-suite.sh   # suite data, once
-cargo run --release --manifest-path crates/forgo_lib_yaml_bench/Cargo.toml \
-  --bin report > report.md
+cd crates/forgo_lib_yaml_bench
+cargo build --release --bins                    # the report runs the other binaries
+cargo run --release --bin report -- run         # measure: target/runs/<time>.json
+cargo run --release --bin report -- render results/*.json > RESULTS.md
 ```
 
-The report is GitHub-flavored markdown and takes about 3 minutes.
-[RESULTS.md](RESULTS.md) is its latest output.
+[RESULTS.md](RESULTS.md) is rendered from the saved runs in
+[`results/`](results); its scoreboard needs three from one commit.
 
 | flag | effect |
 |---|---|
-| `--compliance` | compliance only (about 1 minute) |
-| `--performance` | performance only |
-| `--quick` | 3 timing runs instead of 11 |
+| `--quick` | fewer rounds, and print the report straight away |
+| `--only load,memory` | measure some sections only |
+| `--no-wait` | don't wait for a quiet machine (the run can't be published) |
+| `render --strict` | fail if the runs can't be published |
+| `--no-compliance` | render without the compliance half (it takes about a minute) |
 | `--verbose` | every failing case, with the reason, on stderr |
 
 `cargo bench --manifest-path crates/forgo_lib_yaml_bench/Cargo.toml` runs
@@ -107,23 +112,31 @@ Every library runs with its default options.
 
 ## Performance
 
+Measured the same way as forgo_lib_toml's benchmarks
+([forgo_bench_harness](../forgo_bench_harness)): `measure` times with the
+system allocator as it is and `measure-mem` counts with a counting
+allocator, a fresh process per sample of one library on one input; the
+libraries' order rotates every round; each section waits for a quiet
+machine and records the conditions; runs are saved, and the report is
+rendered from them.
+
 | measurement | unit | what is timed |
 |---|---|---|
 | parse to events | MB/s | parse and count events; no tree |
 | load | MB/s | load into the library's own tree, then drop it |
-| 1 KB load | µs | load one small config document |
-| allocations | count | one load of the k8s input |
-| peak heap | MB | most live heap during that load |
-| emit | MB/s | write a loaded tree back to YAML (MB of output) |
+| latency | µs | single loads of the 1 KB document: percentiles, and the cold first load |
+| memory | count, bytes | one load of each input: allocations, peak heap (requested and as reserved), the heap the tree keeps, page faults per load |
+| emit | MB/s | render a loaded tree as YAML (MB of output) |
+| write back | MB/s | write an untouched loaded tree back as its source text |
+| threads | MB/s | each thread loads its own copy, from one thread to every core |
+| shared tree | reads/s | one loaded tree read from every thread |
+| edit | µs | parse, five edits, write, keeping everything else byte for byte |
+| build | s, bytes | a small program per crate, built clean; its stripped size |
 
 - MB is 10⁶ bytes. Inputs are generated, so every run uses the same text.
-- Each measurement runs in a fresh process: the median of 11 runs after a
-  warm-up, batched so a sample lasts at least 2 ms. A run over 1 s is
-  timed once, and a measurement is stopped after 60 s.
-- Allocations are counted by a wrapping global allocator, switched off
-  while timing.
 - A loader must return the right number of documents; otherwise the cell
-  says `wrong`.
+  says `wrong`. An editor's output must keep everything outside the edits
+  byte for byte before it is timed.
 - serde-saphyr and noyalib stop at 1,024 and 1,000 documents by default
   (serde-saphyr also at depth 64). The benchmarks lift those limits.
 - Trees differ in what they keep: forgo_lib_yaml's `Doc` keeps comments,
@@ -131,7 +144,7 @@ Every library runs with its default options.
   and the serde crates keep data only.
 - **emit** renders the whole tree: forgo_lib_yaml's documents are
   `reformat`ted first, because an untouched parsed `Doc` writes its source
-  text back (reported separately, not compared). The lossless trees of
+  text back (reported separately as write back). The lossless trees of
   yaml-edit and noyalib's `cst` always write their source back.
 
 ## Layout
@@ -142,6 +155,7 @@ Every library runs with its default options.
 | `src/data.rs` | the common data model and the `in.json` reader |
 | `src/libs/` | one adapter per library |
 | `src/inputs.rs` | the benchmark inputs |
-| `src/bin/report.rs` | the report |
+| `src/measure.rs` | one measurement (the `measure` and `measure-mem` binaries) |
+| `src/bin/report.rs` | the report: schedules measurements, renders saved runs |
 | `benches/parse.rs` | criterion benchmarks |
 | `other/` | drivers and setup for the other-language parsers |

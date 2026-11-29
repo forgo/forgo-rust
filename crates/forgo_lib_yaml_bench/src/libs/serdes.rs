@@ -43,7 +43,7 @@ macro_rules! serde_yaml_like {
             }
 
             pub fn bench(s: &str) -> Result<usize, String> {
-                docs(s).map(|d| d.len())
+                crate::libs::held(docs(s))
             }
 
             fn dump(docs: &[Value]) -> Result<String, String> {
@@ -122,7 +122,7 @@ pub mod noyalib_0 {
     }
 
     pub fn bench(s: &str) -> Result<usize, String> {
-        docs_unlimited(s).map(|d| d.len())
+        crate::libs::held(docs_unlimited(s))
     }
 
     fn dump(docs: &[Value]) -> Result<String, String> {
@@ -164,7 +164,7 @@ pub mod noyalib_cst {
     }
 
     pub fn bench(s: &str) -> Result<usize, String> {
-        docs(s, true).map(|d| d.len())
+        crate::libs::held(docs(s, true))
     }
 
     pub fn emit(s: &str) -> Result<String, String> {
@@ -339,7 +339,7 @@ pub mod serde_saphyr_2 {
     }
 
     pub fn bench(s: &str) -> Result<usize, String> {
-        docs_unlimited(s).map(|d| d.len())
+        crate::libs::held(docs_unlimited(s))
     }
 
     fn dump(docs: &[AnyValue]) -> Result<String, String> {

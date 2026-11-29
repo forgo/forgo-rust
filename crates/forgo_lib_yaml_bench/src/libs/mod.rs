@@ -1,5 +1,6 @@
 //! Adapters: each library's parse, load and emit APIs behind one shape.
 
+pub mod edits;
 pub mod forgo;
 pub mod libyaml;
 pub mod others;
@@ -29,6 +30,14 @@ pub fn join_docs(
         out.push_str(&p);
     }
     Ok(out)
+}
+
+/// The number of documents loaded, recording what the loaded tree holds
+/// while it's alive (for the memory measurement; a cheap no-op otherwise).
+pub fn held<T>(docs: Result<Vec<T>, String>) -> Result<usize, String> {
+    let docs = docs?;
+    forgo_bench_harness::alloc::checkpoint();
+    Ok(std::hint::black_box(&docs).len())
 }
 
 /// Stands in for a node a loader couldn't represent (yaml-rust's

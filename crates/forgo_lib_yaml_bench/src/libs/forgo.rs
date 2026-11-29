@@ -73,9 +73,7 @@ pub fn count_events(s: &str) -> Result<usize, String> {
 }
 
 pub fn load_bench(s: &str) -> Result<usize, String> {
-    Doc::from_stream(s)
-        .map(|d| d.len())
-        .map_err(|e| e.to_string())
+    crate::libs::held(Doc::from_stream(s).map_err(|e| e.to_string()))
 }
 
 /// Core-schema tags are applied by the composer; other tags are kept.

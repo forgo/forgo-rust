@@ -9,8 +9,10 @@ members = [
     "crates/forgo_lib_yaml",
 ]
 # Standalone benchmark crates with their own lockfiles (third-party deps stay
-# out of the main workspace): see crates/*_bench/Cargo.toml.
+# out of the main workspace), and the measurement code they share: see
+# crates/*_bench/Cargo.toml and crates/forgo_bench_harness/Cargo.toml.
 exclude = [
+    "crates/forgo_bench_harness",
     "crates/forgo_lib_semver_bench",
     "crates/forgo_lib_toml_bench",
     "crates/forgo_lib_yaml_bench",

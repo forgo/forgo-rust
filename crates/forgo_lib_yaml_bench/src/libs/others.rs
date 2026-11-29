@@ -31,7 +31,7 @@ pub fn rust_yaml_load(s: &str) -> Result<Vec<Data>, String> {
 }
 
 pub fn rust_yaml_bench(s: &str) -> Result<usize, String> {
-    ry_docs(s).map(|d| d.len())
+    crate::libs::held(ry_docs(s))
 }
 
 pub fn rust_yaml_emit(s: &str) -> Result<String, String> {
@@ -88,7 +88,7 @@ pub fn yaml_peg_load(s: &str) -> Result<Vec<Data>, String> {
 }
 
 pub fn yaml_peg_bench(s: &str) -> Result<usize, String> {
-    peg_docs(s).map(|d| d.len())
+    crate::libs::held(peg_docs(s))
 }
 
 pub fn yaml_peg_emit(s: &str) -> Result<String, String> {

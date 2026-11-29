@@ -75,8 +75,10 @@ will build it.
    the requirements on the crate and Cargo.lock.
 2. CI passes, including the compliance suites, which CI requires.
 3. Refresh the comparison when the release changes performance: in the
-   bench crate, `cargo run --release --bin report > RESULTS.md`, and
-   update the README's numbers from it.
+   bench crate, measure three runs on a quiet machine on AC power
+   (`cargo run --release --bin report -- run`), copy them into
+   `results/`, render with `report -- render --strict results/*.json >
+   RESULTS.md`, and update the README's numbers from it.
 4. Release from the merged commit (dry run, then publish).
 
 Version numbers follow Semantic Versioning: before 1.0.0, a change that

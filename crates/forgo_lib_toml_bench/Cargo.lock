@@ -120,6 +120,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "forgo_bench_harness"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "forgo_lib_toml"
 version = "0.0.0"
 
@@ -129,6 +138,7 @@ version = "0.0.0"
 dependencies = [
  "basic-toml",
  "boml",
+ "forgo_bench_harness",
  "forgo_lib_toml",
  "serde",
  "serde_json",
