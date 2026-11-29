@@ -1,142 +1,56 @@
-//! The comparison report, as GitHub-flavored markdown on stdout.
+//! The comparison report, as GitHub-flavored markdown.
 //!
-//!   cargo run --release --manifest-path crates/forgo_lib_yaml_bench/Cargo.toml --bin report
+//! ```text
+//! cargo run --release --bin report -- run         # measure, save target/runs/<time>.json
+//! cargo run --release --bin report -- render results/*.json > RESULTS.md
+//! cargo run --release --bin report -- --quick     # measure once (fewer rounds), print
+//! ```
 //!
-//! Options: `--quick` (fewer timing runs), `--compliance` or `--performance`
-//! (one half only), `--verbose` (failing cases on stderr).
+//! `--only load,memory` runs some sections; `render --strict` fails when
+//! the runs can't be published (see `forgo_bench_harness::score`);
+//! `--no-compliance` skips the compliance half, `--verbose` lists failing
+//! cases on stderr.
 //!
 //! Compliance runs every library in worker subprocesses, one case at a
 //! time, so a crash (stack overflow, abort) or hang fails that case only.
-//! Performance runs in this process, one library at a time.
+//! Every performance number comes from the `measure` and `measure-mem`
+//! binaries, a fresh process per sample; this binary schedules them and
+//! renders the results.
 
+use forgo_bench_harness::child::{self, Job, Samples};
+use forgo_bench_harness::format::{bytes, int, seconds, sig};
+use forgo_bench_harness::machine::{self, Machine};
+use forgo_bench_harness::runs::{Run, across};
+use forgo_bench_harness::score::{self, Better, Reason, Scored, every};
+use forgo_bench_harness::table::Grid;
+use forgo_bench_harness::{Args, Command as HarnessCommand, probes, sample, sibling};
 use forgo_lib_yaml_bench::data::{Data, json_eq, parse_json_many};
+use forgo_lib_yaml_bench::inputs::{INPUT_NAMES, input};
+use forgo_lib_yaml_bench::libs::edits;
+use forgo_lib_yaml_bench::measure::{AGAIN, SHARED};
 use forgo_lib_yaml_bench::suite::{
     self, Case, exact_line, first_difference, normalize, parse_test_event,
 };
-use forgo_lib_yaml_bench::{
-    EVENT_LIBS, LOAD_LIBS, RUSTC, small_document, synthetic_inputs, version,
-};
-use std::alloc::{GlobalAlloc, Layout, System};
+use forgo_lib_yaml_bench::{EVENT_LIBS, LOAD_LIBS, version};
 use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
-
-// ---------------------------------------------------------------------------
-// Allocation counting (off while timing)
-// ---------------------------------------------------------------------------
-
-struct Counting;
-
-static COUNTING: AtomicBool = AtomicBool::new(false);
-static ALLOCS: AtomicUsize = AtomicUsize::new(0);
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
-
-fn grow(n: usize) {
-    let live = LIVE.fetch_add(n, Relaxed) + n;
-    PEAK.fetch_max(live, Relaxed);
-}
-
-// SAFETY: delegates to the system allocator and only updates counters.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        if COUNTING.load(Relaxed) {
-            ALLOCS.fetch_add(1, Relaxed);
-            grow(l.size());
-        }
-        unsafe { System.alloc(l) }
-    }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        if COUNTING.load(Relaxed) {
-            LIVE.fetch_sub(l.size().min(LIVE.load(Relaxed)), Relaxed);
-        }
-        unsafe { System.dealloc(p, l) }
-    }
-    unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
-        if COUNTING.load(Relaxed) {
-            ALLOCS.fetch_add(1, Relaxed);
-            if new > l.size() {
-                grow(new - l.size());
-            } else {
-                LIVE.fetch_sub((l.size() - new).min(LIVE.load(Relaxed)), Relaxed);
-            }
-        }
-        unsafe { System.realloc(p, l, new) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: Counting = Counting;
+use std::time::Duration;
 
 // ---------------------------------------------------------------------------
 // Options and environment
 // ---------------------------------------------------------------------------
 
 struct Opts {
-    quick: bool,
     compliance: bool,
-    performance: bool,
     verbose: bool,
-}
-
-fn opts() -> Opts {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let has = |f: &str| args.iter().any(|a| a == f);
-    let only_c = has("--compliance");
-    let only_p = has("--performance");
-    Opts {
-        quick: has("--quick"),
-        compliance: only_c || !only_p,
-        performance: only_p || !only_c,
-        verbose: has("--verbose"),
-    }
 }
 
 fn cmd(program: &str, args: &[&str]) -> Option<String> {
     let out = Command::new(program).args(args).output().ok()?;
     let s = String::from_utf8(out.stdout).ok()?.trim().to_string();
     (!s.is_empty()).then_some(s)
-}
-
-fn machine() -> String {
-    let cpu = cmd("sysctl", &["-n", "machdep.cpu.brand_string"])
-        .or_else(|| {
-            std::fs::read_to_string("/proc/cpuinfo").ok().and_then(|t| {
-                t.lines()
-                    .find(|l| l.starts_with("model name"))
-                    .and_then(|l| l.split(':').nth(1))
-                    .map(|s| s.trim().to_string())
-            })
-        })
-        .unwrap_or_else(|| "unknown CPU".into());
-    let os = match cmd("sw_vers", &["-productVersion"]) {
-        Some(v) => format!("macOS {v}"),
-        None => cmd("uname", &["-sr"]).unwrap_or_else(|| std::env::consts::OS.into()),
-    };
-    format!("{cpu}, {os}")
-}
-
-/// Today's date as YYYY-MM-DD (local time when `date` is available).
-fn today() -> String {
-    cmd("date", &["+%Y-%m-%d"]).unwrap_or_else(today_utc)
-}
-
-fn today_utc() -> String {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs()) as i64;
-    let z = secs.div_euclid(86_400) + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    format!("{y:04}-{m:02}-{d:02}")
 }
 
 // ---------------------------------------------------------------------------
@@ -1046,420 +960,522 @@ fn compliance(o: &Opts) {
 }
 
 // ---------------------------------------------------------------------------
-// Performance
+// Performance: measured by the `measure` and `measure-mem` binaries
 // ---------------------------------------------------------------------------
 
-/// Longest a single measurement (one library, one input) may take.
-const MEASURE_TIMEOUT: Duration = Duration::from_secs(60);
+const FORGO: &str = "forgo_lib_yaml";
 
-/// Median seconds per call of `f`: 11 runs after a warm-up (3 with
-/// `--quick`), batching calls under ~2 ms. A call over 1 s is timed once.
-fn median_secs(quick: bool, f: &dyn Fn() -> Result<usize, String>) -> Result<f64, String> {
-    let t = Instant::now();
-    std::hint::black_box(f()?);
-    let first = t.elapsed().as_secs_f64();
-    if first > 1.0 {
-        return Ok(first);
-    }
-    let batch = ((0.002 / first.max(1e-9)).ceil() as usize).max(1);
-    let runs = if quick { 3 } else { 11 };
-    let mut samples: Vec<f64> = (0..runs)
-        .map(|_| {
-            let t = Instant::now();
-            for _ in 0..batch {
-                let _ = std::hint::black_box(f());
-            }
-            t.elapsed().as_secs_f64() / batch as f64
-        })
-        .collect();
-    samples.sort_by(f64::total_cmp);
-    Ok(samples[samples.len() / 2])
+fn crate_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
 }
 
-/// Allocation count and peak live heap (bytes) of one call.
-fn memory(f: &dyn Fn() -> Result<usize, String>) -> Result<(usize, usize), String> {
-    ALLOCS.store(0, Relaxed);
-    LIVE.store(0, Relaxed);
-    PEAK.store(0, Relaxed);
-    COUNTING.store(true, Relaxed);
-    let r = std::hint::black_box(f());
-    COUNTING.store(false, Relaxed);
-    r?;
-    Ok((ALLOCS.load(Relaxed), PEAK.load(Relaxed)))
+fn fail(message: impl std::fmt::Display) -> ! {
+    eprintln!("report: {message}");
+    std::process::exit(1)
 }
 
-/// One measurement, run in a child process: prints `ok <values>`,
-/// `wrong <why>` or `err <why>`.
-fn measure_worker(what: &str, lib: usize, input: &str, quick: bool) {
-    let inputs = synthetic_inputs();
-    let small = small_document();
-    let input = inputs
-        .into_iter()
-        .chain(std::iter::once(small))
-        .find(|i| i.name == input)
-        .expect("input");
-    let text = input.text.as_str();
-    let mb = text.len() as f64 / 1e6;
-    let checked = |n: usize| -> Result<usize, String> {
-        if n == input.docs {
-            Ok(n)
-        } else {
-            Err(format!("wrong: loaded {n} of {} documents", input.docs))
-        }
-    };
-    let out: Result<String, String> = match what {
-        "events" => {
-            let count = EVENT_LIBS[lib].count;
-            median_secs(quick, &|| count(text)).map(|s| format!("{}", mb / s))
-        }
-        "load" => {
-            let bench = LOAD_LIBS[lib].bench;
-            median_secs(quick, &|| bench(text).and_then(checked)).map(|s| format!("{}", mb / s))
-        }
-        "small" => {
-            let bench = LOAD_LIBS[lib].bench;
-            median_secs(quick, &|| bench(text).and_then(checked)).map(|s| format!("{}", s * 1e6))
-        }
-        "memory" => {
-            let bench = LOAD_LIBS[lib].bench;
-            memory(&|| bench(text).and_then(checked))
-                .map(|(a, p)| format!("{a} {}", p as f64 / 1e6))
-        }
-        "writeback" => forgo_lib_yaml_bench::libs::forgo::writer(text).and_then(|e| {
-            let bytes = e()?;
-            median_secs(quick, &|| e()).map(|s| format!("{}", bytes as f64 / 1e6 / s))
-        }),
-        "emit" => match LOAD_LIBS[lib].emitter {
-            None => Err("no emitter".into()),
-            Some(make) => make(text).and_then(|e| {
-                let bytes = e()?;
-                median_secs(quick, &|| e()).map(|s| format!("{}", bytes as f64 / 1e6 / s))
-            }),
-        },
-        _ => Err("unknown measurement".into()),
-    };
-    match out {
-        Ok(v) => println!("ok {v}"),
-        Err(e) if e.starts_with("wrong: ") => println!("wrong {}", &e[7..]),
-        Err(e) => println!("err {}", e.replace('\n', " ")),
-    }
+/// The thread counts scored: all performance cores, and all cores.
+fn at_p_and_all(m: &Machine, input: &str) -> bool {
+    input.ends_with(&format!("× {}", m.p_cores))
+        || input.ends_with(&format!("× {}", m.logical_cpus))
 }
 
-/// A table cell: a number, or why there isn't one.
-#[derive(Clone)]
-enum Cell {
-    Val(Vec<f64>),
-    /// Not measured for this library (shown as `—`).
-    Na,
-    Err(String),
-    Wrong(String),
-    Timeout,
-    Crash,
+fn on_k8s(_: &Machine, input: &str) -> bool {
+    input == "k8s"
 }
 
-fn measure(what: &str, lib: usize, input: &str, quick: bool) -> Cell {
-    let exe = std::env::current_exe().expect("current exe");
-    let mut args = vec!["--measure", what, &lib.to_string(), input]
-        .into_iter()
-        .map(String::from)
-        .collect::<Vec<_>>();
+const SCORED: &[Scored] = &[
+    Scored {
+        section: "events",
+        index: 0,
+        metric: "Parse to events, MB/s",
+        better: Better::Higher,
+        forgo: FORGO,
+        format: sig,
+        pick: every,
+    },
+    Scored {
+        section: "load",
+        index: 0,
+        metric: "Load, MB/s",
+        better: Better::Higher,
+        forgo: FORGO,
+        format: sig,
+        pick: every,
+    },
+    Scored {
+        section: "latency",
+        index: 3,
+        metric: "Latency, p99 µs",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: sig,
+        pick: every,
+    },
+    Scored {
+        section: "memory",
+        index: 0,
+        metric: "Allocations",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: int,
+        pick: every,
+    },
+    Scored {
+        section: "memory",
+        index: 1,
+        metric: "Peak heap",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: bytes,
+        pick: every,
+    },
+    Scored {
+        section: "memory",
+        index: 3,
+        metric: "Heap kept by the tree",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: bytes,
+        pick: every,
+    },
+    Scored {
+        section: "emit",
+        index: 0,
+        metric: "Emit, MB/s",
+        better: Better::Higher,
+        forgo: FORGO,
+        format: sig,
+        pick: on_k8s,
+    },
+    Scored {
+        section: "writeback",
+        index: 0,
+        metric: "Write back unchanged, MB/s",
+        better: Better::Higher,
+        forgo: FORGO,
+        format: sig,
+        pick: on_k8s,
+    },
+    Scored {
+        section: "threads",
+        index: 0,
+        metric: "Threads, separate documents: MB/s in total",
+        better: Better::Higher,
+        forgo: FORGO,
+        format: sig,
+        pick: at_p_and_all,
+    },
+    Scored {
+        section: "shared",
+        index: 0,
+        metric: "Threads, one shared tree: reads/s",
+        better: Better::Higher,
+        forgo: FORGO,
+        format: sig,
+        pick: at_p_and_all,
+    },
+    Scored {
+        section: "edit",
+        index: 0,
+        metric: "Edit and write, µs",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: sig,
+        pick: every,
+    },
+    Scored {
+        section: "build",
+        index: 0,
+        metric: "Clean release build, s",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: sig,
+        pick: every,
+    },
+    Scored {
+        section: "size",
+        index: 0,
+        metric: "Binary size (fat LTO, stripped)",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: bytes,
+        pick: every,
+    },
+];
+
+/// Why forgo_lib_yaml ties or loses, where it does.
+const REASONS: &[Reason] = &[];
+
+fn job(
+    exe: &Path,
+    section: &str,
+    lib: &str,
+    input: &str,
+    label: &str,
+    extra: &[String],
+    quick: bool,
+) -> Job {
+    let mut args: Vec<String> = vec![section.into(), lib.into(), input.into()];
+    args.extend(extra.iter().cloned());
     if quick {
         args.push("--quick".into());
     }
-    let mut child = Command::new(exe)
-        .args(&args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn measurement");
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() > MEASURE_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Cell::Timeout;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(_) => return Cell::Crash,
-        }
-    }
-    let mut out = String::new();
-    let _ = std::io::Read::read_to_string(&mut child.stdout.take().unwrap(), &mut out);
-    let out = out.trim();
-    if let Some(v) = out.strip_prefix("ok ") {
-        Cell::Val(v.split(' ').filter_map(|x| x.parse().ok()).collect())
-    } else if let Some(w) = out.strip_prefix("wrong ") {
-        Cell::Wrong(w.into())
-    } else if let Some(e) = out.strip_prefix("err ") {
-        Cell::Err(e.into())
-    } else {
-        Cell::Crash
+    Job {
+        krate: lib.into(),
+        input: label.into(),
+        exe: exe.to_path_buf(),
+        args,
     }
 }
 
-/// Format a column, bolding the best value (max or min).
-fn column(
-    cells: &[Cell],
-    idx: usize,
-    higher_better: bool,
-    fmt: &dyn Fn(f64) -> String,
-) -> Vec<String> {
-    let vals: Vec<Option<f64>> = cells
-        .iter()
-        .map(|c| match c {
-            Cell::Val(v) => v.get(idx).copied(),
-            _ => None,
-        })
-        .collect();
-    let present = vals.iter().flatten().copied();
-    let best = if higher_better {
-        present.fold(f64::NEG_INFINITY, f64::max)
-    } else {
-        present.fold(f64::INFINITY, f64::min)
+/// Inputs of the thread section: a large stream and a small document.
+const THREAD_INPUTS: &[&str] = &["k8s", "1 KB"];
+const EDIT_INPUTS: &[&str] = &["1 KB", "k8s"];
+
+fn measure(args: &Args) -> Run {
+    let quick = args.quick;
+    let mut run = Run::new(FORGO, quick);
+    if args.no_wait {
+        run.wait = Duration::ZERO;
+    }
+    machine::keep_awake();
+    let (m, mm) = (sibling("measure"), sibling("measure-mem"));
+    for exe in [&m, &mm] {
+        if !exe.exists() {
+            fail(format!(
+                "{} is missing: build every binary first (cargo build --release)",
+                exe.display()
+            ));
+        }
+    }
+    let rounds = if quick { 3 } else { 7 };
+    let timeout = Duration::from_secs(120);
+    let threads = sample::thread_counts(run.machine.p_cores, run.machine.logical_cpus);
+    let loads: Vec<&str> = LOAD_LIBS.iter().map(|l| l.name).collect();
+    let inputs: Vec<&str> = INPUT_NAMES.to_vec();
+
+    if args.wants("events") {
+        run.section("events", 2.0, || {
+            let mut jobs = Vec::new();
+            for input in &inputs[..5] {
+                for l in EVENT_LIBS {
+                    jobs.push(job(&m, "events", l.name, input, input, &[], quick));
+                }
+            }
+            child::interleave("events", &jobs, rounds, timeout)
+        });
+    }
+    if args.wants("load") {
+        run.section("load", 2.0, || {
+            let mut jobs = Vec::new();
+            for input in &inputs {
+                for l in &loads {
+                    jobs.push(job(&m, "load", l, input, input, &[], quick));
+                    if *l == FORGO {
+                        jobs.push(job(&m, "load", AGAIN, input, input, &[], quick));
+                    }
+                }
+            }
+            child::interleave("load", &jobs, rounds, timeout)
+        });
+    }
+    if args.wants("latency") {
+        run.section("latency", 2.0, || {
+            let jobs: Vec<Job> = loads
+                .iter()
+                .map(|l| job(&m, "latency", l, "1 KB", "1 KB", &[], quick))
+                .collect();
+            child::interleave("latency", &jobs, if quick { 1 } else { 2 }, timeout)
+        });
+    }
+    if args.wants("memory") {
+        run.section("memory", 2.0, || {
+            let mut jobs = Vec::new();
+            for input in &inputs {
+                for l in &loads {
+                    jobs.push(job(&mm, "memory", l, input, input, &[], quick));
+                }
+            }
+            child::interleave("memory", &jobs, if quick { 1 } else { 3 }, timeout)
+        });
+    }
+    if args.wants("emit") {
+        run.section("emit", 2.0, || {
+            let jobs: Vec<Job> = LOAD_LIBS
+                .iter()
+                .filter(|l| !l.lossless && l.emitter.is_some())
+                .map(|l| job(&m, "emit", l.name, "k8s", "k8s", &[], quick))
+                .collect();
+            child::interleave("emit", &jobs, rounds, timeout)
+        });
+        run.section("writeback", 2.0, || {
+            let mut jobs = vec![job(&m, "writeback", FORGO, "k8s", "k8s", &[], quick)];
+            for l in LOAD_LIBS.iter().filter(|l| l.lossless) {
+                jobs.push(job(&m, "writeback", l.name, "k8s", "k8s", &[], quick));
+            }
+            child::interleave("writeback", &jobs, rounds, timeout)
+        });
+    }
+    if args.wants("threads") {
+        run.section("threads", 1.0, || {
+            let mut jobs = Vec::new();
+            for input in THREAD_INPUTS {
+                for &t in &threads {
+                    let label = format!("{input} × {t}");
+                    for l in &loads {
+                        jobs.push(job(
+                            &m,
+                            "threads",
+                            l,
+                            input,
+                            &label,
+                            &[t.to_string()],
+                            quick,
+                        ));
+                    }
+                }
+            }
+            child::interleave("threads", &jobs, if quick { 1 } else { 3 }, timeout)
+        });
+    }
+    if args.wants("shared") {
+        run.section("shared", 1.0, || {
+            let mut jobs = Vec::new();
+            for &t in &threads {
+                let label = format!("k8s × {t}");
+                for l in SHARED {
+                    jobs.push(job(&m, "shared", l, "k8s", &label, &[t.to_string()], quick));
+                }
+            }
+            child::interleave("shared", &jobs, if quick { 1 } else { 3 }, timeout)
+        });
+    }
+    if args.wants("edit") {
+        run.section("edit", 2.0, || {
+            let mut jobs = Vec::new();
+            for input in EDIT_INPUTS {
+                for e in edits::EDITORS {
+                    jobs.push(job(&m, "edit", e, input, input, &[], quick));
+                }
+            }
+            child::interleave("edit", &jobs, rounds, timeout)
+        });
+    }
+    if (!quick && args.only.is_empty()) || args.only.iter().any(|s| s == "build") {
+        let (times, sizes) = build(quick);
+        run.section("build", 2.0, || times);
+        run.section("size", 99.0, || sizes);
+    }
+    run
+}
+
+// ---------------------------------------------------------------------------
+// Builds
+// ---------------------------------------------------------------------------
+
+fn probe(id: &str, dependencies: &str, body: &str) -> probes::Probe {
+    probes::Probe {
+        id: id.into(),
+        name: id.into(),
+        dependencies: dependencies.into(),
+        main: format!(
+            "fn main() {{\n    let path = std::env::args().nth(1).expect(\"a file\");\n    let text = std::fs::read_to_string(path).expect(\"readable\");\n{body}\n}}\n"
+        ),
+    }
+}
+
+/// Load, then print the length of the tree's `Debug` text (which reads
+/// every value), with each crate's default features. Event-only parsers
+/// aren't built.
+fn probe_list() -> Vec<probes::Probe> {
+    let forgo = crate_dir().join("../forgo_lib_yaml");
+    let forgo = forgo.canonicalize().unwrap_or(forgo);
+    let debug = |expr: &str| {
+        format!("    let v = {expr};\n    println!(\"{{}}\", format!(\"{{v:?}}\").len());")
     };
-    cells
-        .iter()
-        .zip(&vals)
-        .map(|(c, v)| match (c, v) {
-            (_, Some(x)) => bold_if(fmt(*x), fmt(*x) == fmt(best)),
-            (Cell::Na, _) => "—".into(),
-            (Cell::Err(_), _) => "error".into(),
-            (Cell::Wrong(_), _) => "wrong".into(),
-            (Cell::Timeout, _) => format!("> {} s", MEASURE_TIMEOUT.as_secs()),
-            _ => "crash".into(),
-        })
-        .collect()
-}
-
-fn rate(x: f64) -> String {
-    if x >= 100.0 {
-        format!("{x:.0}")
-    } else {
-        format!("{x:.1}")
-    }
-}
-
-fn table(header: &[&str], names: &[&str], cols: &[Vec<String>]) {
-    println!("| {} |", header.join(" | "));
-    println!("|---|{}", "--:|".repeat(header.len() - 1));
-    for (i, n) in names.iter().enumerate() {
-        let cells: Vec<&str> = cols.iter().map(|c| c[i].as_str()).collect();
-        println!("| {n} | {} |", cells.join(" | "));
-    }
-    println!();
-}
-
-/// Notes for cells without a number.
-fn cell_notes(rows: &[(&str, &str, &Cell)]) {
-    for (lib, what, c) in rows {
-        match c {
-            Cell::Err(e) => println!(
-                "- {lib}, {what}: error: {}",
-                e.chars().take(120).collect::<String>()
+    let serde_family = |krate: &str, version: &str, module: &str| {
+        probe(
+            krate,
+            &format!("{krate} = \"={version}\""),
+            &debug(&format!(
+                "{module}::from_str::<{module}::Value>(&text).expect(\"valid\")"
+            )),
+        )
+    };
+    vec![
+        probe(
+            FORGO,
+            &format!(
+                "forgo_lib_yaml = {{ path = {:?} }}",
+                forgo.display().to_string()
             ),
-            Cell::Wrong(w) => println!("- {lib}, {what}: {w}"),
-            Cell::Crash => println!("- {lib}, {what}: the process crashed"),
-            _ => {}
-        }
-    }
+            &debug("forgo_lib_yaml::Doc::from_stream(&text).expect(\"valid\")"),
+        ),
+        serde_family("serde_yaml", "0.9.34", "serde_yaml"),
+        serde_family("serde_yaml_ng", "0.10.0", "serde_yaml_ng"),
+        serde_family("serde_norway", "0.9.42", "serde_norway"),
+        serde_family("yaml_serde", "0.10.7", "yaml_serde"),
+        probe(
+            "serde-saphyr",
+            "serde-saphyr = \"=2.2.0\"\nserde_json = \"1\"",
+            &debug("serde_saphyr::from_str::<serde_json::Value>(&text).expect(\"valid\")"),
+        ),
+        probe(
+            "noyalib",
+            "noyalib = \"=0.0.63\"",
+            &debug("noyalib::from_str::<noyalib::Value>(&text).expect(\"valid\")"),
+        ),
+        probe(
+            "saphyr",
+            "saphyr = \"=0.4.0\"",
+            &format!(
+                "    use saphyr::LoadableYamlNode as _;\n{}",
+                debug("saphyr::Yaml::load_from_str(&text).expect(\"valid\")")
+            ),
+        ),
+        probe(
+            "yaml-rust2",
+            "yaml-rust2 = \"=0.13.2\"",
+            &debug("yaml_rust2::YamlLoader::load_from_str(&text).expect(\"valid\")"),
+        ),
+        probe(
+            "yaml-rust",
+            "yaml-rust = \"=0.4.5\"",
+            &debug("yaml_rust::YamlLoader::load_from_str(&text).expect(\"valid\")"),
+        ),
+        probe(
+            "yaml-edit",
+            "yaml-edit = \"=0.3.6\"",
+            &debug("text.parse::<yaml_edit::YamlFile>().expect(\"valid\")"),
+        ),
+        probe(
+            "rust-yaml",
+            "rust-yaml = \"=1.1.0\"",
+            &debug("rust_yaml::Yaml::new().load_all_str(&text).expect(\"valid\")"),
+        ),
+        probe(
+            "yaml-peg",
+            "yaml-peg = \"=1.0.9\"",
+            &debug("yaml_peg::parse::<yaml_peg::repr::RcRepr>(&text).expect(\"valid\")"),
+        ),
+    ]
 }
 
-fn performance(o: &Opts) {
-    let inputs = synthetic_inputs();
-    let small = small_document();
-    println!("## Performance\n");
-    println!(
-        "The same inputs for every library, each measurement in a fresh process with the system allocator; release build. Each number is the median of {} runs after a warm-up (a single run when one takes over 1 s; cut off after {} s).\n",
-        if o.quick { "3 (`--quick`)" } else { "11" },
-        MEASURE_TIMEOUT.as_secs()
-    );
-    println!("| input | size | content |");
-    println!("|---|--:|---|");
-    for i in inputs.iter().chain(std::iter::once(&small)) {
-        let size = if i.text.len() >= 100_000 {
-            format!("{:.2} MB", i.text.len() as f64 / 1e6)
-        } else {
-            format!("{:.1} KB", i.text.len() as f64 / 1e3)
-        };
-        println!("| {} | {size} | {} |", i.name, i.about);
-    }
-    println!();
-    let header: Vec<&str> = std::iter::once("library")
-        .chain(inputs.iter().map(|i| i.name))
-        .collect();
-
-    // Events
-    let names: Vec<&str> = EVENT_LIBS.iter().map(|l| l.name).collect();
-    let mut cols = Vec::new();
-    let mut notes = Vec::new();
-    for input in &inputs {
-        let cells: Vec<Cell> = (0..EVENT_LIBS.len())
-            .map(|i| measure("events", i, input.name, o.quick))
-            .collect();
-        cols.push(column(&cells, 0, true, &rate));
-        notes.extend(
-            cells
-                .into_iter()
-                .enumerate()
-                .map(|(i, c)| (EVENT_LIBS[i].name, input.name, c)),
-        );
-        eprintln!("events/{} done", input.name);
-    }
-    println!("### Parse to events, MB/s (higher is better)\n");
-    table(&header, &names, &cols);
-    cell_notes(
-        &notes
-            .iter()
-            .map(|(l, w, c)| (*l, *w, c))
-            .collect::<Vec<_>>(),
-    );
-
-    // Load
-    let names: Vec<&str> = LOAD_LIBS.iter().map(|l| l.name).collect();
-    let mut cols = Vec::new();
-    let mut notes = Vec::new();
-    for input in &inputs {
-        let cells: Vec<Cell> = (0..LOAD_LIBS.len())
-            .map(|i| measure("load", i, input.name, o.quick))
-            .collect();
-        cols.push(column(&cells, 0, true, &rate));
-        notes.extend(
-            cells
-                .into_iter()
-                .enumerate()
-                .map(|(i, c)| (LOAD_LIBS[i].name, input.name, c)),
-        );
-        eprintln!("load/{} done", input.name);
-    }
-    println!("### Load to the library's tree, MB/s (higher is better)\n");
-    table(&header, &names, &cols);
-    cell_notes(
-        &notes
-            .iter()
-            .map(|(l, w, c)| (*l, *w, c))
-            .collect::<Vec<_>>(),
-    );
-    println!(
-        "- serde-saphyr and noyalib stop at 1,024 and 1,000 documents by default (serde-saphyr also at depth 64); these runs lift those limits."
-    );
-    println!();
-
-    // Small document, memory, emit
-    let small_cells: Vec<Cell> = (0..LOAD_LIBS.len())
-        .map(|i| measure("small", i, small.name, o.quick))
-        .collect();
-    let mem: Vec<Cell> = (0..LOAD_LIBS.len())
-        .map(|i| measure("memory", i, inputs[0].name, o.quick))
-        .collect();
-    // Lossless trees write their source back instead of rendering: their
-    // speed goes with forgo_lib_yaml's write-back, not in the emit column.
-    let emitted: Vec<Cell> = (0..LOAD_LIBS.len())
-        .map(|i| measure("emit", i, inputs[0].name, o.quick))
-        .collect();
-    let emit: Vec<Cell> = emitted
-        .iter()
-        .zip(LOAD_LIBS)
-        .map(|(c, l)| if l.lossless { Cell::Na } else { c.clone() })
-        .collect();
-    let mut writeback = vec![(
-        "forgo_lib_yaml",
-        measure("writeback", 0, inputs[0].name, o.quick),
-    )];
-    writeback.extend(
-        emitted
-            .iter()
-            .zip(LOAD_LIBS)
-            .filter(|(_, l)| l.lossless)
-            .map(|(c, l)| (l.name, c.clone())),
-    );
-    eprintln!("small/memory/emit done");
-    println!("### Small documents, memory and emitting\n");
-    let cols = vec![
-        column(&small_cells, 0, false, &|x| {
-            if x >= 100.0 {
-                format!("{x:.0}")
-            } else {
-                format!("{x:.1}")
+fn build(quick: bool) -> (Vec<Samples>, Vec<Samples>) {
+    eprintln!("build: probes");
+    let root = crate_dir().join("target/probes");
+    let lockfile = crate_dir().join("Cargo.lock");
+    let repeats = if quick { 1 } else { 5 };
+    let base = probes::baseline();
+    let base_dir = probes::prepare(&root, &base, &lockfile).unwrap_or_else(|e| fail(e));
+    let base_size = probes::size(&base_dir, &base.id, "size").unwrap_or_else(|e| fail(e));
+    let base_size_z = probes::size(&base_dir, &base.id, "size-z").unwrap_or_else(|e| fail(e));
+    let sample_of = |krate: &str, input: &str, r: Result<Vec<f64>, String>| match r {
+        Ok(v) => Samples {
+            krate: krate.into(),
+            input: input.into(),
+            values: vec![v],
+            failure: None,
+        },
+        Err(e) => Samples {
+            krate: krate.into(),
+            input: input.into(),
+            values: Vec::new(),
+            failure: Some(e),
+        },
+    };
+    let (mut times, mut sizes) = (Vec::new(), Vec::new());
+    for p in probe_list() {
+        eprintln!("  {}", p.name);
+        let dir = match probes::prepare(&root, &p, &lockfile) {
+            Ok(d) => d,
+            Err(e) => {
+                times.push(sample_of(&p.name, "clean build", Err(e.clone())));
+                sizes.push(sample_of(&p.name, "binary", Err(e)));
+                continue;
             }
-        }),
-        column(&mem, 0, false, &|x| format!("{:.0}k", x / 1e3)),
-        column(&mem, 1, false, &|x| format!("{x:.1}")),
-        column(&emit, 0, true, &rate),
-    ];
-    table(
-        &[
-            "library",
-            "1 KB load, µs",
-            "allocations",
-            "peak heap, MB",
-            "emit, MB/s",
-        ],
-        &names,
-        &cols,
-    );
-    let mut notes = Vec::new();
-    for (i, l) in LOAD_LIBS.iter().enumerate() {
-        notes.push((l.name, "1 KB load", small_cells[i].clone()));
-        notes.push((l.name, "memory", mem[i].clone()));
-        notes.push((l.name, "emit", emit[i].clone()));
+        };
+        times.push(sample_of(
+            &p.name,
+            "clean build",
+            probes::build_times(&dir, &p.id, repeats),
+        ));
+        let size = probes::size(&dir, &p.id, "size").and_then(|s| {
+            let z = probes::size(&dir, &p.id, "size-z")?;
+            Ok(vec![s - base_size, z - base_size_z, s, z])
+        });
+        sizes.push(sample_of(&p.name, "binary", size));
     }
-    cell_notes(
-        &notes
-            .iter()
-            .map(|(l, w, c)| (*l, *w, c))
-            .collect::<Vec<_>>(),
-    );
-    println!("- **1 KB load**: microseconds to load the 1 KB document (lower is better).");
-    println!(
-        "- **allocations** and **peak heap**: one load of the {:.2} MB k8s input, counted by a wrapping global allocator (lower is better).",
-        inputs[0].text.len() as f64 / 1e6
-    );
-    println!(
-        "- **emit**: rendering the loaded k8s tree as YAML with the library's own emitter, in MB of output per second (higher is better). forgo_lib_yaml's documents are reformatted first so that it renders every node; **—**: a lossless tree, which can only write its source back."
-    );
-    let wb: Vec<String> = writeback
-        .iter()
-        .filter_map(|(n, c)| match c {
-            Cell::Val(v) => Some(format!("{n} {} MB/s", rate(v[0]))),
-            _ => None,
-        })
-        .collect();
-    println!(
-        "- **Write back** an untouched loaded tree as its source text (not a render, so not in the emit column): {}.",
-        wb.join(", ")
-    );
-    println!(
-        "- Trees differ: forgo_lib_yaml's `Doc` also keeps comments, styles and source spans; serde-saphyr has no tree type and loads into a minimal generic serde value."
-    );
-    println!();
+    (times, sizes)
 }
 
-fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    match args.get(1).map(String::as_str) {
-        Some("--worker") => {
-            let lib: usize = args[3].parse().expect("library index");
-            let start: usize = args[4].parse().expect("start case");
-            worker(&args[2], lib, start);
-            return;
+// ---------------------------------------------------------------------------
+// The report
+// ---------------------------------------------------------------------------
+
+fn render(runs: &[Run], strict: bool, o: &Opts) {
+    let rows = score::rows(runs, SCORED, REASONS, FORGO);
+    let problems = score::problems(runs, &rows, Some(("load", FORGO, AGAIN)));
+    if strict && !problems.is_empty() {
+        for p in &problems {
+            eprintln!("- {p}");
         }
-        Some("--measure") => {
-            let lib: usize = args[3].parse().expect("library index");
-            measure_worker(&args[2], lib, &args[4], args.iter().any(|a| a == "--quick"));
-            return;
-        }
-        _ => {}
+        fail(format!(
+            "{} problem(s): these runs can't be published",
+            problems.len()
+        ));
     }
-    let o = opts();
+    let first = &runs[0];
     println!("# YAML libraries for Rust: compliance and performance\n");
     println!(
-        "Generated {} by `crates/forgo_lib_yaml_bench` on {}; {}.\n",
-        today(),
-        machine(),
-        RUSTC
+        "Rendered by `cargo run --release --bin report -- render` in `crates/forgo_lib_yaml_bench` from {} saved run{} ([`results/`](results)), on {} ({} performance and {} efficiency cores, {:.0} GiB), {}, {} profile, commit `{}`.\n",
+        runs.len(),
+        if runs.len() == 1 { "" } else { "s" },
+        if first.machine.model.is_empty() {
+            &first.machine.cpu
+        } else {
+            &first.machine.model
+        },
+        first.machine.p_cores,
+        first.machine.e_cores,
+        first.machine.memory_gib,
+        first.machine.rustc,
+        first.profile,
+        first.commit,
     );
+    println!("## Scoreboard\n");
+    println!(
+        "forgo_lib_yaml against the best other library on each measurement: {}. A win is at least {:.0}% better in every run; a loss at least {:.0}% worse in the median run; anything between is a tie. Every tie and loss says why.\n",
+        score::tally(&rows),
+        score::TIE * 100.0,
+        score::TIE * 100.0
+    );
+    print!("{}", score::render(&rows, FORGO));
+    if !problems.is_empty() {
+        println!("\n**Not yet publishable:**\n");
+        for p in &problems {
+            println!("- {p}");
+        }
+    }
+    println!();
+    libraries();
+    if o.compliance {
+        compliance(o);
+    }
+    events_and_loads(runs);
+    latency(runs);
+    memory(runs);
+    emitting(runs);
+    threads(runs);
+    shared(runs);
+    editing(runs);
+    builds(runs);
+    method(runs);
+}
+
+fn libraries() {
+    println!("## Libraries\n");
     println!("| library | version | parser | events | tree |");
     println!("|---|---|---|:-:|---|");
     let mut seen = Vec::new();
@@ -1488,11 +1504,384 @@ fn main() {
         }
     }
     println!();
-    if o.compliance {
-        compliance(&o);
+}
+
+fn has(runs: &[Run], section: &str) -> bool {
+    runs[0].sections.iter().any(|s| s.name == section)
+}
+
+fn not_measured(title: &str) {
+    println!("## {title}\n\nNot measured in these runs.\n");
+}
+
+fn grid(
+    runs: &[Run],
+    section: &str,
+    index: usize,
+    inputs: Vec<String>,
+    better: Better,
+    format: fn(f64) -> String,
+) -> String {
+    Grid {
+        section,
+        index,
+        crates: runs[0].crates(section),
+        inputs,
+        titles: None,
+        better,
+        format,
     }
-    if o.performance {
-        performance(&o);
+    .render(runs)
+}
+
+fn events_and_loads(runs: &[Run]) {
+    println!("## Speed\n");
+    println!("The inputs:\n");
+    println!("| input | size | content |");
+    println!("|---|--:|---|");
+    for name in INPUT_NAMES {
+        if let Some(i) = input(name) {
+            println!(
+                "| {} | {} | {} |",
+                i.name,
+                bytes(i.text.len() as f64),
+                i.about
+            );
+        }
+    }
+    println!();
+    let five: Vec<String> = INPUT_NAMES[..5].iter().map(|s| s.to_string()).collect();
+    let all: Vec<String> = INPUT_NAMES.iter().map(|s| s.to_string()).collect();
+    if has(runs, "events") {
+        println!("### Parse to events, MB/s (higher is better)\n");
+        print!("{}", grid(runs, "events", 0, five, Better::Higher, sig));
+        println!();
+    }
+    if has(runs, "load") {
+        println!("### Load into the library's tree, MB/s (higher is better)\n");
+        println!("forgo_lib_yaml is timed twice (\"again\"), as a check on the measurement.\n");
+        print!("{}", grid(runs, "load", 0, all, Better::Higher, sig));
+        println!(
+            "\nserde-saphyr and noyalib stop at 1,024 and 1,000 documents by default (serde-saphyr also at depth 64); these runs lift those limits. Trees differ: forgo_lib_yaml's also keeps comments, styles and source spans; serde-saphyr has no tree type and loads into a minimal generic serde value.\n"
+        );
+    }
+}
+
+fn latency(runs: &[Run]) {
+    if !has(runs, "latency") {
+        return not_measured("Latency");
+    }
+    println!("## Latency\n");
+    println!(
+        "Single loads of the 1 KB document, each timed on its own: µs at each percentile of {} loads, and the first load in a fresh process (cold). Lower is better.\n",
+        if runs[0].quick { "5,000" } else { "50,000" }
+    );
+    let titles = ["cold", "p50", "p90", "p99", "p99.9"];
+    println!("| Library | {} |", titles.join(" | "));
+    println!("|---|{}", "--:|".repeat(titles.len()));
+    for c in runs[0].crates("latency") {
+        let cells: Vec<String> = (0..titles.len())
+            .map(|i| across(runs, "latency", &c, "1 KB", i).map_or("—".into(), sig))
+            .collect();
+        println!("| {c} | {} |", cells.join(" | "));
+    }
+    println!();
+}
+
+/// A memory table: title, value index, format, what it shows.
+type MemoryTable = (&'static str, usize, fn(f64) -> String, &'static str);
+
+fn memory(runs: &[Run]) {
+    if !has(runs, "memory") {
+        return not_measured("Memory");
+    }
+    println!("## Memory\n");
+    println!(
+        "Loading each input once and holding the tree, counted by a separate binary with a counting allocator (the timed ones use the system allocator as it is). Lower is better.\n"
+    );
+    let all: Vec<String> = INPUT_NAMES.iter().map(|s| s.to_string()).collect();
+    let tables: [MemoryTable; 5] = [
+        ("Allocations", 0, int, "including reallocations"),
+        (
+            "Peak heap",
+            1,
+            bytes,
+            "the most held at once, in bytes requested",
+        ),
+        (
+            "Peak heap, as reserved",
+            2,
+            bytes,
+            "the same in the system allocator's size classes",
+        ),
+        (
+            "Heap kept by the tree",
+            3,
+            bytes,
+            "what the loaded tree holds",
+        ),
+        (
+            "Page faults per load",
+            4,
+            sig,
+            "minor faults per load, in a steady state",
+        ),
+    ];
+    for (title, index, format, about) in tables {
+        println!("**{title}** ({about}):\n");
+        print!(
+            "{}",
+            grid(runs, "memory", index, all.clone(), Better::Lower, format)
+        );
+        println!();
+    }
+}
+
+fn emitting(runs: &[Run]) {
+    if !has(runs, "emit") {
+        return not_measured("Writing YAML");
+    }
+    println!("## Writing YAML\n");
+    println!(
+        "Rendering the loaded k8s tree as YAML with the library's own emitter, MB of output per second (higher is better). forgo_lib_yaml's documents are reformatted first, so it renders every node.\n"
+    );
+    print!(
+        "{}",
+        grid(runs, "emit", 0, vec!["k8s".into()], Better::Higher, sig)
+    );
+    println!(
+        "\n**Write back** an untouched loaded tree as its source text: a lossless tree's only way of writing, so it is compared separately. MB/s, higher is better.\n"
+    );
+    print!(
+        "{}",
+        grid(
+            runs,
+            "writeback",
+            0,
+            vec!["k8s".into()],
+            Better::Higher,
+            sig
+        )
+    );
+    println!();
+}
+
+/// Thread counts measured, from a section's input labels.
+fn thread_columns(runs: &[Run], section: &str, input: &str) -> Vec<(String, usize)> {
+    runs[0]
+        .inputs(section)
+        .into_iter()
+        .filter_map(|label| {
+            let (i, t) = label.rsplit_once(" × ")?;
+            if i != input {
+                return None;
+            }
+            Some((label.clone(), t.parse().ok()?))
+        })
+        .collect()
+}
+
+fn thread_titles(cols: &[(String, usize)]) -> Vec<String> {
+    cols.iter()
+        .map(|(_, t)| {
+            if *t == 1 {
+                "1 thread".into()
+            } else {
+                format!("{t} threads")
+            }
+        })
+        .collect()
+}
+
+fn threads(runs: &[Run]) {
+    if !has(runs, "threads") {
+        return not_measured("Threads: separate documents");
+    }
+    let m = &runs[0].machine;
+    println!("## Threads: separate documents\n");
+    println!(
+        "Each thread loads its own copy of the input in a loop; MB/s summed over the threads, higher is better. This machine has {} performance and {} efficiency cores. The last column is the speed-up from one thread to all of them.\n",
+        m.p_cores, m.e_cores
+    );
+    for input in THREAD_INPUTS {
+        let cols = thread_columns(runs, "threads", input);
+        if cols.is_empty() {
+            continue;
+        }
+        println!("**{input}:**\n");
+        println!(
+            "| Library | {} | Speed-up |",
+            thread_titles(&cols).join(" | ")
+        );
+        println!("|---|{}--:|", "--:|".repeat(cols.len()));
+        for c in runs[0].crates("threads") {
+            let vals: Vec<Option<f64>> = cols
+                .iter()
+                .map(|(l, _)| across(runs, "threads", &c, l, 0))
+                .collect();
+            let cells: Vec<String> = vals.iter().map(|v| v.map_or("—".into(), sig)).collect();
+            let speedup = match (
+                vals.first().copied().flatten(),
+                vals.last().copied().flatten(),
+            ) {
+                (Some(one), Some(all)) => format!("{:.1}×", all / one),
+                _ => "—".into(),
+            };
+            println!("| {c} | {} | {speedup} |", cells.join(" | "));
+        }
+        println!();
+    }
+}
+
+fn shared(runs: &[Run]) {
+    if !has(runs, "shared") {
+        return not_measured("Threads: one shared tree");
+    }
+    println!("## Threads: one shared tree\n");
+    println!(
+        "The k8s input is loaded once, then every thread reads every value of that one tree in a loop: reads per second summed over the threads, higher is better. Libraries whose tree is read value by value here: {}.\n",
+        SHARED.join(", ")
+    );
+    let cols = thread_columns(runs, "shared", "k8s");
+    print!(
+        "{}",
+        Grid {
+            section: "shared",
+            index: 0,
+            crates: runs[0].crates("shared"),
+            inputs: cols.iter().map(|(l, _)| l.clone()).collect(),
+            titles: Some(thread_titles(&cols)),
+            better: Better::Higher,
+            format: sig,
+        }
+        .render(runs)
+    );
+    println!();
+}
+
+fn editing(runs: &[Run]) {
+    if !has(runs, "edit") {
+        return not_measured("Editing");
+    }
+    println!("## Editing\n");
+    println!(
+        "Parse, make five edits, and write the text back, keeping everything else as it was: set `spec.replicas`, add a label to a flow mapping, remove `metadata.annotations`, and append to a flow sequence and to a block sequence. On the 1 KB document, and on document 400 of the k8s stream (the other 799 must come out unchanged). µs, lower is better. Every library's output is checked before it is timed.\n"
+    );
+    let inputs: Vec<String> = EDIT_INPUTS.iter().map(|s| s.to_string()).collect();
+    print!("{}", grid(runs, "edit", 0, inputs, Better::Lower, sig));
+    println!();
+}
+
+fn builds(runs: &[Run]) {
+    if !has(runs, "build") {
+        return not_measured("Build time and binary size");
+    }
+    println!("## Build time and binary size\n");
+    println!(
+        "A small program per crate (read a file, load it, print the length of the tree's `Debug` text), with the crate's default features and the versions in this crate's lockfile, built from a clean target directory. Seconds of wall time, lower is better: release (median of {}), release with one job (`-j1`, close to the total work), `cargo check`, and a debug build. Sizes are of the stripped release binary with fat LTO and one codegen unit, and with `opt-level = \"z\"`, minus the same program with the standard library only. serde-saphyr loads into `serde_json::Value`, which is included.\n",
+        if runs[0].quick { 1 } else { 5 }
+    );
+    println!(
+        "| Crate | release | release, `-j1` | check | debug | size | size, `opt-level = \"z\"` |"
+    );
+    println!("|---|--:|--:|--:|--:|--:|--:|");
+    for c in runs[0].crates("build") {
+        let t = |i| across(runs, "build", &c, "clean build", i).map_or("—".into(), seconds);
+        let s = |i| across(runs, "size", &c, "binary", i).map_or("—".into(), bytes);
+        println!(
+            "| {c} | {} | {} | {} | {} | {} | {} |",
+            t(0),
+            t(1),
+            t(2),
+            t(3),
+            s(0),
+            s(1)
+        );
+    }
+    println!();
+}
+
+fn method(runs: &[Run]) {
+    println!("## How this is measured\n");
+    println!(
+        "- **A fresh process per sample.** `report` runs the `measure` binary (system allocator) for timing and `measure-mem` (counting allocator) for memory, once per sample of one library on one input. Within an input the libraries' order rotates every round; each cell is the median of its samples (7 rounds; 3 for memory and threads, 2 for latency; fewer with `--quick`)."
+    );
+    println!(
+        "- **Each sample** warms up, sizes a batch of calls from the warm-up, and times the batch: about 100 ms then 250 ms; thread runs warm every thread for 300 ms, then count calls in a 1 s window."
+    );
+    println!(
+        "- **Conditions.** Each section waits until the 1-minute load average is under 2 (1 for the thread sections), and records the load, power source and CPU speed limit before and after. A Mac is kept awake with `caffeinate`."
+    );
+    println!(
+        "- **Several runs.** The scoreboard needs three runs from one commit; a win must hold in every run. forgo_lib_yaml is also timed against itself: a spread over 3% makes the runs unpublishable."
+    );
+    println!(
+        "- **The build.** A pinned toolchain (`rust-toolchain.toml`) and Cargo's release profile written out (`Cargo.toml`); `--profile release-lto` builds everything with fat LTO, to check the ranking doesn't depend on it."
+    );
+    println!("\nThe runs:\n");
+    println!("| Started (UTC) | Commit | Profile | Seconds | Load at start of each section |");
+    println!("|---|---|---|--:|---|");
+    for r in runs {
+        let loads: Vec<String> = r
+            .sections
+            .iter()
+            .map(|s| format!("{} {:.1}", s.name, s.before.load[0]))
+            .collect();
+        println!(
+            "| {} | `{}`{} | {}{} | {:.0} | {} |",
+            r.started,
+            r.commit,
+            if r.dirty {
+                " (uncommitted changes)"
+            } else {
+                ""
+            },
+            r.profile,
+            if r.quick { ", quick" } else { "" },
+            r.seconds,
+            loads.join(", ")
+        );
+    }
+    println!();
+}
+
+fn main() {
+    let raw: Vec<String> = std::env::args().collect();
+    if raw.get(1).map(String::as_str) == Some("--worker") {
+        let lib: usize = raw[3].parse().expect("library index");
+        let start: usize = raw[4].parse().expect("start case");
+        worker(&raw[2], lib, start);
+        return;
+    }
+    let args = Args::parse();
+    let o = Opts {
+        compliance: !args.extra.iter().any(|a| a == "--no-compliance"),
+        verbose: args.extra.iter().any(|a| a == "--verbose"),
+    };
+    let runs_dir = crate_dir().join("target/runs");
+    match args.command {
+        HarnessCommand::Run => {
+            let mut run = measure(&args);
+            let path = run.save(&runs_dir).unwrap_or_else(|e| fail(e));
+            eprintln!("saved {}", path.display());
+        }
+        HarnessCommand::Render => {
+            if args.files.is_empty() {
+                fail("render: name the saved runs (e.g. results/*.json)");
+            }
+            let runs: Vec<Run> = args
+                .files
+                .iter()
+                .map(|f| Run::load(f).unwrap_or_else(|e| fail(e)))
+                .collect();
+            render(&runs, args.strict, &o);
+        }
+        HarnessCommand::RunAndRender => {
+            let mut run = measure(&args);
+            let path = run.save(&runs_dir).unwrap_or_else(|e| fail(e));
+            eprintln!("saved {}", path.display());
+            render(&[run], false, &o);
+        }
     }
 }
 

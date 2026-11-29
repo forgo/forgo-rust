@@ -1,142 +1,45 @@
-//! The comparison report, as GitHub-flavored markdown on stdout.
+//! The comparison report, as GitHub-flavored markdown.
 //!
-//!   scripts/fetch-inputs.sh   # the real-world files, once
-//!   cargo run --release --bin report > RESULTS.md
+//! ```text
+//! scripts/fetch-inputs.sh                         # the real-world files, once
+//! cargo run --release --bin report -- run         # measure, save target/runs/<time>.json
+//! cargo run --release --bin report -- render results/*.json > RESULTS.md
+//! cargo run --release --bin report -- --quick     # measure once (fewer rounds), print
+//! ```
 //!
-//! Needs the toml-test data fetched by
-//! crates/forgo_lib_toml/scripts/fetch-toml-test.sh. `--quick` runs fewer
-//! timing rounds.
+//! `--only speed,memory` runs some sections; `render --strict` fails when
+//! the runs can't be published (see `forgo_bench_harness::score`). Needs
+//! the toml-test data fetched by crates/forgo_lib_toml/scripts/fetch-toml-test.sh.
+//!
+//! Every number comes from the `measure` and `measure-mem` binaries, a fresh
+//! process per sample; this binary schedules them and renders the results.
 
-use forgo_lib_toml::{Document, ParseOptions, Seg};
-use forgo_lib_toml_bench::{CONTENDERS, readings, same};
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::hint::black_box;
+use forgo_bench_harness::child::{self, Job, Samples};
+use forgo_bench_harness::format::{bytes, int, seconds, sig};
+use forgo_bench_harness::machine::{self, Machine};
+use forgo_bench_harness::runs::{Run, across};
+use forgo_bench_harness::score::{self, Better, Reason, Scored, every};
+use forgo_bench_harness::table::Grid;
+use forgo_bench_harness::{Args, Command, probes, sample, sibling};
+use forgo_lib_toml::{Document, ParseOptions};
+use forgo_lib_toml_bench::measure::AGAIN;
+use forgo_lib_toml_bench::{CONTENDERS, INPUTS, readings, same};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
-use std::time::Instant;
+use std::time::Duration;
 
-// ---------------------------------------------------------------------------
-// Counting allocations and peak heap (only while measuring)
-// ---------------------------------------------------------------------------
+const FORGO: &str = "forgo_lib_toml";
 
-struct Counting;
-
-static COUNTING: AtomicBool = AtomicBool::new(false);
-static ALLOCS: AtomicUsize = AtomicUsize::new(0);
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
-
-fn grew(by: usize) {
-    let now = LIVE.fetch_add(by, Relaxed) + by;
-    PEAK.fetch_max(now, Relaxed);
+fn crate_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
 }
 
-// SAFETY: delegates to the system allocator and only updates counters.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        if COUNTING.load(Relaxed) {
-            ALLOCS.fetch_add(1, Relaxed);
-            grew(l.size());
-        }
-        unsafe { System.alloc(l) }
-    }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        if COUNTING.load(Relaxed) {
-            LIVE.fetch_sub(l.size().min(LIVE.load(Relaxed)), Relaxed);
-        }
-        unsafe { System.dealloc(p, l) }
-    }
-    unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
-        if COUNTING.load(Relaxed) {
-            ALLOCS.fetch_add(1, Relaxed);
-            if new > l.size() {
-                grew(new - l.size());
-            } else {
-                LIVE.fetch_sub((l.size() - new).min(LIVE.load(Relaxed)), Relaxed);
-            }
-        }
-        unsafe { System.realloc(p, l, new) }
-    }
+fn fail(message: impl std::fmt::Display) -> ! {
+    eprintln!("report: {message}");
+    std::process::exit(1)
 }
 
-#[global_allocator]
-static GLOBAL: Counting = Counting;
-
-/// Allocations by one call of `f`, and the most heap held at once.
-fn memory<T>(f: impl FnOnce() -> T) -> (usize, usize) {
-    ALLOCS.store(0, Relaxed);
-    LIVE.store(0, Relaxed);
-    PEAK.store(0, Relaxed);
-    COUNTING.store(true, Relaxed);
-    let kept = f();
-    COUNTING.store(false, Relaxed);
-    let r = (ALLOCS.load(Relaxed), PEAK.load(Relaxed));
-    drop(black_box(kept));
-    r
-}
-
-// ---------------------------------------------------------------------------
-// Timing
-// ---------------------------------------------------------------------------
-
-struct Timer {
-    rounds: usize,
-}
-
-impl Timer {
-    /// Median seconds per call of `f`.
-    fn per_call(&self, mut f: impl FnMut()) -> f64 {
-        let start = Instant::now();
-        let mut calls = 0u32;
-        while start.elapsed().as_millis() < 30 || calls == 0 {
-            f();
-            calls += 1;
-        }
-        let mut samples: Vec<f64> = (0..self.rounds)
-            .map(|_| {
-                let t = Instant::now();
-                for _ in 0..calls {
-                    f();
-                }
-                t.elapsed().as_secs_f64() / f64::from(calls)
-            })
-            .collect();
-        samples.sort_by(f64::total_cmp);
-        samples[samples.len() / 2]
-    }
-}
-
-fn fixed(x: f64) -> String {
-    if x >= 100.0 {
-        let n = x.round() as u64;
-        let s = n.to_string();
-        // Thousands separators.
-        let mut out = String::new();
-        for (i, c) in s.chars().enumerate() {
-            if i > 0 && (s.len() - i).is_multiple_of(3) {
-                out.push(',');
-            }
-            out.push(c);
-        }
-        out
-    } else if x >= 10.0 {
-        format!("{x:.1}")
-    } else {
-        format!("{x:.2}")
-    }
-}
-
-/// A count, with thousands separators.
-fn int(n: usize) -> String {
-    let s = n.to_string();
-    let mut out = String::new();
-    for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
+fn count(n: usize) -> String {
+    int(n as f64)
 }
 
 fn pct(n: usize, of: usize) -> String {
@@ -147,75 +50,877 @@ fn pct(n: usize, of: usize) -> String {
     }
 }
 
-fn bytes(n: usize) -> String {
-    if n >= 1 << 20 {
-        format!("{:.1} MiB", n as f64 / f64::from(1 << 20))
-    } else if n >= 1 << 10 {
-        format!("{:.0} KiB", n as f64 / 1024.0)
-    } else {
-        format!("{n} B")
+// ---------------------------------------------------------------------------
+// What is scored
+// ---------------------------------------------------------------------------
+
+/// The thread counts scored: all performance cores, and all cores.
+fn at_p_and_all(m: &Machine, input: &str) -> bool {
+    input.ends_with(&format!("× {}", m.p_cores))
+        || input.ends_with(&format!("× {}", m.logical_cpus))
+}
+
+const SCORED: &[Scored] = &[
+    Scored {
+        section: "speed",
+        index: 0,
+        metric: "Parse and read every value, MB/s",
+        better: Better::Higher,
+        forgo: FORGO,
+        format: sig,
+        pick: every,
+    },
+    Scored {
+        section: "latency",
+        index: 3,
+        metric: "Latency, p99 µs",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: sig,
+        pick: every,
+    },
+    Scored {
+        section: "memory",
+        index: 0,
+        metric: "Allocations",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: int,
+        pick: every,
+    },
+    Scored {
+        section: "memory",
+        index: 1,
+        metric: "Peak heap",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: bytes,
+        pick: every,
+    },
+    Scored {
+        section: "memory",
+        index: 3,
+        metric: "Heap kept by the result",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: bytes,
+        pick: every,
+    },
+    Scored {
+        section: "threads",
+        index: 0,
+        metric: "Threads, separate documents: MB/s in total",
+        better: Better::Higher,
+        forgo: FORGO,
+        format: sig,
+        pick: at_p_and_all,
+    },
+    Scored {
+        section: "shared",
+        index: 0,
+        metric: "Threads, one shared document: reads/s",
+        better: Better::Higher,
+        forgo: FORGO,
+        format: sig,
+        pick: at_p_and_all,
+    },
+    Scored {
+        section: "write",
+        index: 0,
+        metric: "Write TOML, µs",
+        better: Better::Lower,
+        forgo: "forgo_lib_toml (Item)",
+        format: sig,
+        pick: every,
+    },
+    Scored {
+        section: "edit",
+        index: 0,
+        metric: "Edit and write, µs",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: sig,
+        pick: every,
+    },
+    Scored {
+        section: "build",
+        index: 0,
+        metric: "Clean release build, s",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: sig,
+        pick: every,
+    },
+    Scored {
+        section: "size",
+        index: 0,
+        metric: "Binary size (fat LTO, stripped)",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: bytes,
+        pick: every,
+    },
+];
+
+/// Why forgo_lib_toml ties or loses, where it does.
+const REASONS: &[Reason] = &[];
+
+// ---------------------------------------------------------------------------
+// Measuring
+// ---------------------------------------------------------------------------
+
+fn main() {
+    let args = Args::parse();
+    let runs_dir = crate_dir().join("target/runs");
+    match args.command {
+        Command::Run => {
+            let mut run = measure(&args);
+            let path = run.save(&runs_dir).unwrap_or_else(|e| fail(e));
+            eprintln!("saved {}", path.display());
+        }
+        Command::Render => {
+            if args.files.is_empty() {
+                fail("render: name the saved runs (e.g. results/*.json)");
+            }
+            let runs: Vec<Run> = args
+                .files
+                .iter()
+                .map(|f| Run::load(f).unwrap_or_else(|e| fail(e)))
+                .collect();
+            render(&runs, args.strict);
+        }
+        Command::RunAndRender => {
+            let mut run = measure(&args);
+            let path = run.save(&runs_dir).unwrap_or_else(|e| fail(e));
+            eprintln!("saved {}", path.display());
+            render(&[run], false);
+        }
     }
 }
 
+fn job(
+    exe: &Path,
+    section: &str,
+    krate: &str,
+    input: &str,
+    label: &str,
+    extra: &[String],
+    quick: bool,
+) -> Job {
+    let mut args: Vec<String> = vec![section.into(), krate.into(), input.into()];
+    args.extend(extra.iter().cloned());
+    if quick {
+        args.push("--quick".into());
+    }
+    Job {
+        krate: krate.into(),
+        input: label.into(),
+        exe: exe.to_path_buf(),
+        args,
+    }
+}
+
+const WRITERS: &[&str] = &[
+    "forgo_lib_toml (Item)",
+    "toml (Table)",
+    "toml-spanner (Table)",
+    "basic-toml (serde)",
+    "toml_edit (as parsed)",
+];
+
+const EDITORS: &[&str] = &[
+    "forgo_lib_toml",
+    "forgo_lib_toml (parsed for editing)",
+    "toml-spanner",
+    "toml_edit",
+];
+
+/// Inputs of the thread sections.
+const THREAD_INPUTS: &[&str] = &["zed Cargo.lock", "Cargo.toml 1 KB"];
+
+fn measure(args: &Args) -> Run {
+    let quick = args.quick;
+    let mut run = Run::new(FORGO, quick);
+    if args.no_wait {
+        run.wait = Duration::ZERO;
+    }
+    machine::keep_awake();
+    let (m, mm) = (sibling("measure"), sibling("measure-mem"));
+    for exe in [&m, &mm] {
+        if !exe.exists() {
+            fail(format!(
+                "{} is missing: build every binary first (cargo build --release)",
+                exe.display()
+            ));
+        }
+    }
+    let rounds = if quick { 3 } else { 7 };
+    let timeout = Duration::from_secs(120);
+    let names: Vec<&str> = CONTENDERS.iter().map(|c| c.name).collect();
+    let threads = sample::thread_counts(run.machine.p_cores, run.machine.logical_cpus);
+
+    if args.wants("speed") {
+        run.section("speed", 2.0, || {
+            let mut jobs = Vec::new();
+            for (input, _) in INPUTS {
+                for name in &names {
+                    jobs.push(job(&m, "speed", name, input, input, &[], quick));
+                    if *name == FORGO {
+                        jobs.push(job(&m, "speed", AGAIN, input, input, &[], quick));
+                    }
+                }
+            }
+            child::interleave("speed", &jobs, rounds, timeout)
+        });
+    }
+    if args.wants("latency") {
+        run.section("latency", 2.0, || {
+            let input = "Cargo.toml 1 KB";
+            let jobs: Vec<Job> = names
+                .iter()
+                .map(|n| job(&m, "latency", n, input, input, &[], quick))
+                .collect();
+            child::interleave("latency", &jobs, if quick { 1 } else { 2 }, timeout)
+        });
+    }
+    if args.wants("memory") {
+        run.section("memory", 2.0, || {
+            let mut jobs = Vec::new();
+            for (input, _) in INPUTS {
+                for name in &names {
+                    jobs.push(job(&mm, "memory", name, input, input, &[], quick));
+                }
+            }
+            child::interleave("memory", &jobs, if quick { 1 } else { 3 }, timeout)
+        });
+    }
+    if args.wants("threads") {
+        run.section("threads", 1.0, || {
+            let mut jobs = Vec::new();
+            for input in THREAD_INPUTS {
+                for &t in &threads {
+                    let label = format!("{input} × {t}");
+                    for name in &names {
+                        jobs.push(job(
+                            &m,
+                            "threads",
+                            name,
+                            input,
+                            &label,
+                            &[t.to_string()],
+                            quick,
+                        ));
+                    }
+                }
+            }
+            child::interleave("threads", &jobs, if quick { 1 } else { 3 }, timeout)
+        });
+    }
+    if args.wants("shared") {
+        run.section("shared", 1.0, || {
+            let input = "zed Cargo.lock";
+            let mut jobs = Vec::new();
+            for &t in &threads {
+                let label = format!("{input} × {t}");
+                for name in &names {
+                    jobs.push(job(
+                        &m,
+                        "shared",
+                        name,
+                        input,
+                        &label,
+                        &[t.to_string()],
+                        quick,
+                    ));
+                }
+            }
+            child::interleave("shared", &jobs, if quick { 1 } else { 3 }, timeout)
+        });
+    }
+    if args.wants("write") {
+        run.section("write", 2.0, || {
+            let mut jobs = Vec::new();
+            for input in ["zed Cargo.lock", "zed Cargo.toml"] {
+                for w in WRITERS {
+                    jobs.push(job(&m, "write", w, input, input, &[], quick));
+                }
+            }
+            child::interleave("write", &jobs, rounds, timeout)
+        });
+    }
+    if args.wants("edit") {
+        run.section("edit", 2.0, || {
+            let mut jobs = Vec::new();
+            for input in ["manifest", "lock file"] {
+                for e in EDITORS {
+                    jobs.push(job(&m, "edit", e, input, input, &[], quick));
+                }
+            }
+            child::interleave("edit", &jobs, rounds, timeout)
+        });
+    }
+    // Builds take minutes: in full runs, or when asked for.
+    if (!quick && args.only.is_empty()) || args.only.iter().any(|s| s == "build") {
+        let (times, sizes) = build(quick);
+        run.section("build", 2.0, || times);
+        run.section("size", 99.0, || sizes);
+    }
+    run
+}
+
 // ---------------------------------------------------------------------------
-// Inputs
+// Builds
 // ---------------------------------------------------------------------------
 
-fn crate_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
+fn probe(id: &str, dependencies: &str, body: &str) -> probes::Probe {
+    probes::Probe {
+        id: id.into(),
+        name: id.into(),
+        dependencies: dependencies.into(),
+        main: format!(
+            "fn main() {{\n    let path = std::env::args().nth(1).expect(\"a file\");\n    let text = std::fs::read_to_string(path).expect(\"readable\");\n{body}\n}}\n"
+        ),
+    }
 }
 
-fn real(name: &str) -> String {
-    let path = crate_dir().join("inputs").join(name);
-    std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("{}: {e} (run scripts/fetch-inputs.sh)", path.display()))
-}
-
-struct Input {
-    name: &'static str,
-    about: &'static str,
-    text: String,
-}
-
-fn inputs() -> Vec<Input> {
+/// Parse, then print the length of the result's `Debug` text (which reads
+/// every value), with each crate's default features.
+fn probe_list() -> Vec<probes::Probe> {
+    let forgo = crate_dir().join("../forgo_lib_toml");
+    let forgo = forgo.canonicalize().unwrap_or(forgo);
     vec![
-        Input {
-            name: "zed Cargo.lock",
-            about: "zed's lock file (real)",
-            text: real("zed-Cargo.lock"),
-        },
-        Input {
-            name: "zed Cargo.toml",
-            about: "zed's workspace manifest (real)",
-            text: real("zed-Cargo.toml"),
-        },
-        Input {
-            name: "ruff pyproject.toml",
-            about: "ruff's Python project file (real)",
-            text: real("ruff-pyproject.toml"),
-        },
-        Input {
-            name: "Cargo.lock 1 MB",
-            about: "4,500 packages (generated)",
-            text: forgo_lib_toml_bench::lockfile(4500),
-        },
-        Input {
-            name: "mixed 1 MB",
-            about: "every kind of value (generated)",
-            text: forgo_lib_toml_bench::mixed(1024),
-        },
-        Input {
-            name: "mixed 5 MiB",
-            about: "the same, larger (generated)",
-            text: forgo_lib_toml_bench::mixed(5 * 1024),
-        },
-        Input {
-            name: "Cargo.toml 1 KB",
-            about: "a small manifest",
-            text: forgo_lib_toml_bench::MANIFEST.to_string(),
-        },
+        probe(
+            FORGO,
+            &format!(
+                "forgo_lib_toml = {{ path = {:?} }}",
+                forgo.display().to_string()
+            ),
+            "    let doc = forgo_lib_toml::Document::parse(&text).expect(\"valid\");\n    println!(\"{}\", format!(\"{doc:?}\").len());",
+        ),
+        probe(
+            "toml-spanner",
+            "toml-spanner = \"=1.0.3\"",
+            "    let arena = toml_spanner::Arena::new();\n    let doc = toml_spanner::parse(&text, &arena).expect(\"valid\");\n    println!(\"{}\", format!(\"{:?}\", doc.table()).len());",
+        ),
+        probe(
+            "toml",
+            "toml = \"=1.2.3\"",
+            "    let t: toml::Table = text.parse().expect(\"valid\");\n    println!(\"{}\", format!(\"{t:?}\").len());",
+        ),
+        probe(
+            "toml_edit",
+            "toml_edit = \"=0.25.21\"",
+            "    let d: toml_edit::DocumentMut = text.parse().expect(\"valid\");\n    println!(\"{}\", format!(\"{d:?}\").len());",
+        ),
+        probe(
+            "basic-toml",
+            "basic-toml = \"=0.1.10\"\nserde_json = \"1\"",
+            "    let v: serde_json::Value = basic_toml::from_str(&text).expect(\"valid\");\n    println!(\"{}\", format!(\"{v:?}\").len());",
+        ),
+        probe(
+            "toml-span",
+            "toml-span = \"=0.7.2\"",
+            "    let v = toml_span::parse(&text).expect(\"valid\");\n    println!(\"{}\", format!(\"{v:?}\").len());",
+        ),
+        probe(
+            "boml",
+            "boml = \"=2.0.1\"",
+            "    let t = boml::parse(&text).expect(\"valid\");\n    println!(\"{}\", format!(\"{t:?}\").len());",
+        ),
+        probe(
+            "taplo",
+            "taplo = \"=0.14.0\"",
+            "    let dom = taplo::parser::parse(&text).into_dom();\n    println!(\"{}\", format!(\"{dom:?}\").len());",
+        ),
     ]
 }
+
+/// Clean build times and binary sizes of every probe.
+fn build(quick: bool) -> (Vec<Samples>, Vec<Samples>) {
+    eprintln!("build: probes");
+    let root = crate_dir().join("target/probes");
+    let lockfile = crate_dir().join("Cargo.lock");
+    let repeats = if quick { 1 } else { 5 };
+    let base = probes::baseline();
+    let base_dir = probes::prepare(&root, &base, &lockfile).unwrap_or_else(|e| fail(e));
+    let base_size = probes::size(&base_dir, &base.id, "size").unwrap_or_else(|e| fail(e));
+    let base_size_z = probes::size(&base_dir, &base.id, "size-z").unwrap_or_else(|e| fail(e));
+    let (mut times, mut sizes) = (Vec::new(), Vec::new());
+    let sample_of = |krate: &str, input: &str, r: Result<Vec<f64>, String>| match r {
+        Ok(v) => Samples {
+            krate: krate.into(),
+            input: input.into(),
+            values: vec![v],
+            failure: None,
+        },
+        Err(e) => Samples {
+            krate: krate.into(),
+            input: input.into(),
+            values: Vec::new(),
+            failure: Some(e),
+        },
+    };
+    for p in probe_list() {
+        eprintln!("  {}", p.name);
+        let dir = match probes::prepare(&root, &p, &lockfile) {
+            Ok(d) => d,
+            Err(e) => {
+                times.push(sample_of(&p.name, "clean build", Err(e.clone())));
+                sizes.push(sample_of(&p.name, "binary", Err(e)));
+                continue;
+            }
+        };
+        times.push(sample_of(
+            &p.name,
+            "clean build",
+            probes::build_times(&dir, &p.id, repeats),
+        ));
+        let size = probes::size(&dir, &p.id, "size").and_then(|s| {
+            let z = probes::size(&dir, &p.id, "size-z")?;
+            Ok(vec![s - base_size, z - base_size_z, s, z])
+        });
+        sizes.push(sample_of(&p.name, "binary", size));
+    }
+    (times, sizes)
+}
+
+// ---------------------------------------------------------------------------
+// The report
+// ---------------------------------------------------------------------------
+
+fn render(runs: &[Run], strict: bool) {
+    let rows = score::rows(runs, SCORED, REASONS, FORGO);
+    let problems = score::problems(runs, &rows, Some(("speed", FORGO, AGAIN)));
+    if strict && !problems.is_empty() {
+        for p in &problems {
+            eprintln!("- {p}");
+        }
+        fail(format!(
+            "{} problem(s): these runs can't be published",
+            problems.len()
+        ));
+    }
+    let first = &runs[0];
+    println!("# forgo_lib_toml: how it compares\n");
+    println!(
+        "Rendered by `cargo run --release --bin report -- render` in `crates/forgo_lib_toml_bench` from {} saved run{} ([`results/`](results)), on {} ({} performance and {} efficiency cores, {:.0} GiB), {}, {} profile, commit `{}`.\n",
+        runs.len(),
+        if runs.len() == 1 { "" } else { "s" },
+        if first.machine.model.is_empty() {
+            &first.machine.cpu
+        } else {
+            &first.machine.model
+        },
+        first.machine.p_cores,
+        first.machine.e_cores,
+        first.machine.memory_gib,
+        first.machine.rustc,
+        first.profile,
+        first.commit,
+    );
+    println!("## Scoreboard\n");
+    println!(
+        "forgo_lib_toml against the best other crate on each measurement: {}. A win is at least {:.0}% better in every run; a loss at least {:.0}% worse in the median run; anything between is a tie. Every tie and loss says why.\n",
+        score::tally(&rows),
+        score::TIE * 100.0,
+        score::TIE * 100.0
+    );
+    print!("{}", score::render(&rows, FORGO));
+    if !problems.is_empty() {
+        println!("\n**Not yet publishable:**\n");
+        for p in &problems {
+            println!("- {p}");
+        }
+    }
+    println!();
+    compliance();
+    official_runner();
+    agreement();
+    speed(runs);
+    latency(runs);
+    memory(runs);
+    threads(runs);
+    shared(runs);
+    writing(runs);
+    editing(runs);
+    builds(runs);
+    method(runs);
+}
+
+fn crates(runs: &[Run], section: &str) -> Vec<String> {
+    runs[0].crates(section)
+}
+
+fn has(runs: &[Run], section: &str) -> bool {
+    runs[0].sections.iter().any(|s| s.name == section)
+}
+
+fn not_measured(title: &str) {
+    println!("## {title}\n\nNot measured in these runs.\n");
+}
+
+fn speed(runs: &[Run]) {
+    if !has(runs, "speed") {
+        return not_measured("Speed: parse and read every value");
+    }
+    println!("## Speed: parse and read every value\n");
+    println!(
+        "MB/s, higher is better: parse the text, then read every key and value the crate produced, so no crate can defer work until values are read. forgo_lib_toml is timed twice (\"again\"), as a check on the measurement.\n"
+    );
+    let inputs: Vec<String> = INPUTS.iter().map(|(n, _)| n.to_string()).collect();
+    print!(
+        "{}",
+        Grid {
+            section: "speed",
+            index: 0,
+            crates: crates(runs, "speed"),
+            inputs,
+            titles: None,
+            better: Better::Higher,
+            format: sig,
+        }
+        .render(runs)
+    );
+    println!("\nThe inputs:\n");
+    for (name, about) in INPUTS {
+        let len = forgo_lib_toml_bench::input_text(name).map_or(0, |t| t.len());
+        println!("- **{name}** ({}): {about}", bytes(len as f64));
+    }
+    println!(
+        "\nThe real files are fetched at pinned commits by `scripts/fetch-inputs.sh` (zed `f38d614`, ruff `29e26e5`). toml-span and basic-toml don't read date-times, so they reject the mixed inputs. toml-span, boml and taplo build their own trees, which this measures after parsing without reading every value (taplo: syntax tree, then its DOM, validated).\n"
+    );
+}
+
+fn latency(runs: &[Run]) {
+    if !has(runs, "latency") {
+        return not_measured("Latency");
+    }
+    println!("## Latency\n");
+    println!(
+        "Single parses of the 1 KB manifest (parse and read every value), each timed on its own: µs at each percentile of {} calls, and the first call in a fresh process (cold). Lower is better.\n",
+        if runs[0].quick { "20,000" } else { "200,000" }
+    );
+    let titles = ["cold", "p50", "p90", "p99", "p99.9"];
+    let input = "Cargo.toml 1 KB";
+    let names = crates(runs, "latency");
+    println!("| Crate | {} |", titles.join(" | "));
+    println!("|---|{}", "--:|".repeat(titles.len()));
+    for c in &names {
+        let cells: Vec<String> = (0..titles.len())
+            .map(|i| across(runs, "latency", c, input, i).map_or("—".into(), sig))
+            .collect();
+        println!("| {c} | {} |", cells.join(" | "));
+    }
+    println!();
+}
+
+/// A memory table: title, value index, format, what it shows.
+type MemoryTable = (&'static str, usize, fn(f64) -> String, &'static str);
+
+fn memory(runs: &[Run]) {
+    if !has(runs, "memory") {
+        return not_measured("Memory");
+    }
+    println!("## Memory\n");
+    println!(
+        "Parsing each input once and holding the result, counted by a separate binary with a counting allocator (the timed ones use the system allocator as it is). Lower is better.\n"
+    );
+    let inputs: Vec<String> = INPUTS.iter().map(|(n, _)| n.to_string()).collect();
+    let names = crates(runs, "memory");
+    let tables: [MemoryTable; 5] = [
+        ("Allocations", 0, int, "including reallocations"),
+        (
+            "Peak heap",
+            1,
+            bytes,
+            "the most held at once, in bytes requested",
+        ),
+        (
+            "Peak heap, as reserved",
+            2,
+            bytes,
+            "the same in the system allocator's size classes",
+        ),
+        (
+            "Heap kept by the result",
+            3,
+            bytes,
+            "what the parsed result holds",
+        ),
+        (
+            "Page faults per parse",
+            4,
+            sig,
+            "minor faults per parse and read, in a steady state",
+        ),
+    ];
+    for (title, index, format, about) in tables {
+        println!("**{title}** ({about}):\n");
+        print!(
+            "{}",
+            Grid {
+                section: "memory",
+                index,
+                crates: names.clone(),
+                inputs: inputs.clone(),
+                titles: None,
+                better: Better::Lower,
+                format,
+            }
+            .render(runs)
+        );
+        println!();
+    }
+    println!(
+        "forgo_lib_toml keeps a copy of the text in the document (it is part of its peak and of what it keeps); toml-spanner, toml's `DeTable` and boml borrow the caller's text instead. toml-spanner's arena is counted with its tree.\n"
+    );
+}
+
+/// Thread counts measured, from a section's input labels.
+fn thread_columns(runs: &[Run], section: &str, input: &str) -> Vec<(String, usize)> {
+    runs[0]
+        .inputs(section)
+        .into_iter()
+        .filter_map(|label| {
+            let (i, t) = label.rsplit_once(" × ")?;
+            (i == input)
+                .then(|| (label.clone(), t.parse().ok()))?
+                .1
+                .map(|t| (label.clone(), t))
+        })
+        .collect()
+}
+
+fn threads(runs: &[Run]) {
+    if !has(runs, "threads") {
+        return not_measured("Threads: separate documents");
+    }
+    let m = &runs[0].machine;
+    println!("## Threads: separate documents\n");
+    println!(
+        "Each thread parses and reads its own copy of the input in a loop; MB/s summed over the threads, higher is better. This machine has {} performance and {} efficiency cores. The last column is the speed-up from one thread to all of them.\n",
+        m.p_cores, m.e_cores
+    );
+    for input in THREAD_INPUTS {
+        let cols = thread_columns(runs, "threads", input);
+        let names = crates(runs, "threads");
+        println!("**{input}:**\n");
+        let titles: Vec<String> = cols
+            .iter()
+            .map(|(_, t)| {
+                if *t == 1 {
+                    "1 thread".into()
+                } else {
+                    format!("{t} threads")
+                }
+            })
+            .collect();
+        println!("| Crate | {} | Speed-up |", titles.join(" | "));
+        println!("|---|{}--:|", "--:|".repeat(titles.len()));
+        let best: Vec<Option<f64>> = cols
+            .iter()
+            .map(|(l, _)| {
+                names
+                    .iter()
+                    .filter_map(|c| across(runs, "threads", c, l, 0))
+                    .fold(None, |a: Option<f64>, v| Some(a.map_or(v, |a| a.max(v))))
+            })
+            .collect();
+        for c in &names {
+            let vals: Vec<Option<f64>> = cols
+                .iter()
+                .map(|(l, _)| across(runs, "threads", c, l, 0))
+                .collect();
+            let cells: Vec<String> = vals
+                .iter()
+                .zip(&best)
+                .map(|(v, b)| match v {
+                    Some(v) if b.is_some_and(|b| sig(b) == sig(*v)) => format!("**{}**", sig(*v)),
+                    Some(v) => sig(*v),
+                    None => "—".into(),
+                })
+                .collect();
+            let speedup = match (
+                vals.first().copied().flatten(),
+                vals.last().copied().flatten(),
+            ) {
+                (Some(one), Some(all)) => format!("{:.1}×", all / one),
+                _ => "—".into(),
+            };
+            println!("| {c} | {} | {speedup} |", cells.join(" | "));
+        }
+        println!();
+    }
+    println!(
+        "None of the crates shares anything between parses, so they scale with the cores and with the allocator. Efficiency cores are slower than performance cores, so the last step adds less than the others.\n"
+    );
+}
+
+fn shared(runs: &[Run]) {
+    if !has(runs, "shared") {
+        return not_measured("Threads: one shared document");
+    }
+    println!("## Threads: one shared document\n");
+    println!(
+        "zed's Cargo.lock is parsed once, then every thread reads every value of that one document in a loop: reads per second summed over the threads, higher is better. A crate whose document isn't `Sync` can't be shared this way.\n"
+    );
+    let cols = thread_columns(runs, "shared", "zed Cargo.lock");
+    let names = crates(runs, "shared");
+    let titles: Vec<String> = cols
+        .iter()
+        .map(|(_, t)| {
+            if *t == 1 {
+                "1 thread".into()
+            } else {
+                format!("{t} threads")
+            }
+        })
+        .collect();
+    print!(
+        "{}",
+        Grid {
+            section: "shared",
+            index: 0,
+            crates: names,
+            inputs: cols.iter().map(|(l, _)| l.clone()).collect(),
+            titles: Some(titles),
+            better: Better::Higher,
+            format: sig,
+        }
+        .render(runs)
+    );
+    println!();
+}
+
+fn writing(runs: &[Run]) {
+    if !has(runs, "write") {
+        return not_measured("Writing TOML");
+    }
+    println!("## Writing TOML\n");
+    println!(
+        "Turning each crate's own value tree back into TOML text, µs per document, lower is better. The tree is built beforehand; only writing is timed. (`toml_edit` writes its document back as it was parsed, so its time is copying the layout, not choosing one.)\n"
+    );
+    print!(
+        "{}",
+        Grid {
+            section: "write",
+            index: 0,
+            crates: crates(runs, "write"),
+            inputs: vec!["zed Cargo.lock".into(), "zed Cargo.toml".into()],
+            titles: None,
+            better: Better::Lower,
+            format: sig,
+        }
+        .render(runs)
+    );
+    println!();
+}
+
+fn editing(runs: &[Run]) {
+    if !has(runs, "edit") {
+        return not_measured("Editing");
+    }
+    println!("## Editing\n");
+    println!(
+        "Parse, edit, and write the text, keeping everything else as it was. µs per edit, lower is better. Every crate's output is checked against forgo_lib_toml's before it is timed.\n"
+    );
+    println!(
+        "- **manifest**: set `package.version`, add `dependencies.anyhow`, in the 1 KB manifest."
+    );
+    println!("- **lock file**: set the version of the 100th package of zed's Cargo.lock.\n");
+    print!(
+        "{}",
+        Grid {
+            section: "edit",
+            index: 0,
+            crates: crates(runs, "edit"),
+            inputs: vec!["manifest".into(), "lock file".into()],
+            titles: None,
+            better: Better::Lower,
+            format: sig,
+        }
+        .render(runs)
+    );
+    println!();
+}
+
+fn builds(runs: &[Run]) {
+    if !has(runs, "build") {
+        return not_measured("Build time and binary size");
+    }
+    println!("## Build time and binary size\n");
+    println!(
+        "A small program per crate (read a file, parse it, print the length of the result's `Debug` text), with the crate's default features and the versions in this crate's lockfile, built from a clean target directory. Seconds of wall time, lower is better: release (median of {}), release with one job (`-j1`, close to the total work), `cargo check`, and a debug build. Sizes are of the stripped release binary with fat LTO and one codegen unit, and with `opt-level = \"z\"`, minus the same program with the standard library only.\n",
+        if runs[0].quick { 1 } else { 5 }
+    );
+    let names = crates(runs, "build");
+    println!(
+        "| Crate | release | release, `-j1` | check | debug | size | size, `opt-level = \"z\"` |"
+    );
+    println!("|---|--:|--:|--:|--:|--:|--:|");
+    for c in &names {
+        let t = |i| across(runs, "build", c, "clean build", i).map_or("—".into(), seconds);
+        let s = |i| across(runs, "size", c, "binary", i).map_or("—".into(), bytes);
+        println!(
+            "| {c} | {} | {} | {} | {} | {} | {} |",
+            t(0),
+            t(1),
+            t(2),
+            t(3),
+            s(0),
+            s(1)
+        );
+    }
+    println!();
+}
+
+fn method(runs: &[Run]) {
+    println!("## How this is measured\n");
+    println!(
+        "- **A fresh process per sample.** `report` runs the `measure` binary (system allocator) for timing and `measure-mem` (counting allocator) for memory, once per sample of one crate on one input. Within an input the crates' order rotates every round; each cell is the median of its samples (7 rounds; 3 for memory, latency and threads; fewer with `--quick`)."
+    );
+    println!(
+        "- **Each sample** warms up, sizes a batch of calls from the warm-up, and times the batch: about 100 ms then 250 ms; thread runs warm every thread for 300 ms, then count calls in a 1 s window."
+    );
+    println!(
+        "- **Conditions.** Each section waits until the 1-minute load average is under 2 (1 for the thread sections), and records the load, power source and CPU speed limit before and after. A Mac is kept awake with `caffeinate`."
+    );
+    println!(
+        "- **Several runs.** The scoreboard needs three runs from one commit; a win must hold in every run. forgo_lib_toml is also timed against itself: a spread over 3% makes the runs unpublishable."
+    );
+    println!(
+        "- **The build.** A pinned toolchain (`rust-toolchain.toml`) and Cargo's release profile written out (`Cargo.toml`); `--profile release-lto` builds everything with fat LTO, to check the ranking doesn't depend on it."
+    );
+    println!("\nThe runs:\n");
+    println!("| Started (UTC) | Commit | Profile | Seconds | Load at start of each section |");
+    println!("|---|---|---|--:|---|");
+    for r in runs {
+        let loads: Vec<String> = r
+            .sections
+            .iter()
+            .map(|s| format!("{} {:.1}", s.name, s.before.load[0]))
+            .collect();
+        println!(
+            "| {} | `{}`{} | {}{} | {:.0} | {} |",
+            r.started,
+            r.commit,
+            if r.dirty {
+                " (uncommitted changes)"
+            } else {
+                ""
+            },
+            r.profile,
+            if r.quick { ", quick" } else { "" },
+            r.seconds,
+            loads.join(", ")
+        );
+    }
+    println!();
+}
+
+// ---------------------------------------------------------------------------
+// Compliance and agreement (no timing: computed when rendering)
+// ---------------------------------------------------------------------------
 
 fn toml_test_dir() -> PathBuf {
     crate_dir().join("../forgo_lib_toml/tests/toml-test-data/tests")
@@ -241,34 +946,6 @@ fn toml_test(list: &str) -> (Vec<String>, Vec<String>) {
         }
     }
     (valid, invalid)
-}
-
-// ---------------------------------------------------------------------------
-// The report
-// ---------------------------------------------------------------------------
-
-fn main() {
-    let quick = std::env::args().any(|a| a == "--quick");
-    let timer = Timer {
-        rounds: if quick { 5 } else { 15 },
-    };
-    let rustc = std::process::Command::new("rustc")
-        .arg("--version")
-        .output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .unwrap_or_default();
-    println!("# forgo_lib_toml: how it compares\n");
-    println!(
-        "Generated by `cargo run --release --bin report` in `crates/forgo_lib_toml_bench` ({rustc}, {}).\n",
-        std::env::consts::ARCH
-    );
-    compliance();
-    official_runner();
-    agreement();
-    speed(&timer);
-    memory_use();
-    encoding(&timer);
-    editing(&timer);
 }
 
 fn compliance() {
@@ -431,9 +1108,9 @@ fn agreement() {
             pct(same_verdict[k], inputs.len()),
             pct(same_values[k], both[k]),
             both[k],
-            int(only_ours),
-            int(theirs.len()),
-            int(explained)
+            count(only_ours),
+            count(theirs.len()),
+            count(explained)
         );
     }
     println!(
@@ -456,346 +1133,4 @@ fn agreement() {
             }
         }
     }
-}
-
-fn speed(timer: &Timer) {
-    let inputs = inputs();
-    println!("## Speed: parse and read every value\n");
-    println!(
-        "MB/s, higher is better: parse the text, then walk every key and value the crate produced (so no crate can defer work until values are read). Median of {} rounds. A dash: the crate rejects the input.\n",
-        timer.rounds
-    );
-    print!("| Crate |");
-    for i in &inputs {
-        print!(" {} |", i.name);
-    }
-    println!();
-    print!("|---|");
-    for _ in &inputs {
-        print!("---:|");
-    }
-    println!();
-    for c in CONTENDERS {
-        print!("| {} |", c.name);
-        for i in &inputs {
-            if (c.load)(&i.text).is_none() {
-                print!(" — |");
-                continue;
-            }
-            let secs = timer.per_call(|| {
-                black_box((c.load)(black_box(&i.text)));
-            });
-            print!(" {} |", fixed(i.text.len() as f64 / secs / 1e6));
-        }
-        println!();
-    }
-    println!("\nThe inputs:\n");
-    for i in &inputs {
-        println!("- **{}** ({}): {}", i.name, bytes(i.text.len()), i.about);
-    }
-    println!(
-        "\nThe real files are fetched at pinned commits by `scripts/fetch-inputs.sh` (zed `f38d614`, ruff `29e26e5`). toml-span and basic-toml don't read date-times, so they reject the mixed inputs. toml-span, boml and taplo build their own trees, which this measures after parsing without walking (taplo: syntax tree, then its DOM, validated).\n"
-    );
-    // Latency on the small manifest.
-    let manifest = forgo_lib_toml_bench::MANIFEST;
-    println!("**Latency** on the 1 KB manifest, µs per parse and walk:\n");
-    println!("| Crate | µs |");
-    println!("|---|---:|");
-    for c in CONTENDERS {
-        let secs = timer.per_call(|| {
-            black_box((c.load)(black_box(manifest)));
-        });
-        println!("| {} | {} |", c.name, fixed(secs * 1e6));
-    }
-    println!();
-}
-
-fn memory_use() {
-    // Results may borrow their input: give it the program's lifetime.
-    let lock: &'static str = Box::leak(real("zed-Cargo.lock").into_boxed_str());
-    let manifest: &'static str = forgo_lib_toml_bench::MANIFEST;
-    println!("## Memory\n");
-    println!(
-        "Allocations, and the most heap held at once, to parse a document and keep the result (counted with a counting global allocator):\n"
-    );
-    println!(
-        "| Crate | zed Cargo.lock: allocations | peak heap | 1 KB manifest: allocations | peak heap |"
-    );
-    println!("|---|---:|---:|---:|---:|");
-    macro_rules! row {
-        ($name:expr, $parse:expr) => {{
-            let (a1, p1) = memory(|| $parse(lock));
-            let (a2, p2) = memory(|| $parse(manifest));
-            println!(
-                "| {} | {} | {} | {} | {} |",
-                $name,
-                int(a1),
-                bytes(p1),
-                int(a2),
-                bytes(p2)
-            );
-        }};
-    }
-    row!("forgo_lib_toml", |s: &'static str| Document::parse(s)
-        .unwrap());
-    // toml-spanner's arena lives as long as the result.
-    let spanner = |s: &'static str| {
-        let arena = Box::leak(Box::new(toml_spanner::Arena::new()));
-        toml_spanner::parse(s, arena).unwrap()
-    };
-    row!("toml-spanner", spanner);
-    row!("toml (DeTable)", |s: &'static str| {
-        toml::de::DeTable::parse(s).unwrap()
-    });
-    row!("toml (Table)", |s: &'static str| s
-        .parse::<toml::Table>()
-        .unwrap());
-    row!("toml_edit", |s: &'static str| s
-        .parse::<toml_edit::DocumentMut>()
-        .unwrap());
-    row!("basic-toml", |s: &'static str| basic_toml::from_str::<
-        serde_json::Value,
-    >(s)
-    .unwrap());
-    row!("toml-span", |s: &'static str| toml_span::parse(s).unwrap());
-    row!("boml", |s: &'static str| boml::parse(s).unwrap());
-    row!("taplo", |s: &'static str| taplo::parser::parse(s)
-        .into_dom());
-    println!(
-        "\nforgo_lib_toml keeps a copy of the text in the document (the 500 KiB of the lock file are part of its peak); toml-spanner, toml's `DeTable` and boml borrow the caller's text instead. toml-spanner's arena is counted with its tree.\n"
-    );
-}
-
-fn encoding(timer: &Timer) {
-    let lock = real("zed-Cargo.lock");
-    let manifest = real("zed-Cargo.toml");
-    println!("## Writing TOML\n");
-    println!(
-        "Turning each crate's own value tree back into TOML text, µs per document, lower is better. The tree is built beforehand; only writing is timed. (`toml_edit` writes its document back as it was parsed, so its time is copying the layout, not choosing one.)\n"
-    );
-    println!("| Crate | zed Cargo.lock | zed Cargo.toml |");
-    println!("|---|---:|---:|");
-    let cell = |f: &mut dyn FnMut()| fixed(timer.per_call(f) * 1e6);
-    let (lock_item, man_item) = (
-        Document::parse(&lock).unwrap().to_item(),
-        Document::parse(&manifest).unwrap().to_item(),
-    );
-    println!(
-        "| forgo_lib_toml (`Item`) | {} | {} |",
-        cell(&mut || {
-            black_box(lock_item.to_toml_string().unwrap());
-        }),
-        cell(&mut || {
-            black_box(man_item.to_toml_string().unwrap());
-        })
-    );
-    let (lt, mt) = (
-        lock.parse::<toml::Table>().unwrap(),
-        manifest.parse::<toml::Table>().unwrap(),
-    );
-    println!(
-        "| toml (`Table`) | {} | {} |",
-        cell(&mut || {
-            black_box(toml::to_string(&lt).unwrap());
-        }),
-        cell(&mut || {
-            black_box(toml::to_string(&mt).unwrap());
-        })
-    );
-    let (la, ma) = (toml_spanner::Arena::new(), toml_spanner::Arena::new());
-    let (ld, md) = (
-        toml_spanner::parse(&lock, &la).unwrap(),
-        toml_spanner::parse(&manifest, &ma).unwrap(),
-    );
-    println!(
-        "| toml-spanner (`Table`) | {} | {} |",
-        cell(&mut || {
-            black_box(toml_spanner::to_string(ld.table()).unwrap());
-        }),
-        cell(&mut || {
-            black_box(toml_spanner::to_string(md.table()).unwrap());
-        })
-    );
-    let (lj, mj) = (
-        basic_toml::from_str::<serde_json::Value>(&lock).unwrap(),
-        basic_toml::from_str::<serde_json::Value>(&manifest).unwrap(),
-    );
-    let basic = |v: &serde_json::Value| match basic_toml::to_string(v) {
-        Ok(_) => cell(&mut || {
-            black_box(basic_toml::to_string(v).ok());
-        }),
-        Err(e) => format!("fails ({e})"),
-    };
-    let (bl, bm) = (basic(&lj), basic(&mj));
-    println!("| basic-toml (serde) | {bl} | {bm} |");
-    let (le, me) = (
-        lock.parse::<toml_edit::DocumentMut>().unwrap(),
-        manifest.parse::<toml_edit::DocumentMut>().unwrap(),
-    );
-    println!(
-        "| toml_edit (`DocumentMut`, as parsed) | {} | {} |",
-        cell(&mut || {
-            black_box(le.to_string());
-        }),
-        cell(&mut || {
-            black_box(me.to_string());
-        })
-    );
-    println!();
-}
-
-fn editing(timer: &Timer) {
-    let manifest = forgo_lib_toml_bench::MANIFEST;
-    let lock = real("zed-Cargo.lock");
-    println!("## Editing\n");
-    println!(
-        "Parse, edit, and write the text, keeping everything else as it was. µs per edit, lower is better. All crates produce the same text (checked).\n"
-    );
-    println!(
-        "- **Manifest**: set `package.version`, add `dependencies.anyhow`, in the 1 KB manifest."
-    );
-    println!("- **Lock file**: set the version of the 100th package of zed's Cargo.lock.\n");
-    let lock_index = 100;
-    let forgo_manifest = |s: &str, opts: &ParseOptions| {
-        let mut d = Document::parse_with(s, opts).unwrap();
-        d.set(["package", "version"], "0.5.0").unwrap();
-        d.set(["dependencies", "anyhow"], "1").unwrap();
-        d.to_string()
-    };
-    let forgo_lock = |s: &str, opts: &ParseOptions| {
-        let mut d = Document::parse_with(s, opts).unwrap();
-        d.set(
-            [
-                Seg::Key("package"),
-                Seg::Index(lock_index),
-                Seg::Key("version"),
-            ],
-            "9.9.9",
-        )
-        .unwrap();
-        d.to_string()
-    };
-    let edit_manifest = |s: &str| {
-        let mut d = s.parse::<toml_edit::DocumentMut>().unwrap();
-        d["package"]["version"] = toml_edit::value("0.5.0");
-        d["dependencies"]["anyhow"] = toml_edit::value("1");
-        d.to_string()
-    };
-    let edit_lock = |s: &str| {
-        let mut d = s.parse::<toml_edit::DocumentMut>().unwrap();
-        d["package"][lock_index]["version"] = toml_edit::value("9.9.9");
-        d.to_string()
-    };
-    let spanner_manifest = |s: &str| {
-        let arena = toml_spanner::Arena::new();
-        let doc = toml_spanner::parse(s, &arena).unwrap();
-        let mut table = doc.table().clone_in(&arena);
-        let package = table.get_mut("package").unwrap().as_table_mut().unwrap();
-        *package.get_mut("version").unwrap() = toml_spanner::Item::string("0.5.0");
-        let deps = table
-            .get_mut("dependencies")
-            .unwrap()
-            .as_table_mut()
-            .unwrap();
-        let key = toml_spanner::Key {
-            name: "anyhow",
-            span: toml_spanner::Span::default(),
-        };
-        deps.insert(key, toml_spanner::Item::string("1"), &arena);
-        toml_spanner::Formatting::preserved_from(&doc)
-            .format(&table)
-            .unwrap()
-    };
-    let spanner_lock = |s: &str| {
-        let arena = toml_spanner::Arena::new();
-        let doc = toml_spanner::parse(s, &arena).unwrap();
-        let mut table = doc.table().clone_in(&arena);
-        let packages = table.get_mut("package").unwrap().as_array_mut().unwrap();
-        let p = packages
-            .get_mut(lock_index)
-            .unwrap()
-            .as_table_mut()
-            .unwrap();
-        *p.get_mut("version").unwrap() = toml_spanner::Item::string("9.9.9");
-        toml_spanner::Formatting::preserved_from(&doc)
-            .format(&table)
-            .unwrap()
-    };
-    let plain = ParseOptions::default();
-    let for_editing = ParseOptions::default().for_editing();
-    let want_manifest = forgo_manifest(manifest, &plain);
-    let want_lock = forgo_lock(&lock, &plain);
-    let check = |name: &str, got: String, want: &str| {
-        if got != want {
-            println!("\n> **{name}** writes different text than forgo_lib_toml here.\n");
-        }
-    };
-    check(
-        "toml_edit (manifest)",
-        edit_manifest(manifest),
-        &want_manifest,
-    );
-    check("toml_edit (lock file)", edit_lock(&lock), &want_lock);
-    check(
-        "toml-spanner (manifest)",
-        spanner_manifest(manifest),
-        &want_manifest,
-    );
-    check("toml-spanner (lock file)", spanner_lock(&lock), &want_lock);
-    println!("| Crate | Manifest (µs) | Lock file (µs) |");
-    println!("|---|---:|---:|");
-    let us = |f: &mut dyn FnMut()| timer.per_call(f) * 1e6;
-    let rows: Vec<(&str, f64, f64)> = vec![
-        (
-            "forgo_lib_toml",
-            us(&mut || {
-                black_box(forgo_manifest(black_box(manifest), &plain));
-            }),
-            us(&mut || {
-                black_box(forgo_lock(black_box(&lock), &plain));
-            }),
-        ),
-        (
-            "forgo_lib_toml (parsed for editing)",
-            us(&mut || {
-                black_box(forgo_manifest(black_box(manifest), &for_editing));
-            }),
-            us(&mut || {
-                black_box(forgo_lock(black_box(&lock), &for_editing));
-            }),
-        ),
-        (
-            "toml-spanner (`Formatting::preserved_from`)",
-            us(&mut || {
-                black_box(spanner_manifest(black_box(manifest)));
-            }),
-            us(&mut || {
-                black_box(spanner_lock(black_box(&lock)));
-            }),
-        ),
-        (
-            "toml_edit",
-            us(&mut || {
-                black_box(edit_manifest(black_box(manifest)));
-            }),
-            us(&mut || {
-                black_box(edit_lock(black_box(&lock)));
-            }),
-        ),
-    ];
-    let base = rows.last().map(|r| (r.1, r.2)).expect("rows");
-    for (name, m, l) in &rows {
-        if *name == "toml_edit" {
-            println!("| {name} | {} | {} |", fixed(*m), fixed(*l));
-        } else {
-            println!(
-                "| {name} | {} ({:.1}× faster than toml_edit) | {} ({:.1}×) |",
-                fixed(*m),
-                base.0 / m,
-                fixed(*l),
-                base.1 / l
-            );
-        }
-    }
-    println!();
 }

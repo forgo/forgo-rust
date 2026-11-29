@@ -1,0 +1,5 @@
+[toolchain]
+# The toolchain every benchmark is built with, so runs compare like with
+# like; recorded in each run.
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]

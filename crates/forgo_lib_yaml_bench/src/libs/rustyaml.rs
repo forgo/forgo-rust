@@ -112,9 +112,7 @@ pub fn yaml_rust_load(s: &str) -> Result<Vec<Data>, String> {
 }
 
 pub fn yaml_rust_bench(s: &str) -> Result<usize, String> {
-    yaml_rust::YamlLoader::load_from_str(s)
-        .map(|d| d.len())
-        .map_err(|e| e.to_string())
+    crate::libs::held(yaml_rust::YamlLoader::load_from_str(s).map_err(|e| e.to_string()))
 }
 
 fn yaml_rust_dump(docs: &[yaml_rust::Yaml]) -> Result<String, String> {
@@ -232,9 +230,7 @@ pub fn yaml_rust2_load(s: &str) -> Result<Vec<Data>, String> {
 }
 
 pub fn yaml_rust2_bench(s: &str) -> Result<usize, String> {
-    yaml_rust2::YamlLoader::load_from_str(s)
-        .map(|d| d.len())
-        .map_err(|e| e.to_string())
+    crate::libs::held(yaml_rust2::YamlLoader::load_from_str(s).map_err(|e| e.to_string()))
 }
 
 fn yaml_rust2_dump(docs: &[yaml_rust2::Yaml]) -> Result<String, String> {
@@ -365,7 +361,7 @@ pub fn saphyr_load(s: &str) -> Result<Vec<Data>, String> {
 }
 
 pub fn saphyr_bench(s: &str) -> Result<usize, String> {
-    saphyr_docs(s).map(|d| d.len())
+    crate::libs::held(saphyr_docs(s))
 }
 
 fn saphyr_dump(docs: &[saphyr::Yaml<'_>]) -> Result<String, String> {

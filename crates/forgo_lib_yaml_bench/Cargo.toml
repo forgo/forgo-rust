@@ -22,6 +22,7 @@ license = "MIT"
 
 [dependencies]
 forgo_lib_yaml = { path = "../forgo_lib_yaml" }
+forgo_bench_harness = { path = "../forgo_bench_harness" }
 granit-parser = "=2.2.0"
 libyaml-safer = "=0.3.0"
 noyalib = "=0.0.63"
@@ -47,3 +48,20 @@ criterion = { version = "0.8", default-features = false, features = ["cargo_benc
 [[bench]]
 name = "parse"
 harness = false
+
+# Cargo's release defaults, written out so both benchmark crates build the
+# same way, plus line tables for profilers.
+[profile.release]
+opt-level = 3
+debug = 1
+lto = false
+codegen-units = 16
+incremental = false
+panic = "unwind"
+
+# The same with fat LTO, to check that the rankings don't depend on it:
+# `cargo run --profile release-lto --bin report -- run`.
+[profile.release-lto]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

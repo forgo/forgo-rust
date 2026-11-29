@@ -8,6 +8,7 @@
 pub mod data;
 pub mod inputs;
 pub mod libs;
+pub mod measure;
 pub mod suite;
 
 pub use inputs::{Input, small_document, suite_valid, synthetic_inputs};

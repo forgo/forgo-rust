@@ -127,6 +127,7 @@ pub fn load(s: &str) -> Result<Vec<Data>, String> {
 /// Loading for benchmarks: building the syntax tree.
 pub fn bench(s: &str) -> Result<usize, String> {
     let file = YamlFile::from_str(s).map_err(|e| e.to_string())?;
+    forgo_bench_harness::alloc::checkpoint();
     Ok(file.documents().count())
 }
 

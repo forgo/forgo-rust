@@ -21,6 +21,7 @@ license = "MIT"
 
 [dependencies]
 forgo_lib_toml = { path = "../forgo_lib_toml" }
+forgo_bench_harness = { path = "../forgo_bench_harness" }
 basic-toml = "=0.1.10"
 boml = "=2.0.1"
 serde = "1"
@@ -32,5 +33,19 @@ toml-spanner = { version = "=1.0.3", features = ["to-toml"] }
 toml_edit = "=0.25.21"
 toml_parser = "=1.1.7"
 
+# Cargo's release defaults, written out so both benchmark crates build the
+# same way, plus line tables for profilers.
 [profile.release]
+opt-level = 3
 debug = 1
+lto = false
+codegen-units = 16
+incremental = false
+panic = "unwind"
+
+# The same with fat LTO, to check that the rankings don't depend on it:
+# `cargo run --profile release-lto --bin report -- run`.
+[profile.release-lto]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

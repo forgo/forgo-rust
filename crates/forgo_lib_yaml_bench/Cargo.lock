@@ -251,6 +251,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "forgo_bench_harness"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "forgo_lib_yaml"
 version = "0.0.0"
 
@@ -259,6 +268,7 @@ name = "forgo_lib_yaml_bench"
 version = "0.0.0"
 dependencies = [
  "criterion",
+ "forgo_bench_harness",
  "forgo_lib_yaml",
  "granit-parser",
  "libyaml-safer",

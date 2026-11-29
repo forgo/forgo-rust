@@ -1,23 +1,55 @@
 # forgo_lib_toml_bench
 
 Compares forgo_lib_toml with the other Rust TOML crates: the report in
-[RESULTS.md](RESULTS.md). It isn't part of the root workspace: it has its
-own `[workspace]` and `Cargo.lock`, so the crates it compares against never
-enter the main lockfile.
+[RESULTS.md](RESULTS.md), rendered from the saved runs in
+[`results/`](results). It isn't part of the root workspace: it has its own
+`[workspace]`, `Cargo.lock` and pinned toolchain (`rust-toolchain.toml`),
+so the crates it compares against never enter the main lockfile.
 
 ```bash
 cd crates/forgo_lib_toml_bench
-../forgo_lib_toml/scripts/fetch-toml-test.sh  # toml-test, once
-scripts/fetch-inputs.sh                       # real-world files, once
-scripts/official-toml-test.sh                 # toml-test's own runner (needs Go)
-cargo run --release --bin report > RESULTS.md # the report (--quick: fewer rounds)
-cargo test --release                          # agreement with toml, toml_edit, toml-spanner
+../forgo_lib_toml/scripts/fetch-toml-test.sh   # toml-test, once
+scripts/fetch-inputs.sh                        # real-world files, once
+scripts/official-toml-test.sh                  # toml-test's own runner (needs Go)
+cargo build --release --bins                   # the report runs the other binaries
+cargo run --release --bin report -- run        # measure: target/runs/<time>.json
+cargo run --release --bin report -- render results/*.json > RESULTS.md
+cargo test --release                           # agreement with toml, toml_edit, toml-spanner
 ```
+
+`report -- --quick` measures with fewer rounds and prints the report
+straight away; `--only speed,memory` runs some sections; `--no-wait`
+measures without waiting for a quiet machine (such runs can't be
+published).
+
+## How it measures
+
+The measuring is shared with the YAML benchmarks
+([forgo_bench_harness](../forgo_bench_harness)):
+
+- **Separate binaries.** `measure` times with the system allocator as it
+  is; `measure-mem` counts allocations with a counting allocator. Nothing
+  timed pays for counting.
+- **A fresh process per sample**, for one crate on one input. Within an
+  input, the crates' order rotates every round; each cell is the median of
+  its samples.
+- **Conditions are recorded.** Each section waits until the load average is
+  low, and records the load, power source and CPU speed limit before and
+  after. The toolchain and release profile are pinned (`--profile
+  release-lto` builds with fat LTO, to check the rankings don't depend on
+  it).
+- **Saved runs.** Every run is saved as JSON; the report is rendered from
+  saved runs, and its scoreboard needs three from one commit. `render
+  --strict` fails if the runs can't be published: too few, quick, from
+  uncommitted changes or different commits, measured on a busy, throttled
+  or battery-powered machine, forgo_lib_toml timed against itself more than
+  3% apart, or a tie or loss without a reason.
 
 ## The report
 
-`src/bin/report.rs` writes RESULTS.md:
-
+- **Scoreboard**: forgo_lib_toml against the best other crate on every
+  measurement below, with a win, tie or loss and the reason for each tie
+  and loss.
 - **Compliance**: every toml-test case, for TOML 1.1 and 1.0, through each
   crate. Then toml-test's own runner on forgo_lib_toml, when
   `scripts/official-toml-test.sh` has built it.
@@ -25,12 +57,19 @@ cargo test --release                          # agreement with toml, toml_edit, 
   (truncated, or with a character inserted), read by forgo_lib_toml,
   `toml`, `toml_edit` and toml-spanner. Differences are classified; any
   unexplained one is flagged.
-- **Speed**: parse, then walk every value, on real files and generated
-  ones. Also the latency of a 1 KB manifest.
-- **Memory**: allocations and peak heap.
+- **Speed**: parse, then read every value, on real files and generated
+  ones.
+- **Latency**: single parses of a 1 KB manifest: percentiles, and the cold
+  first parse.
+- **Memory**: allocations, peak heap (requested and as reserved), the heap
+  the result keeps, and page faults per parse.
+- **Threads**: separate documents on every thread, from one thread to every
+  core; and one shared document read from every thread (where the crate's
+  document is `Sync`).
 - **Writing TOML**: from each crate's value tree.
 - **Editing**: parse, edit, write, keeping the rest of the text. The
   crates' outputs are checked against each other.
+- **Build time and binary size**: a small program per crate, built clean.
 
 ## Inputs
 
@@ -58,6 +97,7 @@ it on forgo_lib_toml:
 cargo run --release --bin quick              # parse throughput, MB/s
 cargo run --release --bin quick -- --edit    # edit and write, µs
 cargo run --release --bin prof -- lockfile 5 # allocations per parse, then a 5 s loop
+cargo run --release --bin measure -- speed forgo_lib_toml "zed Cargo.lock"   # one sample
 ```
 
 **`quick`** times each crate on each generated input, after checking that
