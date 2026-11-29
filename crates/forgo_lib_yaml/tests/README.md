@@ -75,6 +75,7 @@ after an error or for a multi-document file.
 | `feature_tests` | 45 | comments, block scalars, flow, tags |
 | `integration_tests` | 16 | editing workflows |
 | `paths` | 29 | paths, typed reads, edits by path, streams, numbers, errors |
+| `views` | 9 | aliases, merge keys, alias expansion limits, edits around them |
 | `regression_tests` | 13 | past bugs, property round trip |
 | `unit_tests` | 58 | scanner errors, markers, emitter |
 | `yaml_spec_1_2_2` | 671 | cases by spec chapter (`spec/`) |

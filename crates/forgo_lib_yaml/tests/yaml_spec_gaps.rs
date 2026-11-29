@@ -5,8 +5,6 @@
 //! Expected events are derived from the spec text and use the suite's
 //! `test.event` notation.
 
-use forgo_lib_yaml::syntax::test_event::to_test_event;
-
 #[path = "yaml_test_suite/normalize.rs"]
 mod normalize;
 
@@ -19,7 +17,7 @@ fn run_bytes(bytes: &[u8]) -> Result<String, String> {
     let evs = forgo_lib_yaml::syntax::events_from_bytes(bytes).map_err(|e| e.to_string())?;
     Ok(evs
         .iter()
-        .map(|(e, _)| to_test_event(e))
+        .map(|(e, _)| e.to_string())
         .collect::<Vec<_>>()
         .join("\n"))
 }

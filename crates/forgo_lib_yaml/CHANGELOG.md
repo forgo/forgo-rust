@@ -21,6 +21,13 @@ The first release (not yet published).
   types, and `Option`, `Vec` and maps of these, through `FromValue`),
   `contains`, and `select`, which gives every match of a path with
   wildcards. `get_mut` and `select_mut` hand out elements to change.
+- Views that read values as YAML means them: `Value`, `Map` and `Seq`
+  (from `Document::get`, `select` and `value`). An alias reads as the
+  node it names, and a `<<` merge key adds its mappings' entries (the
+  mapping's own keys win; with a list, an earlier mapping). Reading into
+  a Rust type copies at most a million nodes through aliases
+  (`ErrorKind::Alias` beyond, and for an alias inside the node it
+  names). Edits never go through aliases or merge keys.
 - Paths (`Path`, `Seg`, `IntoPath`): a string in forgo_lib_toml's syntax
   (`spec.replicas`, `steps[0].uses`, `jobs.*.runs-on`), keys as they are
   (`["metadata", "labels"]`), or steps built in code.
@@ -46,6 +53,7 @@ The first release (not yet published).
   conversions and builders (`with_trailing_comment`, `with_anchor`,
   `prefer_flow`...). `Node::float` writes the shortest text that reads
   back as the same float; `Display` writes a value as flow YAML.
-- `syntax`: a streaming event parser with source spans.
+- `syntax`: a streaming event parser with source spans; an event
+  displays in the yaml-test-suite notation.
 - Every type is `Send` and `Sync` (checked at compile time).
 - No dependencies, no `unsafe`. Minimum supported Rust version: 1.88.

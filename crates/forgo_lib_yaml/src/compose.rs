@@ -85,6 +85,7 @@ pub(crate) fn compose(
         entries: Vec::new(),
         root: None,
         anchors: HashSet::new(),
+        saw_alias: false,
         doc: None,
         docs: Vec::new(),
         max_depth: options.max_depth,
@@ -190,6 +191,8 @@ struct Composer<'a> {
     entries: Vec<(MapKey, Elem)>,
     root: Option<Elem>,
     anchors: HashSet<String>,
+    /// The current document has an alias.
+    saw_alias: bool,
     doc: Option<DocInfo>,
     docs: Vec<Document>,
     max_depth: usize,
@@ -487,7 +490,7 @@ impl<'a> Composer<'a> {
                     .take()
                     .unwrap_or_else(|| Elem::new(Node::Scalar(Scalar::Null)));
                 let first = info.first;
-                self.docs.push(Document::from_parts(
+                let mut doc = Document::from_parts(
                     root,
                     first && self.leading_blank,
                     self.saw_cr,
@@ -498,7 +501,9 @@ impl<'a> Composer<'a> {
                     explicit,
                     footer,
                     self.source.clone().map(|s| (s, range)),
-                ));
+                );
+                doc.may_alias = std::mem::take(&mut self.saw_alias);
+                self.docs.push(doc);
             }
             Event::Scalar {
                 anchor,
@@ -557,6 +562,7 @@ impl<'a> Composer<'a> {
                 }
             }
             Event::Alias { name } => {
+                self.saw_alias = true;
                 if !self.anchors.contains(name.as_ref()) {
                     return Err(Error::at_mark(
                         crate::ErrorKind::Alias,

@@ -284,11 +284,10 @@ key: val
 }
 
 fn dump_tokens(input: &str) -> String {
-    use forgo_lib_yaml::syntax::test_event::to_test_event;
     let mut s = String::new();
     for (i, r) in forgo_lib_yaml::syntax::events(input).enumerate() {
         match r {
-            Ok((ev, _)) => s.push_str(&format!("{i:02}: {}\n", to_test_event(&ev))),
+            Ok((ev, _)) => s.push_str(&format!("{i:02}: {ev}\n")),
             Err(e) => {
                 s.push_str(&format!("{i:02}: {e}\n"));
                 break;

@@ -36,7 +36,7 @@ fn main() -> Result<(), forgo_lib_yaml::Error> {
     assert_eq!(timeout, None);
 
     // Or look at the element itself.
-    let tier = doc.get("labels.tier").and_then(Elem::as_str);
+    let tier = doc.get("labels.tier").and_then(|v| v.as_str());
     assert_eq!(tier, Some("backend"));
     assert!(doc.contains("labels.team"));
 

@@ -57,6 +57,32 @@ assert_eq!(doc.get_as::<&str>("version")?, "1.10");
 - A key repeated in a mapping reads as its last entry;
   `Document::check_unique_keys` enforces the spec's uniqueness rule when
   you want it.
+- Reads see the values YAML means: an alias reads as the node it names,
+  and a `<<` merge key adds the entries of the mappings it names (the
+  mapping's own keys win). `get` gives a `Value`, a view of the
+  document; `as_map` and `as_seq` give its collections.
+- Reading into a Rust type copies what aliases name, at most a million
+  nodes in all, so a few lines can't expand into a huge value.
+
+```rust
+use forgo_lib_yaml::Document;
+
+let doc = Document::parse("\
+x-defaults: &defaults
+  restart: always
+  image: app:1.0
+services:
+  web:
+    <<: *defaults
+    image: app:1.1
+")?;
+let web = doc.get("services.web").and_then(|v| v.as_map()).unwrap();
+assert_eq!(web.get("restart").and_then(|v| v.as_str()), Some("always"));
+assert_eq!(web.get("image").and_then(|v| v.as_str()), Some("app:1.1"));
+let keys: Vec<String> = web.keys().map(|k| k.to_string()).collect();
+assert_eq!(keys, ["restart", "image"]);
+# Ok::<(), forgo_lib_yaml::Error>(())
+```
 
 ## Edit
 
@@ -99,6 +125,8 @@ resources:
   `doc.set("jobs.*.runs-on", "ubuntu-24.04")`.
 - `get_mut` and `select_mut` hand out the elements to change in place.
 - A failed edit changes nothing.
+- Edits never go through an alias (that would change every place using
+  it) or a merge key: `set` on a merged key adds the mapping's own entry.
 
 `edit_file_in_place` reads a file, runs your edits and writes it back
 only if it changed: atomically (a temporary file renamed over it), with
@@ -198,8 +226,9 @@ assert_eq!(scalars, [("a".to_string(), 0), ("1".into(), 4), ("two".into(), 7)]);
 # Ok::<(), forgo_lib_yaml::Error>(())
 ```
 
-`Events::comments` gives the comments. `cargo run --example events --
-file.yaml` prints the events in the yaml-test-suite notation.
+`Events::comments` gives the comments. An event displays in the
+yaml-test-suite notation (`=VAL :a`), and `cargo run --example events --
+file.yaml` prints a file's events that way.
 
 ## Errors
 

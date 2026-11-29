@@ -702,8 +702,8 @@ fn float_text<F: fmt::Debug>(f: F, nan: bool, infinite: bool) -> String {
 /// doc.set("metadata.labels", labels)?;
 /// assert_eq!(doc.to_string(), "kind: Service\nmetadata:\n  labels:\n    app: web\n    tier: backend\n");
 ///
-/// let labels = doc.get("metadata.labels").and_then(Elem::as_map).unwrap();
-/// assert_eq!(labels.get("app").and_then(Elem::as_str), Some("web"));
+/// let labels = doc.get("metadata.labels").and_then(|v| v.as_map()).unwrap();
+/// assert_eq!(labels.get("app").and_then(|v| v.as_str()), Some("web"));
 /// assert_eq!(labels.keys().map(|k| k.to_string()).collect::<Vec<_>>(), ["app", "tier"]);
 /// # Ok::<(), forgo_lib_yaml::Error>(())
 /// ```
@@ -1317,6 +1317,10 @@ pub struct Document {
     /// The file it was read from ([`Document::read`]), for errors (ignored
     /// by `==`).
     pub(crate) file: Option<Arc<Path>>,
+    /// Where its aliases point, once a read needed it (ignored by `==`).
+    pub(crate) anchors: crate::view::Anchors,
+    /// It may hold an alias: false only for a parsed document without any.
+    pub(crate) may_alias: bool,
 }
 
 impl PartialEq for Document {
@@ -1385,6 +1389,8 @@ impl Document {
             no_content: false,
             origin,
             file: None,
+            anchors: crate::view::Anchors::default(),
+            may_alias: true,
         }
     }
 
@@ -1406,6 +1412,7 @@ impl Document {
             source,
         );
         d.no_content = true;
+        d.may_alias = false;
         d
     }
 
@@ -1868,6 +1875,9 @@ impl Document {
     /// The root node, for editing.
     pub fn root_mut(&mut self) -> &mut Elem {
         self.origin.touched = true;
+        // The tree may change: aliases may move, and new ones appear.
+        self.anchors = crate::view::Anchors::default();
+        self.may_alias = true;
         &mut self.root
     }
 }

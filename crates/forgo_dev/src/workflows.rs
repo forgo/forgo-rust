@@ -11,7 +11,7 @@
 //! rewrite.
 
 use crate::error::{Error, Result, failed};
-use forgo_lib_yaml::{Elem, Path, Stream};
+use forgo_lib_yaml::{Path, Stream};
 
 /// The CI workflow, relative to the workspace root.
 pub const CI_YAML: &str = ".github/workflows/ci.yaml";
@@ -68,7 +68,7 @@ pub fn edit_release_options(
     let mut changed = lists.changed;
     if let Change::Remove(name) = change {
         for doc in stream.iter_mut() {
-            if doc.get(RELEASE_DEFAULT).and_then(Elem::as_str) != Some(name) {
+            if doc.get(RELEASE_DEFAULT).and_then(|v| v.as_str()) != Some(name) {
                 continue;
             }
             let Some(first) = lists.remaining.first() else {
