@@ -6,17 +6,17 @@
 //! read with YAML 1.2 core-schema number rules.
 
 use super::json::Json;
-use forgo_lib_yaml::{Doc, Elem, MapKey, Node, Scalar};
+use forgo_lib_yaml::{Document, Elem, MapKey, Node, Scalar};
 use std::collections::HashMap;
 
-pub fn docs_to_json(docs: &[Doc]) -> Result<Vec<Json>, String> {
+pub fn docs_to_json(docs: &[Document]) -> Result<Vec<Json>, String> {
     docs.iter()
         .map(|d| elem(d.root(), &mut HashMap::new()))
         .collect()
 }
 
 fn elem(e: &Elem, anchors: &mut HashMap<String, Json>) -> Result<Json, String> {
-    let v = match &e.node {
+    let v = match &e.node() {
         Node::Scalar(s) => scalar(s)?,
         Node::Seq(items) => Json::Arr(
             items
@@ -45,8 +45,8 @@ fn elem(e: &Elem, anchors: &mut HashMap<String, Json>) -> Result<Json, String> {
             .cloned()
             .ok_or_else(|| format!("undefined alias *{name}"))?,
     };
-    if let Some(a) = &e.meta.anchor {
-        anchors.insert(a.clone(), v.clone());
+    if let Some(a) = e.meta().anchor() {
+        anchors.insert(a.to_string(), v.clone());
     }
     Ok(v)
 }

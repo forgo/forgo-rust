@@ -41,6 +41,14 @@ impl From<forgo_lib_toml::Error> for Error {
     }
 }
 
+impl From<forgo_lib_yaml::Error> for Error {
+    /// A YAML error is a failure: its text says what and where (with
+    /// `with_file`, which file).
+    fn from(e: forgo_lib_yaml::Error) -> Error {
+        Error::Failed(e.to_string())
+    }
+}
+
 /// A result with this crate's [`Error`].
 pub type Result<T> = std::result::Result<T, Error>;
 

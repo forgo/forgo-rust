@@ -17,7 +17,7 @@
 
 use super::chars::*;
 use super::event::{BlockHeader, Chomping, Mark, ScalarStyle};
-use crate::ast::Error;
+use crate::error::Error;
 use std::borrow::Cow;
 use std::collections::VecDeque;
 
@@ -133,7 +133,7 @@ pub(crate) struct Scanner<'a> {
     doc_end_line: Option<usize>,
     pub comments: Vec<Comment<'a>>,
     /// Sticky error: (line, col, message).
-    error: Option<(usize, usize, String)>,
+    error: Option<Error>,
 }
 
 /// What the last produced token was, as far as later checks care.
@@ -186,17 +186,11 @@ impl<'a> Scanner<'a> {
         if self.head_ready {
             return Ok(self.tokens.front().expect("a ready head token is queued"));
         }
-        if let Some((line, col, msg)) = &self.error {
-            return Err(Error::Syntax {
-                line: *line,
-                col: *col,
-                msg: msg.clone(),
-            });
+        if let Some(e) = &self.error {
+            return Err(e.clone());
         }
         if let Err(e) = self.fetch_more_tokens() {
-            if let Error::Syntax { line, col, msg } = &e {
-                self.error = Some((*line, *col, msg.clone()));
-            }
+            self.error = Some(e.clone());
             return Err(e);
         }
         self.head_ready = true;
@@ -433,11 +427,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn err(&self, mark: Mark, msg: impl Into<String>) -> Error {
-        Error::Syntax {
-            line: mark.line + 1,
-            col: mark.col + 1,
-            msg: msg.into(),
-        }
+        Error::at_mark(crate::ErrorKind::Syntax, mark, msg)
     }
 
     fn err_here(&self, msg: impl Into<String>) -> Error {

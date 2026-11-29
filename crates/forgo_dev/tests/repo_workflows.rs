@@ -56,6 +56,6 @@ fn every_workflow_is_valid_yaml() {
     assert!(files.len() >= 4, "{files:?}");
     for f in files {
         let text = std::fs::read_to_string(&f).unwrap();
-        forgo_lib_yaml::Doc::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+        forgo_lib_yaml::Document::parse(&text).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
     }
 }

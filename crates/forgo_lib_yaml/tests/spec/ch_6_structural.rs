@@ -15,7 +15,7 @@
 use crate::common;
 
 use common::Fixture;
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::Document;
 
 // ============================================================================
 // 6.1 Indentation Spaces
@@ -121,7 +121,7 @@ fn ch_6_2_01_space_after_colon() {
 fn ch_6_2_02_no_space_after_colon_error() {
     // Missing space after : should fail
     let input = "key:value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Most parsers require space after colon in block context
     // May succeed in flow context {key:value}
@@ -161,7 +161,7 @@ fn ch_6_2_05_space_after_comma_flow() {
 fn ch_6_2_06_tab_as_separation() {
     // Tab can be used for separation (not indentation)
     let input = "key:\tvalue\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Tabs allowed for separation but not indentation
     if result.is_ok() {
@@ -294,8 +294,8 @@ fn ch_6_4_04_empty_lines_preserve_structure() {
     let with_empty = "key1: value1\n\nkey2: value2\n";
     let without_empty = "key1: value1\nkey2: value2\n";
 
-    let doc1 = Doc::from_str(with_empty).unwrap();
-    let doc2 = Doc::from_str(without_empty).unwrap();
+    let doc1 = Document::parse(with_empty).unwrap();
+    let doc2 = Document::parse(without_empty).unwrap();
 
     // Both should parse to same structure
     use forgo_lib_yaml::Node;
@@ -390,7 +390,7 @@ fn ch_6_5_04_line_folding_in_plain_scalar() {
 fn ch_6_5_05_folding_multiple_spaces() {
     // Multiple spaces collapse to single space in folding
     let input = "text: >\n  fold   multiple   spaces\n";
-    let doc = Doc::from_str(input);
+    let doc = Document::parse(input);
 
     // Folding should normalize spaces
     assert!(doc.is_ok());
@@ -439,16 +439,16 @@ fn ch_6_5_08_folded_chomping_keep() {
 #[test]
 fn ch_6_6_01_single_line_comment() {
     let input = "# comment\nkey: value\n";
-    let d = Doc::from_str(input).unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse(input).unwrap();
+    let out = d.to_string();
     assert!(out.starts_with("# comment"));
 }
 
 #[test]
 fn ch_6_6_02_trailing_comment() {
     let input = "key: value # comment\n";
-    let d = Doc::from_str(input).unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse(input).unwrap();
+    let out = d.to_string();
     assert!(out.contains("# comment"));
 }
 
@@ -593,7 +593,7 @@ fn ch_6_8_1_01_yaml_directive_basic() {
 #[test]
 fn ch_6_8_1_02_yaml_directive_preserved() {
     let input = "%YAML 1.2\n---\nkey: value\n";
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
     assert_eq!(d.yaml_version(), Some((1, 2)));
 }
 

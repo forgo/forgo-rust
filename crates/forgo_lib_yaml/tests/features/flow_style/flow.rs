@@ -12,18 +12,18 @@
 //! The spec tests in `spec/ch_7_flow_styles.rs` cover basic syntax;
 //! these tests validate nested flow collections and complex structures.
 
-use forgo_lib_yaml::{Doc, Node};
+use forgo_lib_yaml::{Document, Node};
 
 #[test]
 fn flow_mapping_and_nested_flow_seq() {
-    let d = Doc::from_str("{k1: [1, 2, 3], k2: {x: true}}\n").unwrap();
+    let d = Document::parse("{k1: [1, 2, 3], k2: {x: true}}\n").unwrap();
     if let Node::Map(pairs) = d.root().node() {
         assert_eq!(pairs.len(), 2);
-        match &pairs[0].1.node {
+        match &pairs[0].1.node() {
             Node::Seq(v) => assert_eq!(v.len(), 3),
             _ => panic!(),
         }
-        match &pairs[1].1.node {
+        match &pairs[1].1.node() {
             Node::Map(m) => assert_eq!(m.len(), 1),
             _ => panic!(),
         }
@@ -38,13 +38,13 @@ fn flow_mapping_and_nested_flow_seq() {
 #[test]
 fn flow_mapping_with_url() {
     // URLs with colons should parse correctly
-    let d = Doc::from_str("- { url: http://example.org }\n").unwrap();
+    let d = Document::parse("- { url: http://example.org }\n").unwrap();
     if let Node::Seq(items) = d.root().node() {
         assert_eq!(items.len(), 1);
-        if let Node::Map(pairs) = &items[0].node {
+        if let Node::Map(pairs) = &items[0].node() {
             assert_eq!(pairs.len(), 1);
             assert_eq!(pairs[0].0.as_str(), Some("url"));
-            if let Node::Scalar(s) = &pairs[0].1.node {
+            if let Node::Scalar(s) = &pairs[0].1.node() {
                 assert_eq!(s.to_string(), "http://example.org");
             } else {
                 panic!("Expected scalar value");
@@ -73,9 +73,10 @@ fn flow_mapping_with_various_urls() {
     ];
 
     for (yaml, expected_value) in test_cases {
-        let d = Doc::from_str(yaml).unwrap_or_else(|e| panic!("Failed to parse '{}': {}", yaml, e));
+        let d =
+            Document::parse(yaml).unwrap_or_else(|e| panic!("Failed to parse '{}': {}", yaml, e));
         if let Node::Map(pairs) = d.root().node() {
-            if let Node::Scalar(s) = &pairs[0].1.node {
+            if let Node::Scalar(s) = &pairs[0].1.node() {
                 assert_eq!(s.to_string(), expected_value, "Failed for input: {}", yaml);
             } else {
                 panic!("Expected scalar for input: {}", yaml);
@@ -89,8 +90,8 @@ fn flow_mapping_with_various_urls() {
 #[test]
 fn flow_mapping_colon_must_not_be_followed_by_space() {
     // This should fail: colon followed by space is a key-value separator
-    assert!(Doc::from_str("{a: b, c: d}").is_ok());
+    assert!(Document::parse("{a: b, c: d}").is_ok());
 
     // Colon not followed by space/flow indicator is part of the value
-    assert!(Doc::from_str("{url:http://example.org}").is_ok());
+    assert!(Document::parse("{url:http://example.org}").is_ok());
 }

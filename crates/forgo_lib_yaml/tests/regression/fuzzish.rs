@@ -1,4 +1,4 @@
-use forgo_lib_yaml::{Doc, Elem, Node, Scalar, Seg, normalize_string_list};
+use forgo_lib_yaml::{Document, Elem, Node, Scalar, Seg};
 
 /// Deterministic pseudo-random generator (xorshift64*).
 struct Rng(u64);
@@ -60,16 +60,16 @@ fn synth_doc(mut r: Rng) -> String {
 fn fuzzish_roundtrip_many() {
     for i in 0..200 {
         let s = synth_doc(Rng::new(i as u64 + 42));
-        let d1 = Doc::from_str(&s).unwrap();
-        let s2 = d1.to_string().unwrap();
-        let d2 = Doc::from_str(&s2).unwrap();
+        let d1 = Document::parse(&s).unwrap();
+        let s2 = d1.to_string();
+        let d2 = Document::parse(&s2).unwrap();
         assert_eq!(d1, d2, "roundtrip mismatch for:\n{s}\n---\n{s2}");
     }
 }
 
 #[test]
 fn fuzzish_edit_paths() {
-    let mut d = Doc::from_str(&synth_doc(Rng::new(1))).unwrap();
+    let mut d = Document::parse(&synth_doc(Rng::new(1))).unwrap();
     let path: &[Seg] = &[
         "jobs".into(),
         "build".into(),
@@ -77,13 +77,15 @@ fn fuzzish_edit_paths() {
         "matrix".into(),
         "project".into(),
     ];
-    d.visit_sequences_mut(path, |seq| {
+    d.edit_array(path, |seq| {
         let has_omega = seq.iter().any(|e| e.node().as_str() == Some("omega"));
         if !has_omega {
             seq.push(Elem::new(Node::Scalar(Scalar::Str("omega".into()))));
         }
-        normalize_string_list(seq)
-    });
-    let out = d.to_string().unwrap();
+    })
+    .unwrap();
+    // Then sort it and drop duplicates.
+    d.edit_string_set(path, |_| {}).unwrap();
+    let out = d.to_string();
     assert!(out.contains("omega"));
 }

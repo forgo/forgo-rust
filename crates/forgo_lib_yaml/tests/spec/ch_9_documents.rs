@@ -15,7 +15,7 @@
 use crate::common;
 
 use common::Fixture;
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::{Document, Stream};
 
 // ============================================================================
 // 9.1 Documents
@@ -79,7 +79,7 @@ fn ch_9_1_2_05_consecutive_end_markers() {
     // Should handle multiple ... markers in sequence
     let input = "doc1: value1\n...\n...\n---\ndoc2: value2\n";
 
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert!(
         docs.len() >= 2,
         "Should parse at least 2 documents with consecutive end markers"
@@ -177,14 +177,14 @@ fn ch_9_1_5_03_document_with_both_directives() {
 #[test]
 fn ch_9_2_01_simple_stream() {
     let input = "---\nfirst: 1\n---\nsecond: 2\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 2);
 }
 
 #[test]
 fn ch_9_2_02_stream_with_end_markers() {
     let input = "---\nfirst: 1\n...\n---\nsecond: 2\n...\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 2);
 }
 
@@ -192,14 +192,14 @@ fn ch_9_2_02_stream_with_end_markers() {
 fn ch_9_2_03_stream_implicit_documents() {
     // Multiple documents separated by ---
     let input = "---\nfirst: 1\n---\nsecond: 2\n---\nthird: 3\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 3);
 }
 
 #[test]
 fn ch_9_2_04_stream_with_directives() {
     let input = "%YAML 1.2\n---\nfirst: 1\n---\nsecond: 2\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 2);
 
     // First document should have version
@@ -209,25 +209,25 @@ fn ch_9_2_04_stream_with_directives() {
 #[test]
 fn ch_9_2_05_stream_round_trip() {
     let input = "---\nfirst: 1\n---\nsecond: 2\n";
-    let docs = Doc::from_stream(input).unwrap();
-    let output = Doc::to_stream_string(&docs).unwrap();
+    let docs = Stream::parse(input).unwrap();
+    let output = docs.to_string();
 
     // Should be able to parse again
-    let docs2 = Doc::from_stream(&output).unwrap();
+    let docs2 = Stream::parse(&output).unwrap();
     assert_eq!(docs.len(), docs2.len());
 }
 
 #[test]
 fn ch_9_2_06_single_document_stream() {
     let input = "---\nkey: value\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 1);
 }
 
 #[test]
 fn ch_9_2_07_bare_document_as_stream() {
     let input = "key: value\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 1);
 }
 
@@ -246,7 +246,7 @@ fn ch_9_2_08_stream_with_comments() {
 #[test]
 fn ch_9_2_09_stream_different_types() {
     let input = "---\nscalar\n---\n- sequence\n---\nkey: value\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 3);
 }
 
@@ -257,7 +257,7 @@ fn ch_9_2_09_stream_different_types() {
 #[test]
 fn ch_9_3_01_empty_document_in_stream() {
     let input = "---\n---\nkey: value\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     // Should parse, though behavior of empty document may vary
     assert!(!docs.is_empty());
 }
@@ -276,14 +276,14 @@ fn ch_9_3_02_document_with_only_comment() {
 #[test]
 fn ch_9_3_03_stream_no_final_newline() {
     let input = "---\nkey: value";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 1);
 }
 
 #[test]
 fn ch_9_3_04_stream_trailing_marker() {
     let input = "---\nkey: value\n...\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 1);
 }
 
@@ -291,7 +291,7 @@ fn ch_9_3_04_stream_trailing_marker() {
 fn ch_9_3_05_directives_scope() {
     // Directives only apply to immediately following document
     let input = "%YAML 1.2\n---\nfirst: 1\n---\nsecond: 2\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 2);
 
     assert_eq!(docs[0].yaml_version(), Some((1, 2)));
@@ -302,7 +302,7 @@ fn ch_9_3_05_directives_scope() {
 #[test]
 fn ch_9_3_06_explicit_end_before_start() {
     let input = "key: value\n...\n---\nother: data\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 2);
 }
 
@@ -335,21 +335,21 @@ config:
     host: localhost
     port: 5432
 "#;
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 2);
 }
 
 #[test]
 fn ch_9_4_02_stream_with_anchors() {
     let input = "---\ndefaults: &def\n  a: 1\nuse:\n  <<: *def\n---\nother: data\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 2);
 }
 
 #[test]
 fn ch_9_4_03_stream_with_tags() {
     let input = "---\n- !!str 1\n- !!int 2\n---\nkey: !!str value\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 2);
 }
 
@@ -361,7 +361,7 @@ fn ch_9_4_03_stream_with_tags() {
 fn ch_9_5_01_utf8_bom() {
     // UTF-8 BOM: EF BB BF
     let input = "\u{FEFF}key: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     // Should either strip BOM and parse, or parse with BOM preserved
     assert!(result.is_ok());
 }
@@ -370,7 +370,7 @@ fn ch_9_5_01_utf8_bom() {
 fn ch_9_5_02_utf8_bom_with_document_marker() {
     // UTF-8 BOM before document start marker
     let input = "\u{FEFF}---\nkey: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(result.is_ok());
 }
 
@@ -378,7 +378,7 @@ fn ch_9_5_02_utf8_bom_with_document_marker() {
 fn ch_9_5_03_utf8_bom_stream() {
     // UTF-8 BOM at start of stream
     let input = "\u{FEFF}---\nfirst: 1\n---\nsecond: 2\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 2);
 }
 
@@ -386,7 +386,7 @@ fn ch_9_5_03_utf8_bom_stream() {
 fn ch_9_5_04_bom_mid_stream_error() {
     // BOM should only appear at stream start, not mid-stream
     let input = "---\nfirst: 1\n---\n\u{FEFF}second: 2\n";
-    let result = Doc::from_stream(input);
+    let result = Stream::parse(input);
     // This should either error or parse without treating mid-stream BOM specially
     // Accept either behavior for now (TDD - parser may need enhancement)
     let _ = result;
@@ -399,14 +399,14 @@ fn ch_9_5_05_utf16_bom_error() {
     let input = "\u{FEFF}\u{FFFE}key: value\n";
     // For now, this might parse (BOM as Unicode char)
     // TDD: Future parser should validate encoding
-    let _ = Doc::from_str(input);
+    let _ = Document::parse(input);
 }
 
 #[test]
 fn ch_9_5_06_multiple_bom_error() {
     // Multiple BOMs should be an error
     let input = "\u{FEFF}\u{FEFF}key: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     // May parse for now (TDD - future enhancement)
     let _ = result;
 }
@@ -434,7 +434,7 @@ fn ch_9_5_07_utf16_le_with_bom() {
     match std::str::from_utf8(&bytes) {
         Ok(s) => {
             // If it happens to be valid UTF-8, try parsing
-            let _ = Doc::from_str(s);
+            let _ = Document::parse(s);
         }
         Err(_) => {
             // Expected: UTF-16 bytes are not valid UTF-8
@@ -465,7 +465,7 @@ fn ch_9_5_08_utf16_be_with_bom() {
     // TDD: This should eventually work when UTF-16 support is added
     match std::str::from_utf8(&bytes) {
         Ok(s) => {
-            let _ = Doc::from_str(s);
+            let _ = Document::parse(s);
         }
         Err(_) => {
             // Expected: UTF-16 bytes are not valid UTF-8
@@ -498,7 +498,7 @@ fn ch_9_5_09_utf32_le_with_bom() {
     // TDD: This should eventually work when UTF-32 support is added
     match std::str::from_utf8(&bytes) {
         Ok(s) => {
-            let _ = Doc::from_str(s);
+            let _ = Document::parse(s);
         }
         Err(_) => {
             // Expected: UTF-32 bytes are not valid UTF-8
@@ -531,7 +531,7 @@ fn ch_9_5_10_utf32_be_with_bom() {
     // TDD: This should eventually work when UTF-32 support is added
     match std::str::from_utf8(&bytes) {
         Ok(s) => {
-            let _ = Doc::from_str(s);
+            let _ = Document::parse(s);
         }
         Err(_) => {
             // Expected: UTF-32 bytes are not valid UTF-8
@@ -548,7 +548,7 @@ fn ch_9_5_10_utf32_be_with_bom() {
 fn ch_9_6_01_document_start_with_trailing_content() {
     // Document start marker should be on its own line
     let input = "--- key: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     // This is invalid YAML - --- must be followed by line break
     assert!(result.is_err());
 }
@@ -557,7 +557,7 @@ fn ch_9_6_01_document_start_with_trailing_content() {
 fn ch_9_6_02_document_end_with_trailing_content() {
     // Document end marker should be on its own line
     let input = "key: value\n... trailing\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     // This is invalid YAML - ... must be followed by line break
     assert!(result.is_err());
 }
@@ -566,7 +566,7 @@ fn ch_9_6_02_document_end_with_trailing_content() {
 fn ch_9_6_03_indented_document_start() {
     // Document markers cannot be indented
     let input = "  ---\nkey: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     // Indented --- is not a document marker, should be plain scalar
     // This may parse as a scalar starting with "---"
     let _ = result;
@@ -576,7 +576,7 @@ fn ch_9_6_03_indented_document_start() {
 fn ch_9_6_04_indented_document_end() {
     // Document end marker cannot be indented
     let input = "key: value\n  ...\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     // Indented ... is not a document marker
     let _ = result;
 }
@@ -584,16 +584,16 @@ fn ch_9_6_04_indented_document_end() {
 #[test]
 fn ch_9_6_05_document_marker_incomplete() {
     // Only two dashes should not be a marker
-    let result = Doc::from_str("--\n");
+    let result = Document::parse("--\n");
     // Should parse as the scalar "--"
     assert_eq!(result.unwrap().root().node().as_str(), Some("--"));
-    assert!(Doc::from_str("key: --\n").is_ok());
+    assert!(Document::parse("key: --\n").is_ok());
 }
 
 #[test]
 fn ch_9_6_06_document_marker_with_prefix() {
     // Marker must start at column 0
-    let result = Doc::from_str("x---\n");
+    let result = Document::parse("x---\n");
     // Should parse as the scalar "x---"
     assert_eq!(result.unwrap().root().node().as_str(), Some("x---"));
 }
@@ -606,7 +606,7 @@ fn ch_9_6_06_document_marker_with_prefix() {
 fn ch_9_7_01_completely_empty_stream() {
     // Empty string is a valid YAML stream
     let input = "";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     // May be 0 documents or 1 empty document
     assert!(docs.is_empty() || docs.len() == 1);
 }
@@ -615,7 +615,7 @@ fn ch_9_7_01_completely_empty_stream() {
 fn ch_9_7_02_whitespace_only_stream() {
     // Stream with only whitespace
     let input = "   \n  \n\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     // Should parse as empty or single empty document
     assert!(docs.is_empty() || docs.len() == 1);
 }
@@ -624,7 +624,7 @@ fn ch_9_7_02_whitespace_only_stream() {
 fn ch_9_7_03_empty_document_markers_only() {
     // Stream with only document markers
     let input = "---\n...\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 1);
 }
 
@@ -635,7 +635,7 @@ fn ch_9_7_04_large_stream_ten_documents() {
     for i in 0..10 {
         input.push_str(&format!("---\ndoc{}: {}\n", i, i));
     }
-    let docs = Doc::from_stream(&input).unwrap();
+    let docs = Stream::parse(&input).unwrap();
     assert_eq!(docs.len(), 10);
 }
 
@@ -646,7 +646,7 @@ fn ch_9_7_05_large_stream_hundred_documents() {
     for i in 0..100 {
         input.push_str(&format!("---\ndoc{}: {}\n", i, i));
     }
-    let docs = Doc::from_stream(&input).unwrap();
+    let docs = Stream::parse(&input).unwrap();
     assert_eq!(docs.len(), 100);
 }
 
@@ -658,7 +658,7 @@ fn ch_9_7_06_large_stream_thousand_documents() {
     for i in 0..1000 {
         input.push_str(&format!("---\ndoc{}: {}\n", i, i));
     }
-    let docs = Doc::from_stream(&input).unwrap();
+    let docs = Stream::parse(&input).unwrap();
     assert_eq!(docs.len(), 1000);
 }
 
@@ -670,7 +670,7 @@ fn ch_9_7_06_large_stream_thousand_documents() {
 fn ch_9_8_01_directive_after_content_start() {
     // Directives must come before document content
     let input = "key: value\n%YAML 1.2\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     // This is invalid - directives must come before content
     assert!(result.is_err());
 }
@@ -679,7 +679,7 @@ fn ch_9_8_01_directive_after_content_start() {
 fn ch_9_8_02_directive_between_documents_no_marker() {
     // Directives between bare documents need document marker
     let input = "first: 1\n%YAML 1.2\nsecond: 2\n";
-    let result = Doc::from_stream(input);
+    let result = Stream::parse(input);
     // Invalid - directive needs --- after it to start new doc
     assert!(result.is_err());
 }
@@ -688,7 +688,7 @@ fn ch_9_8_02_directive_between_documents_no_marker() {
 fn ch_9_8_03_directive_after_document_end() {
     // Directives can appear after ... before next ---
     let input = "first: 1\n...\n%YAML 1.2\n---\nsecond: 2\n";
-    let docs = Doc::from_stream(input).unwrap();
+    let docs = Stream::parse(input).unwrap();
     assert_eq!(docs.len(), 2);
 }
 
@@ -696,7 +696,7 @@ fn ch_9_8_03_directive_after_document_end() {
 fn ch_9_8_04_duplicate_yaml_directive() {
     // Multiple YAML directives for same document
     let input = "%YAML 1.2\n%YAML 1.2\n---\nkey: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     // This is an error - only one YAML directive per document
     assert!(result.is_err());
 }
@@ -705,7 +705,7 @@ fn ch_9_8_04_duplicate_yaml_directive() {
 fn ch_9_8_05_yaml_directive_wrong_version() {
     // YAML directive with unsupported version
     let input = "%YAML 2.0\n---\nkey: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     // Parser should either warn or error on unknown version
     // For now, may parse (TDD - future version validation)
     let _ = result;
@@ -715,7 +715,7 @@ fn ch_9_8_05_yaml_directive_wrong_version() {
 fn ch_9_8_06_tag_directive_invalid_handle() {
     // TAG directive with invalid handle
     let input = "%TAG invalid tag:example.com,2000:/\n---\nkey: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     // Invalid handle format - should error
     assert!(result.is_err());
 }
@@ -724,7 +724,7 @@ fn ch_9_8_06_tag_directive_invalid_handle() {
 fn ch_9_8_07_directive_indented() {
     // Directives cannot be indented
     let input = "  %YAML 1.2\n---\nkey: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     // Indented directive is invalid
     assert!(result.is_err());
 }

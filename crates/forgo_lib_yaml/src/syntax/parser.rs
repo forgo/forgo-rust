@@ -3,7 +3,7 @@
 
 use super::event::{Event, Mark, ScalarStyle, Span, Tag};
 use super::scanner::{Comment, Scanner, Token, TokenKind};
-use crate::ast::Error;
+use crate::error::Error;
 use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,11 +47,7 @@ pub struct Parser<'a> {
 }
 
 fn err(mark: Mark, msg: impl Into<String>) -> Error {
-    Error::Syntax {
-        line: mark.line + 1,
-        col: mark.col + 1,
-        msg: msg.into(),
-    }
+    Error::at_mark(crate::ErrorKind::Syntax, mark, msg)
 }
 
 fn empty_scalar<'a>(mark: Mark) -> Ev<'a> {
@@ -793,7 +789,7 @@ pub struct Events<'a> {
 }
 
 impl<'a> Events<'a> {
-    /// The events of `src` (same as [`events`](crate::events)).
+    /// The events of `src` (same as [`events`](crate::syntax::events)).
     pub fn new(src: &'a str) -> Self {
         Events {
             parser: Parser::new(src),

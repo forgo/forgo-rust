@@ -11,10 +11,10 @@
 //! the YAML spec but is a high-level interface for working with YAML documents
 //! programmatically.
 
-use forgo_lib_yaml::{Doc, Elem, Node, Scalar, Seg, normalize_string_list};
+use forgo_lib_yaml::{Document, Elem, Node, Scalar, Seg};
 
-fn doc(s: &str) -> Doc {
-    Doc::from_str(s).unwrap()
+fn doc(s: &str) -> Document {
+    Document::parse(s).unwrap()
 }
 
 /// Collapse indentation differences so assertions don't depend on exact spaces.
@@ -50,23 +50,26 @@ jobs:
     ];
 
     let mut touches = 0usize;
-    let visited = d.visit_sequences_mut(path, |seq| {
-        touches += 1;
+    let added = d
+        .edit_array(path, |seq| {
+            touches += 1;
 
-        // read items through Elem -> Node
-        let has_alpha = seq.iter().any(|e| e.node().as_str() == Some("alpha"));
-        if !has_alpha {
-            // write items as Elem(Node::Scalar(Scalar::Str))
-            seq.push(Elem::new(Node::Scalar(Scalar::Str("alpha".into()))));
-        }
+            // read items through Elem -> Node
+            let has_alpha = seq.iter().any(|e| e.node().as_str() == Some("alpha"));
+            if !has_alpha {
+                // write items as Elem(Node::Scalar(Scalar::Str))
+                seq.push(Elem::new(Node::Scalar(Scalar::Str("alpha".into()))));
+            }
+        })
+        .unwrap();
+    // Sort and dedup each list of strings.
+    let visited = d.edit_string_set(path, |_| {}).unwrap();
 
-        normalize_string_list(seq)
-    });
-
+    assert!(added);
     assert!(visited);
     assert_eq!(touches, 2);
 
-    let out = d.to_string().unwrap();
+    let out = d.to_string();
     // alpha + sorted list (spacing-insensitive)
     let norm = normalize_indent(&out);
     // x was a flow list and stays one; y was a block list and stays one.
@@ -80,13 +83,11 @@ jobs:
         "unexpected YAML output:\n{out}"
     );
     // both matrices should have gained "alpha" (one flow, one block list)
-    let back = Doc::from_str(&out).unwrap();
+    let back = Document::parse(&out).unwrap();
     let mut seen = 0;
-    let mut probe = back.clone();
-    probe.visit_sequences_mut(path, |seq| {
+    for seq in back.select(path).filter_map(|(_, e)| e.as_seq()) {
         seen += usize::from(seq.iter().any(|e| e.node().as_str() == Some("alpha")));
-        false
-    });
+    }
     assert_eq!(seen, 2, "unexpected YAML output:\n{out}");
 }
 
@@ -96,13 +97,15 @@ fn removing_items() {
 
     let path: &[Seg] = &["list".into()];
 
-    d.visit_sequences_mut(path, |seq| {
-        // retain based on Elem -> Node string view
-        seq.retain(|e| e.node().as_str() != Some("b"));
-        true
-    });
+    let changed = d
+        .edit_array(path, |seq| {
+            // retain based on Elem -> Node string view
+            seq.retain(|e| e.node().as_str() != Some("b"));
+        })
+        .unwrap();
+    assert!(changed);
 
-    let out = d.to_string().unwrap();
+    let out = d.to_string();
     // spacing-insensitive removal check
     let norm = normalize_indent(&out);
     assert!(!norm.contains("\n- b\n"), "unexpected YAML output:\n{out}");
@@ -111,14 +114,16 @@ fn removing_items() {
 #[test]
 fn missing_path_is_noop() {
     let mut d = doc("root: ok\n");
-    let visited = d.visit_sequences_mut(&["nope"], |_s| true);
+    // A missing sequence that gains no items isn't made: nothing changes.
+    let visited = d.edit_array(["nope"], |_s| {}).unwrap();
     assert!(!visited);
+    assert_eq!(d.to_string(), "root: ok\n");
 }
 
 #[test]
 fn consistent_indentation() {
     let d = doc("root:\n  list:\n    - a\n    - b\n");
-    let out = d.to_string().unwrap();
+    let out = d.to_string();
     // Count spaces before '-'; they should all be equal.
     let indents: Vec<_> = out
         .lines()

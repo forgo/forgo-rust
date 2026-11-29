@@ -6,21 +6,21 @@
 //!
 //! Lists stay sorted and deduplicated and keep their style (`[a, b]` or
 //! `- a` lines); everything else in the file is kept byte for byte, or
-//! the edit fails ([`Doc::to_stream_string_preserving`]). An item that
-//! isn't a plain string (an alias, a `${{ … }}` expression list) is an
-//! error rather than something to rewrite.
+//! the edit fails ([`Stream::to_string_preserving`]). An item that isn't a
+//! string (an alias, a number) is an error rather than something to
+//! rewrite.
 
 use crate::error::{Error, Result, failed};
-use forgo_lib_yaml::{Doc, Elem, Node, try_normalize_string_list};
+use forgo_lib_yaml::{Elem, Path, Stream};
 
 /// The CI workflow, relative to the workspace root.
 pub const CI_YAML: &str = ".github/workflows/ci.yaml";
 /// The release workflow, relative to the workspace root.
 pub const RELEASE_YAML: &str = ".github/workflows/release.yaml";
 
-const CI_MATRIX: &[&str] = &["jobs", "*", "strategy", "matrix", "project"];
-const RELEASE_OPTIONS: &[&str] = &["on", "workflow_dispatch", "inputs", "project", "options"];
-const RELEASE_DEFAULT: &[&str] = &["on", "workflow_dispatch", "inputs", "project", "default"];
+const CI_MATRIX: &str = "jobs.*.strategy.matrix.project";
+const RELEASE_OPTIONS: &str = "on.workflow_dispatch.inputs.project.options";
+const RELEASE_DEFAULT: &str = "on.workflow_dispatch.inputs.project.default";
 
 /// What to do with a crate name in a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,14 +34,14 @@ pub enum Change<'a> {
 /// `ci.yaml` with the change applied to every CI matrix project list.
 /// `Ok(None)` if nothing changes; an error if the file has no such list.
 pub fn edit_ci_matrix(text: &str, change: Change<'_>) -> Result<Option<String>> {
-    let mut docs = parse(text, CI_YAML)?;
-    let lists = edit_lists(&mut docs, CI_MATRIX, change, CI_YAML)?;
+    let mut stream = parse(text, CI_YAML)?;
+    let lists = edit_lists(&mut stream, CI_MATRIX, change, CI_YAML)?;
     if lists.matched == 0 {
         return failed(format!(
             "{CI_YAML}: no `jobs.<job>.strategy.matrix.project` list to edit"
         ));
     }
-    write(&docs, lists.changed, CI_YAML)
+    write(&stream, lists.changed, CI_YAML)
 }
 
 /// `release.yaml` with the change applied to the release project choices.
@@ -55,8 +55,8 @@ pub fn edit_release_options(
     change: Change<'_>,
     required: bool,
 ) -> Result<Option<String>> {
-    let mut docs = parse(text, RELEASE_YAML)?;
-    let lists = edit_lists(&mut docs, RELEASE_OPTIONS, change, RELEASE_YAML)?;
+    let mut stream = parse(text, RELEASE_YAML)?;
+    let lists = edit_lists(&mut stream, RELEASE_OPTIONS, change, RELEASE_YAML)?;
     if lists.matched == 0 {
         if required {
             return failed(format!(
@@ -67,36 +67,25 @@ pub fn edit_release_options(
     }
     let mut changed = lists.changed;
     if let Change::Remove(name) = change {
-        let mut problem = None;
-        for doc in &mut docs {
-            doc.visit_values_mut(RELEASE_DEFAULT, |v| {
-                if v.node().as_str() != Some(name) {
-                    return false;
-                }
-                match lists.remaining.first() {
-                    Some(first) => {
-                        *v.node_mut() = Node::string(first.as_str());
-                        changed = true;
-                        true
-                    }
-                    None => {
-                        problem = Some(format!(
-                            "{RELEASE_YAML}: removing `{name}` leaves no project for `default`"
-                        ));
-                        false
-                    }
-                }
-            });
-        }
-        if let Some(p) = problem {
-            return failed(p);
+        for doc in stream.iter_mut() {
+            if doc.get(RELEASE_DEFAULT).and_then(Elem::as_str) != Some(name) {
+                continue;
+            }
+            let Some(first) = lists.remaining.first() else {
+                return failed(format!(
+                    "{RELEASE_YAML}: removing `{name}` leaves no project for `default`"
+                ));
+            };
+            doc.set(RELEASE_DEFAULT, first.as_str())
+                .map_err(|e| e.with_file(RELEASE_YAML))?;
+            changed = true;
         }
     }
-    write(&docs, changed, RELEASE_YAML)
+    write(&stream, changed, RELEASE_YAML)
 }
 
-fn parse(text: &str, file: &str) -> Result<Vec<Doc>> {
-    Doc::from_stream(text).map_err(|e| Error::Failed(format!("{file}: {e}")))
+fn parse(text: &str, file: &str) -> Result<Stream> {
+    Ok(Stream::parse(text).map_err(|e| e.with_file(file))?)
 }
 
 /// What editing the lists at a path did.
@@ -108,56 +97,42 @@ struct Lists {
     remaining: Vec<String>,
 }
 
-fn edit_lists(docs: &mut [Doc], path: &[&str], change: Change<'_>, file: &str) -> Result<Lists> {
+/// Apply `change` to each list at `path` (a wildcard path): only the lists
+/// that are there, so a job without a matrix doesn't get one.
+fn edit_lists(stream: &mut Stream, path: &str, change: Change<'_>, file: &str) -> Result<Lists> {
     let mut lists = Lists {
         matched: 0,
         changed: false,
         remaining: Vec::new(),
     };
-    let mut problem = None;
-    for doc in docs.iter_mut() {
-        doc.visit_sequences_mut(path, |seq| {
+    for doc in stream.iter_mut() {
+        let found: Vec<Path<'static>> = doc
+            .select(path)
+            .filter(|(_, e)| e.as_seq().is_some())
+            .map(|(at, _)| at)
+            .collect();
+        for at in found {
             lists.matched += 1;
-            // Only plain strings: check before touching the list.
-            let mut probe = seq.clone();
-            if let Err(e) = try_normalize_string_list(&mut probe) {
-                problem.get_or_insert(format!("{file}: {e}"));
-                return false;
-            }
-            let before = seq.clone();
-            match change {
-                Change::Add(name) => {
-                    if !seq.iter().any(|e| e.node().as_str() == Some(name)) {
-                        seq.push(Elem::string(name));
-                    }
-                }
-                Change::Remove(name) => seq.retain(|e| e.node().as_str() != Some(name)),
-            }
-            if let Err(e) = try_normalize_string_list(seq) {
-                problem.get_or_insert(format!("{file}: {e}"));
-            }
-            lists.remaining = seq
-                .iter()
-                .filter_map(|e| e.node().as_str().map(str::to_string))
-                .collect();
-            let did = *seq != before;
-            lists.changed |= did;
-            did
-        });
+            lists.changed |= doc
+                .edit_string_set(&at, |names| match change {
+                    Change::Add(name) => names.push(name.to_string()),
+                    Change::Remove(name) => names.retain(|n| n != name),
+                })
+                .map_err(|e| e.with_file(file))?;
+            lists.remaining = doc.get_as(&at).map_err(|e| e.with_file(file))?;
+        }
     }
-    match problem {
-        Some(p) => failed(p),
-        None => Ok(lists),
-    }
+    Ok(lists)
 }
 
-fn write(docs: &[Doc], changed: bool, file: &str) -> Result<Option<String>> {
+fn write(stream: &Stream, changed: bool, file: &str) -> Result<Option<String>> {
     if !changed {
         return Ok(None);
     }
-    Doc::to_stream_string_preserving(docs)
+    stream
+        .to_string_preserving()
         .map(Some)
-        .map_err(|e| Error::Failed(format!("{file}: {e}; edit it by hand")))
+        .map_err(|e| Error::Failed(format!("{}; edit it by hand", e.with_file(file))))
 }
 
 /// Lines of `text` that still mention `name` as a whole word, as

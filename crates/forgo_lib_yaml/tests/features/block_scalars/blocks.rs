@@ -42,7 +42,7 @@ fn show(s: &str) -> String {
 #[test]
 fn literal_block_pipe_preserves_newlines_default_one_final() {
     let input = "msg: |\n  line 1\n  line 2\n";
-    let d = forgo_lib_yaml::Doc::from_str(input).unwrap();
+    let d = forgo_lib_yaml::Document::parse(input).unwrap();
     let out = crate::common::render(&d);
 
     if !out.contains("msg: |") {
@@ -59,7 +59,7 @@ fn literal_block_pipe_preserves_newlines_default_one_final() {
 #[test]
 fn literal_block_chomp_strip() {
     let input = "m: |-\n  a\n";
-    let d = forgo_lib_yaml::Doc::from_str(input).unwrap();
+    let d = forgo_lib_yaml::Document::parse(input).unwrap();
     let out = crate::common::render(&d);
 
     if !out.contains("m: |") {
@@ -73,7 +73,7 @@ fn literal_block_chomp_strip() {
 #[test]
 fn folded_block_gt_folds_single_newlines() {
     let input = "wrap: >\n  this\n  is\n  one\n  paragraph\n";
-    let d = forgo_lib_yaml::Doc::from_str(input).unwrap();
+    let d = forgo_lib_yaml::Document::parse(input).unwrap();
     let v = &d.root().node().as_map().unwrap()[0].1;
     assert_eq!(v.node().as_str(), Some("this is one paragraph\n"));
     let out = crate::common::render(&d);
@@ -88,12 +88,12 @@ fn block_body_trailing_spaces_are_content() {
     // Trailing white space inside a literal block is content: emission
     // keeps the literal style and the exact value.
     let input = "msg: |\n  line 1  \n  line 2\t \n";
-    let d = forgo_lib_yaml::Doc::from_str(input).unwrap();
+    let d = forgo_lib_yaml::Document::parse(input).unwrap();
     let out = crate::common::render(&d);
     if !out.contains("msg: |\n") {
         panic!("expected literal style\n{}", show(&out));
     }
-    let d2 = forgo_lib_yaml::Doc::from_str(&out).unwrap();
+    let d2 = forgo_lib_yaml::Document::parse(&out).unwrap();
     assert_eq!(
         d2.root().node().as_map().unwrap()[0].1.node().as_str(),
         Some("line 1  \nline 2\t \n")
@@ -104,11 +104,9 @@ fn block_body_trailing_spaces_are_content() {
 fn new_multiline_values_with_trailing_spaces_are_quoted() {
     // A value not written as a block scalar gets double quotes when a line
     // ends in white space, so the output has no invisible trailing spaces.
-    let mut d = forgo_lib_yaml::Doc::from_str("msg: x\n").unwrap();
-    d.visit_values_mut(&["msg"], |e| {
-        *e = forgo_lib_yaml::Elem::string("line 1  \nline 2\n");
-        true
-    });
+    let mut d = forgo_lib_yaml::Document::parse("msg: x\n").unwrap();
+    d.set("msg", forgo_lib_yaml::Elem::string("line 1  \nline 2\n"))
+        .unwrap();
     let out = crate::common::render(&d);
     for (i, l) in out.lines().enumerate() {
         if l.ends_with(' ') || l.ends_with('\t') {

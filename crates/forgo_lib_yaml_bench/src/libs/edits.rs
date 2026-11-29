@@ -55,58 +55,42 @@ fn cant(edit: &str, why: impl Display) -> String {
 // The adapters
 // ---------------------------------------------------------------------------
 
-/// forgo_lib_yaml: the `Doc` tree's path visitors, then the format-keeping
-/// writer. Paths have no index segment, so the first container is taken
-/// from the `containers` list.
+/// forgo_lib_yaml: edits by path on the stream's document, then the
+/// format-keeping writer (only the edited entries are rewritten).
 fn forgo(text: &str, doc: usize) -> Result<String, String> {
-    use forgo_lib_yaml::{Doc, Elem, MapKey, Node};
+    use forgo_lib_yaml::{Elem, Mapping, Stream};
 
-    const CONTAINERS: &[&str; 4] = &["spec", "template", "spec", "containers"];
+    const COMMAND_PATH: &str = "spec.template.spec.containers[0].command";
+    const ENV_PATH: &str = "spec.template.spec.containers[0].env";
+    let there = |hit: bool, edit: &str| hit.then_some(()).ok_or_else(|| cant(edit, "not found"));
 
-    /// Append `item` to the list under `key` in the first container.
-    fn push(containers: &mut [Elem], key: &str, item: Elem) -> bool {
-        let list = containers
-            .first_mut()
-            .and_then(|c| c.node_mut().as_map_mut())
-            .and_then(|entries| entries.iter_mut().rfind(|(k, _)| k == key))
-            .and_then(|(_, v)| v.node_mut().as_seq_mut());
-        list.map(|l| l.push(item)).is_some()
-    }
-    let found = |hit: bool, edit: &str| hit.then_some(()).ok_or_else(|| cant(edit, "not found"));
-
-    let mut docs = Doc::from_stream(text).map_err(|e| e.to_string())?;
-    let d = docs
+    let mut stream = Stream::parse(text).map_err(|e| e.to_string())?;
+    let d = stream
         .get_mut(doc)
         .ok_or_else(|| format!("no document {doc}"))?;
-    let hit = d.visit_values_mut(&["spec", "replicas"], |v| {
-        *v.node_mut() = Node::number(5);
-        true
-    });
-    found(hit, REPLICAS)?;
-    let hit = d.visit_maps_mut(&["metadata", "labels"], |labels| {
-        labels.push((MapKey::from("env"), Elem::string("prod")));
-        true
-    });
-    found(hit, LABEL)?;
-    let hit = d.visit_maps_mut(&["metadata"], |metadata| {
-        let n = metadata.len();
-        metadata.retain(|(k, _)| k != "annotations");
-        metadata.len() < n
-    });
-    found(hit, ANNOTATIONS)?;
-    let hit = d.visit_sequences_mut(CONTAINERS, |c| {
-        push(c, "command", Elem::string("--verbose"))
-    });
-    found(hit, COMMAND)?;
-    let hit = d.visit_sequences_mut(CONTAINERS, |c| {
-        let item = Node::Map(vec![
-            (MapKey::from("name"), Elem::string("MODE")),
-            (MapKey::from("value"), Elem::string("fast")),
-        ]);
-        push(c, "env", Elem::new(item))
-    });
-    found(hit, ENV)?;
-    Doc::to_stream_string(&docs).map_err(|e| e.to_string())
+    there(d.contains("spec.replicas"), REPLICAS)?;
+    d.set("spec.replicas", 5).map_err(|e| cant(REPLICAS, e))?;
+    there(d.contains("metadata.labels"), LABEL)?;
+    d.set("metadata.labels.env", "prod")
+        .map_err(|e| cant(LABEL, e))?;
+    let removed = d
+        .remove("metadata.annotations")
+        .map_err(|e| cant(ANNOTATIONS, e))?;
+    there(removed, ANNOTATIONS)?;
+    there(d.contains(COMMAND_PATH), COMMAND)?;
+    d.edit_array(COMMAND_PATH, |command| {
+        command.push(Elem::from("--verbose"))
+    })
+    .map_err(|e| cant(COMMAND, e))?;
+    there(d.contains(ENV_PATH), ENV)?;
+    d.edit_array(ENV_PATH, |env| {
+        let mut var = Mapping::new();
+        var.set("name", "MODE");
+        var.set("value", "fast");
+        env.push(var.into());
+    })
+    .map_err(|e| cant(ENV, e))?;
+    Ok(stream.to_string())
 }
 
 /// yaml-edit: path lookups on the document, then `Mapping::set` and

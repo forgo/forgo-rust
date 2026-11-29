@@ -2,7 +2,7 @@
 //! so forgo_lib_yaml reads it).
 
 use crate::error::{Error, Result, failed};
-use forgo_lib_yaml::{Doc, Elem, Node};
+use forgo_lib_yaml::{Document, Elem};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -60,26 +60,22 @@ pub fn workspace_packages(root: &Path) -> Result<Vec<Package>> {
 /// The packages listed in `cargo metadata` JSON.
 pub fn parse_packages(json: &str) -> Result<Vec<Package>> {
     let bad = || Error::Failed("unexpected `cargo metadata` output".into());
-    let doc = Doc::from_str(json).map_err(|e| Error::Failed(format!("cargo metadata: {e}")))?;
-    let packages = field(doc.root(), "packages")
-        .and_then(|p| p.node().as_seq())
-        .ok_or_else(bad)?;
+    let doc = Document::parse(json).map_err(|e| Error::Failed(format!("cargo metadata: {e}")))?;
+    let packages = doc.get("packages").and_then(Elem::as_seq).ok_or_else(bad)?;
     packages
         .iter()
         .map(|p| {
-            let name = field(p, "name")
-                .and_then(|n| n.node().as_str())
-                .ok_or_else(bad)?;
+            let name = field(p, "name").and_then(Elem::as_str).ok_or_else(bad)?;
             let manifest = field(p, "manifest_path")
-                .and_then(|m| m.node().as_str())
+                .and_then(Elem::as_str)
                 .ok_or_else(bad)?;
             let deps = field(p, "dependencies")
-                .and_then(|d| d.node().as_seq())
+                .and_then(Elem::as_seq)
                 .map(|deps| {
                     deps.iter()
                         .filter_map(|d| {
-                            let name = field(d, "name")?.node().as_str()?;
-                            let path = field(d, "path").and_then(|p| p.node().as_str());
+                            let name = field(d, "name")?.as_str()?;
+                            let path = field(d, "path").and_then(Elem::as_str);
                             Some(Dependency {
                                 name: name.to_string(),
                                 path: path.map(PathBuf::from),
@@ -98,8 +94,5 @@ pub fn parse_packages(json: &str) -> Result<Vec<Package>> {
 }
 
 fn field<'e>(e: &'e Elem, key: &str) -> Option<&'e Elem> {
-    match e.node() {
-        Node::Map(entries) => entries.iter().rfind(|(k, _)| k == key).map(|(_, v)| v),
-        _ => None,
-    }
+    e.as_map()?.get(key)
 }

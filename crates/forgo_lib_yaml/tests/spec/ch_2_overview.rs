@@ -15,7 +15,7 @@
 use crate::common;
 
 use common::Fixture;
-use forgo_lib_yaml::{Doc, Node};
+use forgo_lib_yaml::{Document, Node};
 
 // ============================================================================
 // 2.1 Collections
@@ -279,7 +279,7 @@ fn ch_2_4_04_timestamps() {
 fn ch_2_4_05_explicit_tags() {
     let input = "---\nnot-date: !!str 2002-04-28\n\npicture: !!binary |\n R0lGODlhDAAMAIQAAP//9/X\n 17unp5WZmZgAAAOfn515eXv\n Pz7Y6OjuDg4J+fn5OTk6enp\n 56enmleECcgggoBADs=\n";
 
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
     // Just verify it parses - explicit tag handling is implementation-specific
     assert!(matches!(doc.root().node(), Node::Map(_)));
 }
@@ -289,7 +289,7 @@ fn ch_2_4_06_application_specific_tags() {
     // Application-specific tags
     let input = "# Explicitly typed collection\n---\npicture: !<tag:example.com,2000:app/picture>\n  - R0lGODlhDAAMAIQAAP//9\n  - 17unp5WZmZgAAAOfn5\n";
 
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
     assert!(matches!(doc.root().node(), Node::Map(_)));
 }
 
@@ -301,7 +301,7 @@ fn ch_2_4_06_application_specific_tags() {
 fn ch_2_5_01_invoice_document() {
     let input = "---\ninvoice: 34843\ndate   : 2001-01-23\nbill-to: &id001\n  given  : Chris\n  family : Dumars\n  address:\n    lines: |\n      458 Walkman Dr.\n      Suite #292\n    city    : Royal Oak\n    state   : MI\n    postal  : 48046\nship-to: *id001\nproduct:\n  - sku         : BL394D\n    quantity    : 4\n    description : Basketball\n    price       : 450.00\n  - sku         : BL4438H\n    quantity    : 1\n    description : Super Hoop\n    price       : 2392.00\ntax  : 251.42\ntotal: 4443.52\ncomments:\n  Late afternoon is best.\n  Backup contact is Nancy\n  Billsmer @ 338-4338.\n";
 
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
     let Node::Map(root) = doc.root().node() else {
         panic!("Expected root to be a map");
     };
@@ -604,7 +604,7 @@ fn ch_2_error_01_reserved_at_indicator() {
     // @ is reserved for future use in YAML
     // In plain scalars, @ at the start should be an error
     let input = "key: @reserved\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Note: Some implementations may accept @ in plain scalars
     // The spec reserves @ for future use
@@ -621,7 +621,7 @@ fn ch_2_error_01_reserved_at_indicator() {
 fn ch_2_error_02_reserved_backtick_indicator() {
     // ` (backtick) is reserved for future use in YAML
     let input = "key: `reserved\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Note: Some implementations may accept ` in plain scalars
     // The spec reserves ` for future use
@@ -637,7 +637,7 @@ fn ch_2_error_03_trailing_comma_flow_sequence() {
     // Trailing commas ARE allowed in YAML 1.2.2 flow sequences
     // See official test suite test 5C5M - this test was incorrect
     let input = "[a, b, c,]\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Should parse successfully
     assert!(
@@ -651,7 +651,7 @@ fn ch_2_error_04_trailing_comma_flow_mapping() {
     // Trailing commas ARE allowed in YAML 1.2.2 flow mappings
     // See official test suite test 5C5M - this test was incorrect
     let input = "{a: 1, b: 2,}\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Should parse successfully
     assert!(
@@ -664,7 +664,7 @@ fn ch_2_error_04_trailing_comma_flow_mapping() {
 fn ch_2_error_05_unmatched_bracket_extra_close() {
     // Extra closing bracket
     let input = "[a, b]]\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     assert!(
         result.is_err(),
@@ -676,7 +676,7 @@ fn ch_2_error_05_unmatched_bracket_extra_close() {
 fn ch_2_error_06_unmatched_bracket_missing_close() {
     // Missing closing bracket
     let input = "[a, b\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     assert!(
         result.is_err(),
@@ -688,7 +688,7 @@ fn ch_2_error_06_unmatched_bracket_missing_close() {
 fn ch_2_error_07_unmatched_brace_extra_close() {
     // Extra closing brace
     let input = "{a: 1}}\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     assert!(
         result.is_err(),
@@ -700,7 +700,7 @@ fn ch_2_error_07_unmatched_brace_extra_close() {
 fn ch_2_error_08_unmatched_brace_missing_close() {
     // Missing closing brace
     let input = "{a: 1\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     assert!(result.is_err(), "Missing closing brace should be rejected");
 }
@@ -709,7 +709,7 @@ fn ch_2_error_08_unmatched_brace_missing_close() {
 fn ch_2_error_09_mismatched_brackets_braces() {
     // Opening bracket, closing brace
     let input = "[a, b}\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     assert!(
         result.is_err(),
@@ -721,7 +721,7 @@ fn ch_2_error_09_mismatched_brackets_braces() {
 fn ch_2_error_10_nested_unmatched() {
     // Nested collections with unmatched delimiters
     let input = "[[a, b], [c, d]\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     assert!(
         result.is_err(),
@@ -733,7 +733,7 @@ fn ch_2_error_10_nested_unmatched() {
 fn ch_2_error_11_unterminated_double_quote() {
     // Unterminated double-quoted string
     let input = "key: \"unterminated\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     assert!(
         result.is_err(),
@@ -745,7 +745,7 @@ fn ch_2_error_11_unterminated_double_quote() {
 fn ch_2_error_12_unterminated_single_quote() {
     // Unterminated single-quoted string
     let input = "key: 'unterminated\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     assert!(
         result.is_err(),

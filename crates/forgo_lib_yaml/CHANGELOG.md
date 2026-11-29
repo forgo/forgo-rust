@@ -10,11 +10,42 @@ The first release (not yet published).
 - A YAML 1.2.2 parser that passes all 402 cases of the official
   yaml-test-suite with exact results, plus the YAML 1.2.2 rules the suite
   skips.
-- An emitter, and editing that keeps a file's layout: comments, blank
-  lines, indentation and quoting stay where nothing changed.
-- `Doc::to_string_preserving` and `Doc::to_stream_string_preserving`
-  return an error rather than re-render; `try_normalize_string_list`
-  refuses lists with items that aren't strings.
-- Multi-document streams (`Doc::from_stream`, `Doc::to_stream_string`),
-  path-based edits, and `edit_file_in_place`.
+- `Document`: one YAML document (`Document::parse`, `parse_with`,
+  `from_slice`, `read`, `FromStr`). Text with more than one document is an
+  error (`MultipleDocuments`), so a multi-document file can't lose its
+  other documents by being read and written as one.
+- `Stream`: every document of a text or file, a slice of `Document`s;
+  documents that don't change are written back byte for byte.
+- Reading by path, as in forgo_lib_toml: `get`, `get_as` (into Rust
+  types: strings, numbers with range checks, booleans, the tree's own
+  types, and `Option`, `Vec` and maps of these, through `FromValue`),
+  `contains`, and `select`, which gives every match of a path with
+  wildcards. `get_mut` and `select_mut` hand out elements to change.
+- Paths (`Path`, `Seg`, `IntoPath`): a string in forgo_lib_toml's syntax
+  (`spec.replicas`, `steps[0].uses`, `jobs.*.runs-on`), keys as they are
+  (`["metadata", "labels"]`), or steps built in code.
+- Editing by path that keeps a file's layout: `set` (keeping the entry's
+  comments, anchor and quoting), `insert` (only where there is no value),
+  `remove`, `edit_array` and `edit_string_set`; with a wildcard, every
+  match is edited, or none; a failed edit changes nothing. Comments,
+  blank lines, indentation and quoting stay where nothing changed.
+- `edit_file_in_place` and `edit_stream_in_place` replace a file
+  atomically (a temporary file with the file's permissions, flushed to
+  disk, renamed over it), only when it changed, and refuse an edit that
+  can't keep the file's layout. `Document::to_string_preserving` and
+  `Stream::to_string_preserving` likewise return an error rather than
+  re-render.
+- One error type, `Error`, for everything: a kind, a message, and where
+  (the line and column in the text, the path of a value, the file), with
+  an I/O error as its source. `Document::read` names the file in every
+  later error.
+- The tree: `Elem` (a `Node` and its `Meta`: comments, anchor, tag,
+  style), `Node`, `Mapping` (entries in order, looked up by key),
+  `MapKey` and `Scalar`, with accessors (`as_str`, `as_i64`, `as_u64`,
+  `as_f64`, `as_bool`, `as_map`, `as_seq`, `type_name`), `From`
+  conversions and builders (`with_trailing_comment`, `with_anchor`,
+  `prefer_flow`...). `Node::float` writes the shortest text that reads
+  back as the same float; `Display` writes a value as flow YAML.
+- `syntax`: a streaming event parser with source spans.
+- Every type is `Send` and `Sync` (checked at compile time).
 - No dependencies, no `unsafe`. Minimum supported Rust version: 1.88.

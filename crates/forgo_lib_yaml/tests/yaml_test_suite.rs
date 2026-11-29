@@ -13,10 +13,10 @@
 //! - `roundtrip`: parse → reformat → emit → parse keeps the content: the
 //!   normalized event streams (types, values, tags, anchors; no styles) are
 //!   equal;
-//! - `presentation`: parse → reformat → emit → parse gives an equal `Doc`
+//! - `presentation`: parse → reformat → emit → parse gives an equal `Document`
 //!   (comments, styles and spellings included; source positions ignored).
 //!
-//! `roundtrip` and `presentation` test the emitter: `Doc::reformat` drops
+//! `roundtrip` and `presentation` test the emitter: `Document::reformat` drops
 //! the source text, so everything is rendered.
 //!
 //! Checks listed in [`GATED`] fail this test when a failure is missing from
@@ -98,7 +98,7 @@ const GATED: &[Check] = &[
 ];
 
 /// What is under test, for the report header.
-const SUBJECT: &str = "`forgo_lib_yaml::events` for error/events/coverage; `Doc::from_stream` for json/source/roundtrip/presentation";
+const SUBJECT: &str = "`forgo_lib_yaml::syntax::events` for error/events/coverage; `Stream::parse` for json/source/roundtrip/presentation";
 
 // ---------------------------------------------------------------------------
 // Cases
@@ -210,7 +210,7 @@ fn run_subject(yaml: Vec<u8>) -> Run {
 
     let mut lines = Vec::new();
     let mut error = None;
-    for r in forgo_lib_yaml::events(&text) {
+    for r in forgo_lib_yaml::syntax::events(&text) {
         match r {
             Ok((ev, _)) => lines.push(to_test_event(&ev)),
             Err(e) => {
@@ -238,7 +238,7 @@ fn run_subject(yaml: Vec<u8>) -> Run {
         Some(e) => (Err(e.clone()), Err((lines, e)), None),
     };
 
-    let docs = forgo_lib_yaml::Doc::from_stream(&text);
+    let docs = forgo_lib_yaml::Stream::parse(&text);
     let source = match (&docs, &accepted) {
         (Ok(docs), Ok(())) => Some(check_source(&text, docs)),
         _ => None,
@@ -279,7 +279,7 @@ fn run_subject(yaml: Vec<u8>) -> Run {
 }
 
 /// `Debug` output without source spans, which differ between parses.
-fn debug_without_spans(docs: &[forgo_lib_yaml::Doc]) -> Vec<String> {
+fn debug_without_spans(docs: &[forgo_lib_yaml::Document]) -> Vec<String> {
     let text = format!("{docs:#?}");
     let mut out = Vec::new();
     let mut depth = 0usize;
@@ -306,14 +306,13 @@ fn debug_without_spans(docs: &[forgo_lib_yaml::Doc]) -> Vec<String> {
 
 /// Emit `docs` and parse again: the documents must be equal, including
 /// comments and styles.
-fn check_presentation(docs: &[forgo_lib_yaml::Doc]) -> Result<(), String> {
-    let emitted =
-        forgo_lib_yaml::Doc::to_stream_string(docs).map_err(|e| format!("emit failed: {e}"))?;
-    let again = forgo_lib_yaml::Doc::from_stream(&emitted)
+fn check_presentation(docs: &forgo_lib_yaml::Stream) -> Result<(), String> {
+    let emitted = docs.to_string();
+    let again = forgo_lib_yaml::Stream::parse(&emitted)
         .map_err(|e| format!("emitted output doesn't parse ({e}): {emitted:?}"))?;
     // A placeholder without comments (no documents, no comments) carries
     // nothing, and writes nothing.
-    let bare = |d: &forgo_lib_yaml::Doc| d.is_placeholder() && d.footer_comments().is_empty();
+    let bare = |d: &forgo_lib_yaml::Document| d.is_placeholder() && d.footer_comments().is_empty();
     let docs: Vec<_> = docs.iter().filter(|d| !bare(d)).cloned().collect();
     let again: Vec<_> = again.into_iter().filter(|d| !bare(d)).collect();
     if again == docs {
@@ -330,9 +329,8 @@ fn check_presentation(docs: &[forgo_lib_yaml::Doc]) -> Result<(), String> {
 }
 
 /// Untouched documents write back as their source text.
-fn check_source(text: &str, docs: &[forgo_lib_yaml::Doc]) -> Result<(), String> {
-    let written =
-        forgo_lib_yaml::Doc::to_stream_string(docs).map_err(|e| format!("emit failed: {e}"))?;
+fn check_source(text: &str, docs: &forgo_lib_yaml::Stream) -> Result<(), String> {
+    let written = docs.to_string();
     if written == text {
         return Ok(());
     }
@@ -342,9 +340,8 @@ fn check_source(text: &str, docs: &[forgo_lib_yaml::Doc]) -> Result<(), String> 
 }
 
 /// Emit `docs` and parse the output again; the content must be unchanged.
-fn check_roundtrip(text: &str, docs: &[forgo_lib_yaml::Doc]) -> Result<(), String> {
-    let emitted =
-        forgo_lib_yaml::Doc::to_stream_string(docs).map_err(|e| format!("emit failed: {e}"))?;
+fn check_roundtrip(text: &str, docs: &forgo_lib_yaml::Stream) -> Result<(), String> {
+    let emitted = docs.to_string();
     let original = normalize::normalized_events(text).map_err(|e| format!("input: {e}"))?;
     let again = normalize::normalized_events(&emitted)
         .map_err(|e| format!("emitted output doesn't parse ({e}): {emitted:?}"))?;

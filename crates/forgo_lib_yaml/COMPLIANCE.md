@@ -118,7 +118,7 @@ Each choice is pinned by a test in `tests/yaml_spec_gaps.rs`.
 - **`%YAML` versions.** `1.x` is accepted; `2.0` and later are rejected
   (§6.8.1).
 - **Duplicate keys.** Kept in order; lookups and path edits use the last
-  one. `Doc::check_unique_keys()` enforces uniqueness (§3.2.1.1) on
+  one. `Document::check_unique_keys()` enforces uniqueness (§3.2.1.1) on
   request, comparing keys by value, so `a` and `"a"` collide, as do `1`
   and `0x1`.
 - **Aliases.** An alias to an undefined or later anchor is an error when

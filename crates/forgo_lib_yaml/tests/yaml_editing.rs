@@ -15,14 +15,14 @@
 //!   key's text changes;
 //! - `empty`: a nested block collection loses all its entries: it is
 //!   written `[]` or `{}` in its place, and the strict writer
-//!   ([`Doc::to_stream_string_preserving`]) accepts the edit.
+//!   ([`Stream::to_string_preserving`]) accepts the edit.
 //!
 //! Every output must also read back as the edited documents. Inputs: the
 //! files in `tests/editing/` (also with CRLF line breaks, and without a
 //! final line break), and every valid case of the official suite when its
 //! data is present.
 
-use forgo_lib_yaml::{Doc, Elem, MapKey, Node, Scalar, Style};
+use forgo_lib_yaml::{Document, Elem, ErrorKind, MapKey, Node, Scalar, Stream, Style};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug)]
@@ -35,7 +35,7 @@ enum Step {
 
 fn get<'a>(mut e: &'a Elem, path: &[Step]) -> &'a Elem {
     for s in path {
-        e = match (s, &e.node) {
+        e = match (s, &e.node()) {
             (Step::Value(i), Node::Map(m)) => &m[*i].1,
             (Step::Item(i), Node::Seq(v)) => &v[*i],
             _ => unreachable!("path follows the tree"),
@@ -46,7 +46,7 @@ fn get<'a>(mut e: &'a Elem, path: &[Step]) -> &'a Elem {
 
 fn get_mut<'a>(mut e: &'a mut Elem, path: &[Step]) -> &'a mut Elem {
     for s in path {
-        e = match (s, &mut e.node) {
+        e = match (s, e.node_mut()) {
             (Step::Value(i), Node::Map(m)) => &mut m[*i].1,
             (Step::Item(i), Node::Seq(v)) => &mut v[*i],
             _ => unreachable!("path follows the tree"),
@@ -56,12 +56,12 @@ fn get_mut<'a>(mut e: &'a mut Elem, path: &[Step]) -> &'a mut Elem {
 }
 
 fn block(e: &Elem) -> bool {
-    let non_empty = match &e.node {
+    let non_empty = match &e.node() {
         Node::Map(m) => !m.is_empty(),
         Node::Seq(s) => !s.is_empty(),
         _ => false,
     };
-    non_empty && e.meta.style != Some(Style::Flow)
+    non_empty && e.meta().style() != Some(Style::Flow)
 }
 
 /// Paths of the block collections reachable through block collections.
@@ -70,7 +70,7 @@ fn collections(e: &Elem, path: &mut Vec<Step>, out: &mut Vec<Vec<Step>>) {
         return;
     }
     out.push(path.clone());
-    let children: Vec<(Step, &Elem)> = match &e.node {
+    let children: Vec<(Step, &Elem)> = match &e.node() {
         Node::Map(m) => m
             .iter()
             .enumerate()
@@ -93,7 +93,7 @@ fn collections(e: &Elem, path: &mut Vec<Step>, out: &mut Vec<Vec<Step>>) {
 /// Paths of the scalars at `e` (itself, or inside it through flow
 /// collections; block collections have their own turn).
 fn scalar_paths(e: &Elem, path: &mut Vec<Step>, out: &mut Vec<Vec<Step>>) {
-    match &e.node {
+    match &e.node() {
         Node::Scalar(_) => out.push(path.clone()),
         Node::Map(m) if !block(e) => {
             for (i, (_, v)) in m.iter().enumerate() {
@@ -114,7 +114,7 @@ fn scalar_paths(e: &Elem, path: &mut Vec<Step>, out: &mut Vec<Vec<Step>>) {
 }
 
 fn children(e: &Elem) -> Vec<&Elem> {
-    match &e.node {
+    match &e.node() {
         Node::Map(m) => m.iter().map(|(_, v)| v).collect(),
         Node::Seq(s) => s.iter().collect(),
         _ => Vec::new(),
@@ -135,17 +135,17 @@ fn line_start(text: &str, pos: usize) -> usize {
 
 /// The node's source range, if it has text.
 fn range(e: &Elem) -> Option<std::ops::Range<usize>> {
-    e.meta.span.range().filter(|r| r.end > r.start)
+    e.span().filter(|r| r.end > r.start)
 }
 
 /// Ends in a `|+` or `>+` block scalar (whose trailing blank lines are
 /// content, so they belong to it).
 fn ends_with_keep(e: &Elem) -> bool {
-    match &e.node {
+    match &e.node() {
         Node::Map(m) if block(e) => m.last().is_some_and(|(_, v)| ends_with_keep(v)),
         Node::Seq(s) if block(e) => s.last().is_some_and(ends_with_keep),
         _ => matches!(
-            e.meta.style,
+            e.meta().style(),
             Some(Style::Literal(h) | Style::Folded(h)) if h.chomping == forgo_lib_yaml::Chomping::Keep
         ),
     }
@@ -153,8 +153,8 @@ fn ends_with_keep(e: &Elem) -> bool {
 
 /// Removing an anchor would leave its aliases dangling.
 fn has_anchor(e: &Elem) -> bool {
-    e.meta.anchor.is_some()
-        || match &e.node {
+    e.meta().anchor().is_some()
+        || match &e.node() {
             Node::Map(m) => m
                 .iter()
                 .any(|(k, v)| has_anchor(v) || matches!(k, MapKey::Complex(k) if has_anchor(k))),
@@ -165,7 +165,7 @@ fn has_anchor(e: &Elem) -> bool {
 
 struct Run<'a> {
     name: &'a str,
-    docs: Vec<Doc>,
+    docs: Stream,
     edits: usize,
     failures: Vec<String>,
 }
@@ -179,21 +179,12 @@ impl Run<'_> {
         d: usize,
         path: &[Step],
         expected: String,
-        edit: impl FnOnce(&mut Doc),
+        edit: impl FnOnce(&mut Document),
     ) {
         self.edits += 1;
         let mut docs = self.docs.clone();
         edit(&mut docs[d]);
-        let out = match Doc::to_stream_string(&docs) {
-            Ok(o) => o,
-            Err(e) => {
-                self.failures.push(format!(
-                    "{} {kind} doc {d} {path:?}: emit failed: {e}",
-                    self.name
-                ));
-                return;
-            }
-        };
+        let out = docs.to_string();
         if out != expected {
             self.failures.push(format!(
                 "{} {kind} doc {d} {path:?}:\n  expected {expected:?}\n  got      {out:?}",
@@ -201,7 +192,7 @@ impl Run<'_> {
             ));
             return;
         }
-        match Doc::from_stream(&out) {
+        match Stream::parse(&out) {
             Ok(back) if back == docs => {}
             Ok(_) => self.failures.push(format!(
                 "{} {kind} doc {d} {path:?}: reads back differently",
@@ -218,29 +209,29 @@ impl Run<'_> {
 /// Give the scalar at `path` a new value: only its text may change.
 fn replace(run: &mut Run, text: &str, d: usize, path: Vec<Step>) {
     let v = get(run.docs[d].root(), &path);
-    let (Node::Scalar(_), Some(r)) = (&v.node, range(v)) else {
+    let (Node::Scalar(_), Some(r)) = (&v.node(), range(v)) else {
         return;
     };
-    let quoted = match v.meta.style {
+    let quoted = match v.meta().style() {
         Some(Style::Plain) => "edited",
         Some(Style::SingleQuoted) => "'edited'",
         Some(Style::DoubleQuoted) => "\"edited\"",
         _ => return,
     };
-    if v.meta.anchor.is_some() || v.meta.tag.is_some() {
+    if v.meta().anchor().is_some() || v.meta().tag().is_some() {
         return;
     }
     let expected = format!("{}{quoted}{}", &text[..r.start], &text[r.end..]);
     let p = path.clone();
     run.check("replace", d, &path, expected, move |doc| {
         let e = get_mut(doc.root_mut(), &p);
-        e.node = Node::Scalar(Scalar::Str("edited".into()));
-        e.meta.spelling = None;
+        *e.node_mut() = Node::Scalar(Scalar::Str("edited".into()));
+        e.meta_mut().set_spelling(None);
     });
 }
 
 fn edit_all(name: &str, text: &str) -> (usize, Vec<String>) {
-    let docs = match Doc::from_stream(text) {
+    let docs = match Stream::parse(text) {
         Ok(d) => d,
         Err(_) => return (0, Vec::new()),
     };
@@ -254,7 +245,7 @@ fn edit_all(name: &str, text: &str) -> (usize, Vec<String>) {
     for d in 0..run.docs.len() {
         // A flow root (a JSON-style document): its scalars, at any depth.
         let root = run.docs[d].root();
-        if !block(root) && !matches!(root.node, Node::Scalar(_)) {
+        if !block(root) && !matches!(root.node(), Node::Scalar(_)) {
             let mut targets = Vec::new();
             scalar_paths(root, &mut Vec::new(), &mut targets);
             for path in targets {
@@ -266,7 +257,7 @@ fn edit_all(name: &str, text: &str) -> (usize, Vec<String>) {
         for cpath in paths {
             let c = get(run.docs[d].root(), &cpath).clone();
             let kids = children(&c);
-            let step = |i: usize| match c.node {
+            let step = |i: usize| match c.node() {
                 Node::Map(_) => Step::Value(i),
                 _ => Step::Item(i),
             };
@@ -292,36 +283,32 @@ fn edit_all(name: &str, text: &str) -> (usize, Vec<String>) {
                 if ends_with_keep(prev) || ends_with_keep(cur) || has_anchor(cur) {
                     continue;
                 }
-                if let Node::Map(m) = &c.node
-                    && matches!(&m[i].0, MapKey::Complex(k) if k.meta.span.range().is_some_and(|r| r.start < a.end))
+                if let Node::Map(m) = &c.node()
+                    && matches!(&m[i].0, MapKey::Complex(k) if k.span().is_some_and(|r| r.start < a.end))
                 {
                     continue;
                 }
                 let (a, b) = (line_end_after(text, a.end), line_end_after(text, b.end));
                 let expected = format!("{}{}", &text[..a], &text[b..]);
                 let p = cpath.clone();
-                run.check(
-                    "delete",
-                    d,
-                    &cpath,
-                    expected,
-                    move |doc| match &mut get_mut(doc.root_mut(), &p).node {
-                        Node::Map(m) => drop(m.remove(i)),
+                run.check("delete", d, &cpath, expected, move |doc| {
+                    match get_mut(doc.root_mut(), &p).node_mut() {
+                        Node::Map(m) => drop(m.remove_at(i)),
                         Node::Seq(s) => drop(s.remove(i)),
                         _ => unreachable!(),
-                    },
-                );
+                    }
+                });
             }
 
             // append
             let last = kids[kids.len() - 1];
-            if let (Some(r), Some(cr)) = (range(last), c.meta.span.range())
-                && c.meta.anchor.is_none()
-                && c.meta.tag.is_none()
+            if let (Some(r), Some(cr)) = (range(last), c.span())
+                && c.meta().anchor().is_none()
+                && c.meta().tag().is_none()
                 && !ends_with_keep(last)
             {
                 let col = cr.start - line_start(text, cr.start);
-                let line = match c.node {
+                let line = match c.node() {
                     Node::Map(_) => format!("{}added: value{nl}", " ".repeat(col)),
                     _ => format!("{}- added{nl}", " ".repeat(col)),
                 };
@@ -332,24 +319,20 @@ fn edit_all(name: &str, text: &str) -> (usize, Vec<String>) {
                     format!("{}{line}{}", &text[..at], &text[at..])
                 };
                 let p = cpath.clone();
-                run.check(
-                    "append",
-                    d,
-                    &cpath,
-                    expected,
-                    move |doc| match &mut get_mut(doc.root_mut(), &p).node {
-                        Node::Map(m) => m.push((
+                run.check("append", d, &cpath, expected, move |doc| {
+                    match get_mut(doc.root_mut(), &p).node_mut() {
+                        Node::Map(m) => m.push(
                             MapKey::from("added"),
                             Elem::string("value").with_style(Style::Plain),
-                        )),
+                        ),
                         Node::Seq(s) => s.push(Elem::string("added").with_style(Style::Plain)),
                         _ => unreachable!(),
-                    },
-                );
+                    }
+                });
             }
 
             // rename
-            if let Node::Map(m) = &c.node {
+            if let Node::Map(m) = &c.node() {
                 for (i, (k, v)) in m.iter().enumerate() {
                     let (MapKey::Str(k), Some(r)) = (k, range(v)) else {
                         continue;
@@ -375,7 +358,7 @@ fn edit_all(name: &str, text: &str) -> (usize, Vec<String>) {
                         format!("{}renamed{}", &text[..key_end - k.len()], &text[key_end..]);
                     let p = cpath.clone();
                     run.check("rename", d, &cpath, expected, move |doc| {
-                        if let Node::Map(m) = &mut get_mut(doc.root_mut(), &p).node {
+                        if let Node::Map(m) = get_mut(doc.root_mut(), &p).node_mut() {
                             m[i].0 = MapKey::from("renamed");
                         }
                     });
@@ -468,7 +451,7 @@ fn edits_change_only_the_edited_entry() {
 fn emptying_a_nested_collection_keeps_the_layout() {
     let (mut total, mut failures) = (0, Vec::new());
     for (name, text) in &inputs() {
-        let Ok(docs) = Doc::from_stream(text) else {
+        let Ok(docs) = Stream::parse(text) else {
             continue;
         };
         for d in 0..docs.len() {
@@ -483,20 +466,22 @@ fn emptying_a_nested_collection_keeps_the_layout() {
                 }
                 total += 1;
                 let mut edited = docs.clone();
-                match &mut get_mut(edited[d].root_mut(), &path).node {
+                match get_mut(edited[d].root_mut(), &path).node_mut() {
                     Node::Map(m) => m.clear(),
                     Node::Seq(s) => s.clear(),
                     _ => unreachable!(),
                 }
-                let out = match Doc::to_stream_string_preserving(&edited) {
+                let out = match edited.to_string_preserving() {
                     Ok(out) => out,
                     Err(e) => {
                         failures.push(format!("{name} doc {d} {path:?}: {e}"));
                         continue;
                     }
                 };
-                get_mut(edited[d].root_mut(), &path).meta.style = Some(Style::Flow);
-                match Doc::from_stream(&out) {
+                get_mut(edited[d].root_mut(), &path)
+                    .meta_mut()
+                    .set_style(Some(Style::Flow));
+                match Stream::parse(&out) {
                     Ok(back) if back == edited => {}
                     _ => failures.push(format!("{name} doc {d} {path:?}: reads back differently")),
                 }
@@ -520,8 +505,8 @@ fn emptying_a_nested_collection_keeps_the_layout() {
 #[test]
 fn an_emptied_collection_is_written_in_its_place() {
     fn empty(text: &str, path: &[Step]) -> String {
-        let mut doc = Doc::from_str(text).unwrap();
-        match &mut get_mut(doc.root_mut(), path).node {
+        let mut doc = Document::parse(text).unwrap();
+        match get_mut(doc.root_mut(), path).node_mut() {
             Node::Map(m) => m.clear(),
             Node::Seq(s) => s.clear(),
             _ => unreachable!(),
@@ -582,17 +567,17 @@ fn an_emptied_collection_is_written_in_its_place() {
         assert_eq!(empty(text, path), *expected, "{text:?}");
     }
     // An emptied root collection can't keep the layout around it.
-    let mut doc = Doc::from_str("- x\n").unwrap();
-    if let Node::Seq(s) = &mut doc.root_mut().node {
+    let mut doc = Document::parse("- x\n").unwrap();
+    if let Node::Seq(s) = doc.root_mut().node_mut() {
         s.clear();
     }
     assert!(doc.to_string_preserving().is_err());
-    assert_eq!(doc.to_string().unwrap(), "[]\n");
+    assert_eq!(doc.to_string(), "[]\n");
 }
 
 #[test]
-fn edit_file_in_place_keeps_every_document() {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("edit_file_in_place.yaml");
+fn edit_stream_in_place_keeps_every_document() {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("edit_stream_in_place.yaml");
     let text = "\
 # Dependencies of each service.
 deps: [b, a]   # unsorted
@@ -603,9 +588,11 @@ deps:
 - y
 ";
     std::fs::write(&path, text).unwrap();
-    let wrote = forgo_lib_yaml::edit_file_in_place(&path, &["deps".into()], |seq| {
-        seq.push(Elem::string("c"));
-        true
+    let wrote = forgo_lib_yaml::edit_stream_in_place(&path, |stream| {
+        for doc in stream.iter_mut() {
+            doc.edit_string_set("deps", |names| names.push("c".into()))?;
+        }
+        Ok(())
     })
     .unwrap();
     assert!(wrote);
@@ -624,4 +611,75 @@ deps:
 - z    # last
 "
     );
+    // Nothing to change: the file isn't written.
+    let before = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let wrote = forgo_lib_yaml::edit_stream_in_place(&path, |stream| {
+        stream[0].edit_string_set("deps", |names| names.push("a".into()))?;
+        Ok(())
+    })
+    .unwrap();
+    assert!(!wrote);
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        before
+    );
+}
+
+#[test]
+fn edit_file_in_place_refuses_a_stream_and_leaves_files_alone_on_errors() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    // A file of two documents: editing it as one would lose the second.
+    let path = dir.join("edit_file_in_place_stream.yaml");
+    let text = "a: 1\n---\nb: 2\n";
+    std::fs::write(&path, text).unwrap();
+    let err = forgo_lib_yaml::edit_file_in_place(&path, |doc| doc.set("a", 2)).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::MultipleDocuments);
+    assert_eq!(err.file(), Some(path.as_path()));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+
+    // The edit fails: nothing is written, and the error names the file.
+    let path = dir.join("edit_file_in_place_error.yaml");
+    let text = "name: web   # the service\nports: [80]\n";
+    std::fs::write(&path, text).unwrap();
+    let err = forgo_lib_yaml::edit_file_in_place(&path, |doc| {
+        doc.set("name", "api")?;
+        doc.set("ports.http", 8080)
+    })
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Type);
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "{}: `ports`: expected a mapping (for the key `http`), found a sequence",
+            path.display()
+        )
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+
+    // A good edit: only the value changes, and no temporary file is left.
+    let wrote = forgo_lib_yaml::edit_file_in_place(&path, |doc| doc.set("name", "api")).unwrap();
+    assert!(wrote);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "name: api   # the service\nports: [80]\n"
+    );
+    let leftovers: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn edit_file_in_place_keeps_the_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("edit_file_in_place_mode.yaml");
+    std::fs::write(&path, "a: 1\n").unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(forgo_lib_yaml::edit_file_in_place(&path, |doc| doc.set("a", 2)).unwrap());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "a: 2\n");
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o640);
 }

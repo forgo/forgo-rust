@@ -7,7 +7,7 @@
 //! 4. Wide collections: large sequences/mappings should work
 //! 5. Structural invariants: parsed AST should always be valid
 
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::Document;
 
 /// Deterministic pseudo-random generator (xorshift64*)
 struct Rng(u64);
@@ -43,19 +43,12 @@ impl Rng {
 // Semantic Equality (uses PartialEq but checks emitted form)
 // =============================================================================
 
-fn docs_semantically_equal(d1: &Doc, d2: &Doc) -> bool {
+fn docs_semantically_equal(d1: &Document, d2: &Document) -> bool {
     // For semantic comparison, we emit both and compare the result
     // This handles cases where metadata (prefer_quoted, etc.) differs
     // but the semantic content is the same
-    let emit1 = match d1.to_string() {
-        Ok(s) => s,
-        Err(_) => return false,
-    };
-
-    let emit2 = match d2.to_string() {
-        Ok(s) => s,
-        Err(_) => return false,
-    };
+    let emit1 = d1.to_string();
+    let emit2 = d2.to_string();
 
     // Normalize whitespace differences (trailing vs no trailing newline, empty vs "")
     normalize_yaml(&emit1) == normalize_yaml(&emit2)
@@ -312,21 +305,16 @@ fn prop_roundtrip_parse_emit_parse() {
         let yaml = gen_yaml_doc(&mut rng, 4, 6);
 
         // First parse
-        let doc1 = match Doc::from_str(&yaml) {
+        let doc1 = match Document::parse(&yaml) {
             Ok(d) => d,
             Err(_) => continue, // Skip invalid generated YAML
         };
 
         // Emit
-        let emitted = match doc1.to_string() {
-            Ok(s) => s,
-            Err(_) => {
-                panic!("Emit failed for valid doc (seed={seed}):\n{yaml}");
-            }
-        };
+        let emitted = doc1.to_string();
 
         // Second parse
-        let doc2 = match Doc::from_str(&emitted) {
+        let doc2 = match Document::parse(&emitted) {
             Ok(d) => d,
             Err(e) => {
                 panic!(
@@ -356,22 +344,19 @@ fn prop_emit_parse_stability() {
         let mut rng = Rng::new(seed + 1);
         let yaml = gen_yaml_doc(&mut rng, 4, 6);
 
-        let doc1 = match Doc::from_str(&yaml) {
+        let doc1 = match Document::parse(&yaml) {
             Ok(d) => d,
             Err(_) => continue,
         };
 
-        let emit1 = match doc1.to_string() {
-            Ok(s) => s,
-            Err(_) => continue,
-        };
+        let emit1 = doc1.to_string();
 
-        let doc2 = Doc::from_str(&emit1).expect("emit1 should parse");
-        let emit2 = doc2.to_string().expect("doc2 should emit");
+        let doc2 = Document::parse(&emit1).expect("emit1 should parse");
+        let emit2 = doc2.to_string();
 
         // Check semantic stability rather than string identity
         // (empty string representation may vary: "" vs omitted)
-        let doc3 = Doc::from_str(&emit2).expect("emit2 should parse");
+        let doc3 = Document::parse(&emit2).expect("emit2 should parse");
 
         if !docs_semantically_equal(&doc2, &doc3) {
             panic!(
@@ -393,7 +378,7 @@ fn prop_deep_nesting() {
         let yaml = gen_yaml_doc(&mut rng, depth, 3);
 
         // Should not panic
-        let _ = Doc::from_str(&yaml);
+        let _ = Document::parse(&yaml);
     }
 }
 
@@ -408,7 +393,7 @@ fn prop_wide_collections() {
         let width = rng.gen_range(50, MAX_WIDTH);
         let yaml = gen_yaml_doc(&mut rng, 2, width);
 
-        let doc = match Doc::from_str(&yaml) {
+        let doc = match Document::parse(&yaml) {
             Ok(d) => d,
             Err(_) => continue,
         };
@@ -430,18 +415,15 @@ fn prop_unicode_scalars() {
         // Build a simple YAML doc with Unicode value
         let yaml = format!("value: {unicode_str}\n");
 
-        let doc = match Doc::from_str(&yaml) {
+        let doc = match Document::parse(&yaml) {
             Ok(d) => d,
             Err(_) => continue, // Skip if Unicode is problematic
         };
 
-        let emitted = match doc.to_string() {
-            Ok(s) => s,
-            Err(_) => continue,
-        };
+        let emitted = doc.to_string();
 
         // Re-parse should work
-        let _ = Doc::from_str(&emitted);
+        let _ = Document::parse(&emitted);
     }
 }
 
@@ -460,14 +442,14 @@ fn prop_empty_collections() {
     ];
 
     for yaml in empty_cases {
-        let doc = Doc::from_str(yaml).expect("should parse empty collection");
-        let emitted = doc.to_string().expect("should emit");
-        let doc2 = Doc::from_str(&emitted).expect("should re-parse");
-        let emitted2 = doc2.to_string().expect("should re-emit");
+        let doc = Document::parse(yaml).expect("should parse empty collection");
+        let emitted = doc.to_string();
+        let doc2 = Document::parse(&emitted).expect("should re-parse");
+        let emitted2 = doc2.to_string();
 
         // After one round-trip, subsequent emissions should stabilize
-        let doc3 = Doc::from_str(&emitted2).expect("should parse again");
-        let emitted3 = doc3.to_string().expect("should emit again");
+        let doc3 = Document::parse(&emitted2).expect("should parse again");
+        let emitted3 = doc3.to_string();
 
         assert_eq!(
             emitted2, emitted3,
@@ -500,7 +482,7 @@ fn prop_mixed_flow_block() {
             )
         };
 
-        let doc = match Doc::from_str(&yaml) {
+        let doc = match Document::parse(&yaml) {
             Ok(d) => d,
             Err(_) => continue,
         };
@@ -520,18 +502,15 @@ fn prop_scalar_types() {
 
         let yaml = format!("value: {scalar}\n");
 
-        let doc = match Doc::from_str(&yaml) {
+        let doc = match Document::parse(&yaml) {
             Ok(d) => d,
             Err(_) => continue,
         };
 
-        let emitted = match doc.to_string() {
-            Ok(s) => s,
-            Err(_) => continue,
-        };
+        let emitted = doc.to_string();
 
         // Should re-parse
-        let doc2 = Doc::from_str(&emitted).expect("scalar round-trip parse");
+        let doc2 = Document::parse(&emitted).expect("scalar round-trip parse");
 
         // AST should be semantically equal
         if !docs_semantically_equal(&doc, &doc2) {
@@ -557,7 +536,7 @@ fn prop_no_crash_random_input() {
         // Try to parse random bytes as UTF-8
         if let Ok(random_str) = String::from_utf8(random_bytes) {
             // Should not panic
-            let _ = Doc::from_str(&random_str);
+            let _ = Document::parse(&random_str);
         }
     }
 }
@@ -571,14 +550,14 @@ fn prop_deterministic_emit() {
         let mut rng = Rng::new(seed + 1);
         let yaml = gen_yaml_doc(&mut rng, 4, 6);
 
-        let doc = match Doc::from_str(&yaml) {
+        let doc = match Document::parse(&yaml) {
             Ok(d) => d,
             Err(_) => continue,
         };
 
-        let emit1 = doc.to_string().expect("first emit");
-        let emit2 = doc.to_string().expect("second emit");
-        let emit3 = doc.to_string().expect("third emit");
+        let emit1 = doc.to_string();
+        let emit2 = doc.to_string();
+        let emit3 = doc.to_string();
 
         assert_eq!(emit1, emit2, "emit not deterministic (1 vs 2)");
         assert_eq!(emit2, emit3, "emit not deterministic (2 vs 3)");
@@ -606,9 +585,9 @@ fn prop_structure_preservation() {
                 .collect::<String>()
         );
 
-        let doc = Doc::from_str(&yaml).expect("should parse sequence");
-        let emitted = doc.to_string().expect("should emit");
-        let doc2 = Doc::from_str(&emitted).expect("should re-parse");
+        let doc = Document::parse(&yaml).expect("should parse sequence");
+        let emitted = doc.to_string();
+        let doc2 = Document::parse(&emitted).expect("should re-parse");
 
         // Structure should be preserved (semantically)
         if !docs_semantically_equal(&doc, &doc2) {

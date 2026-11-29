@@ -29,8 +29,8 @@ fn sync_report() {
     #[allow(unused_imports)]
     use forgo_bench_harness::sample::{IsSync, NotSync};
     println!(
-        "forgo_lib_yaml Doc: {}",
-        IsSync::<forgo_lib_yaml::Doc>::SYNC
+        "forgo_lib_yaml Document: {}",
+        IsSync::<forgo_lib_yaml::Document>::SYNC
     );
     println!("serde_yaml Value: {}", IsSync::<serde_yaml::Value>::SYNC);
     println!("yaml-rust2 Yaml: {}", IsSync::<yaml_rust2::Yaml>::SYNC);
@@ -267,7 +267,7 @@ impl Sum {
 
 fn walk_forgo(e: &forgo_lib_yaml::Elem, s: &mut Sum) {
     use forgo_lib_yaml::{MapKey, Node, Scalar};
-    match &e.node {
+    match e.node() {
         Node::Scalar(Scalar::Str(x)) => s.str(x),
         Node::Scalar(Scalar::Num { text }) => s.str(text),
         Node::Scalar(Scalar::Bool(b)) => s.add(u64::from(*b)),
@@ -325,11 +325,11 @@ pub const SHARED: &[&str] = &["forgo_lib_yaml", "serde_yaml", "yaml-rust2"];
 fn shared(lib: &str, text: &str, threads: usize, t: &Timing) -> Result<f64, String> {
     match lib {
         "forgo_lib_yaml" => {
-            let docs = forgo_lib_yaml::Doc::from_stream(text).map_err(|e| e.to_string())?;
+            let docs = forgo_lib_yaml::Stream::parse(text).map_err(|e| e.to_string())?;
             Ok(sample::shared(
                 threads,
                 &docs,
-                |docs: &Vec<forgo_lib_yaml::Doc>| {
+                |docs: &forgo_lib_yaml::Stream| {
                     let mut sum = Sum::default();
                     docs.iter().for_each(|d| walk_forgo(d.root(), &mut sum));
                     sum.0

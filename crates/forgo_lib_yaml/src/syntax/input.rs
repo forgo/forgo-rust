@@ -5,7 +5,7 @@
 //! character. A byte order mark is kept in the decoded text; the scanner
 //! accepts it at the start of the stream and before each document.
 
-use crate::ast::Error;
+use crate::error::Error;
 use std::borrow::Cow;
 
 /// The character encoding of a YAML byte stream.
@@ -37,7 +37,7 @@ pub fn detect_encoding(bytes: &[u8]) -> Encoding {
 fn position_error(decoded: &str, msg: String) -> Error {
     let line = decoded.matches('\n').count() + 1;
     let col = decoded.rsplit('\n').next().map_or(0, |l| l.chars().count()) + 1;
-    Error::Syntax { line, col, msg }
+    Error::at_line(crate::ErrorKind::Encoding, line, col, msg)
 }
 
 /// Decode a YAML byte stream to text. UTF-8 input is borrowed.
@@ -55,11 +55,12 @@ pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, Error> {
         },
         enc @ (Encoding::Utf16Le | Encoding::Utf16Be) => {
             if !bytes.len().is_multiple_of(2) {
-                return Err(Error::Syntax {
-                    line: 1,
-                    col: 1,
-                    msg: "UTF-16 input has an odd number of bytes".into(),
-                });
+                return Err(Error::at_line(
+                    crate::ErrorKind::Encoding,
+                    1,
+                    1,
+                    "UTF-16 input has an odd number of bytes",
+                ));
             }
             let units = bytes.as_chunks::<2>().0.iter().map(|&p| match enc {
                 Encoding::Utf16Le => u16::from_le_bytes(p),
@@ -81,11 +82,12 @@ pub fn decode(bytes: &[u8]) -> Result<Cow<'_, str>, Error> {
         }
         enc @ (Encoding::Utf32Le | Encoding::Utf32Be) => {
             if !bytes.len().is_multiple_of(4) {
-                return Err(Error::Syntax {
-                    line: 1,
-                    col: 1,
-                    msg: "UTF-32 input length is not a multiple of 4".into(),
-                });
+                return Err(Error::at_line(
+                    crate::ErrorKind::Encoding,
+                    1,
+                    1,
+                    "UTF-32 input length is not a multiple of 4",
+                ));
             }
             let mut out = String::with_capacity(bytes.len() / 4);
             for (i, &q) in bytes.as_chunks::<4>().0.iter().enumerate() {

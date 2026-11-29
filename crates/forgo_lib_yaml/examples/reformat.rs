@@ -24,11 +24,11 @@ fn main() {
             s
         }
     };
-    let written = forgo_lib_yaml::Doc::from_stream(&text).and_then(|mut docs| {
-        for d in &mut docs {
-            d.reformat();
+    let written = forgo_lib_yaml::Stream::parse(&text).map(|mut stream| {
+        for doc in stream.iter_mut() {
+            doc.reformat();
         }
-        forgo_lib_yaml::Doc::to_stream_string(&docs)
+        stream.to_string()
     });
     match written {
         Ok(out) => print!("{out}"),

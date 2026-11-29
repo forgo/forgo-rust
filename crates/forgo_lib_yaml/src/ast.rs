@@ -4,88 +4,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use crate::emitter::Emitter;
+use crate::error::{Error, ErrorKind};
 pub use crate::syntax::{BlockHeader, Chomping};
-
-/// One step of a path (see [`IntoPath`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Seg {
-    /// The mapping entry with this key (the last one if the key repeats).
-    Key(String),
-    /// `*`: every entry (see each `Doc::visit_*` method for sequences).
-    Wildcard,
-}
-
-impl From<&str> for Seg {
-    fn from(s: &str) -> Self {
-        if s == "*" {
-            Seg::Wildcard
-        } else {
-            Seg::Key(s.to_string())
-        }
-    }
-}
-
-/// A path into a document: `&["jobs", "*", "steps"]`, a `Vec<&str>`, or
-/// [`Seg`]s. The string `"*"` is [`Seg::Wildcard`].
-///
-/// # Examples
-///
-/// ```
-/// use forgo_lib_yaml::{Doc, Elem};
-///
-/// # let mut doc = Doc::from_str("jobs:\n  build:\n    steps: []").unwrap();
-/// // All of these work:
-/// doc.visit_sequences_mut(&["jobs", "build", "steps"], |s| { s.len(); false });
-/// doc.visit_sequences_mut(&["jobs", "*", "steps"], |s| { s.len(); false });
-/// # let path = vec!["jobs", "build", "steps"];
-/// doc.visit_sequences_mut(&path[..], |s| { s.len(); false });
-/// ```
-pub trait IntoPath {
-    /// The path's segments.
-    fn into_path(self) -> Vec<Seg>;
-}
-
-// Support &[Seg] directly
-impl IntoPath for &[Seg] {
-    fn into_path(self) -> Vec<Seg> {
-        self.to_vec()
-    }
-}
-
-// Support &[Seg; N] - array literals of Seg
-impl<const N: usize> IntoPath for &[Seg; N] {
-    fn into_path(self) -> Vec<Seg> {
-        self.to_vec()
-    }
-}
-
-// Support Vec<Seg>
-impl IntoPath for Vec<Seg> {
-    fn into_path(self) -> Vec<Seg> {
-        self
-    }
-}
-
-// Support &[&str; N] - array literals like &["jobs", "*", "steps"]
-impl<const N: usize> IntoPath for &[&str; N] {
-    fn into_path(self) -> Vec<Seg> {
-        self.iter().map(|&s| Seg::from(s)).collect()
-    }
-}
-
-// Support &[&str] - slices from Vec<&str>
-impl IntoPath for &[&str] {
-    fn into_path(self) -> Vec<Seg> {
-        self.iter().map(|&s| Seg::from(s)).collect()
-    }
-}
-
-// Support Vec<&str>
-impl IntoPath for Vec<&str> {
-    fn into_path(self) -> Vec<Seg> {
-        self.iter().map(|&s| Seg::from(s)).collect()
-    }
-}
 
 /// A scalar value. Plain scalars are typed by the YAML 1.2 core schema;
 /// quoted and block scalars are always strings, and tags such as `!!str`
@@ -181,18 +101,17 @@ impl Scalar {
             _ => None,
         }
     }
+}
 
-    /// The value as text: a string itself, `true`/`false`, a number as
+impl fmt::Display for Scalar {
+    /// The value as text: a string itself, `true` or `false`, a number as
     /// written, or `null`.
-    // Public API predating `Display`; kept for compatibility.
-    #[allow(clippy::inherent_to_string)]
-    pub fn to_string(&self) -> String {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Scalar::Str(s) => s.clone(),
-            Scalar::Bool(true) => "true".into(),
-            Scalar::Bool(false) => "false".into(),
-            Scalar::Num { text } => text.clone(),
-            Scalar::Null => "null".into(),
+            Scalar::Str(s) => f.write_str(s),
+            Scalar::Bool(b) => write!(f, "{b}"),
+            Scalar::Num { text } => f.write_str(text),
+            Scalar::Null => f.write_str("null"),
         }
     }
 }
@@ -217,11 +136,9 @@ pub enum Style {
     Flow,
 }
 
-/// The byte range a parsed node had in its source (the input string).
-/// Always equal to any other `SourceSpan`, so documents compare by content
-/// and presentation, not by origin.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct SourceSpan(Option<(u32, u32)>);
+/// The byte range a parsed node had in its source.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SourceSpan(Option<(u32, u32)>);
 
 impl SourceSpan {
     pub(crate) fn from_span(span: crate::syntax::Span) -> Self {
@@ -241,14 +158,8 @@ impl SourceSpan {
     }
 
     /// The node's byte range in the source, if it was parsed.
-    pub fn range(&self) -> Option<std::ops::Range<usize>> {
+    pub(crate) fn range(&self) -> Option<std::ops::Range<usize>> {
         self.0.map(|(s, e)| s as usize..e as usize)
-    }
-}
-
-impl PartialEq for SourceSpan {
-    fn eq(&self, _: &Self) -> bool {
-        true
     }
 }
 
@@ -286,29 +197,101 @@ impl fmt::Debug for Origin {
     }
 }
 
-/// A node's presentation: comments, properties and style.
-#[derive(Clone, Debug, PartialEq, Default)]
+/// A node's presentation: its comments, anchor, tag and style.
+///
+/// Parsed nodes record theirs, and writing keeps them; nodes built in code
+/// start with none, and the emitter chooses. Two `Meta`s are equal when
+/// they present a node the same way: where the node was in its source
+/// doesn't count.
+#[derive(Clone, Debug, Default)]
 pub struct Meta {
-    /// Full-line comments above the node (or its mapping entry), without
-    /// `#`, trimmed.
-    pub leading_comments: Vec<String>,
-    /// The comment at the end of the node's line, without `#`, trimmed.
-    pub trailing_comment: Option<String>,
-    /// The anchor name, without `&`.
-    pub anchor: Option<String>,
-    /// The tag as written: `!local`, `!!str`, `!e!suffix` or `!<uri>`.
-    pub tag: Option<String>,
-    /// How the node was written. `None` (nodes built in code) lets the
-    /// emitter choose. The emitter honors a style when the value allows it.
-    pub style: Option<Style>,
-    /// The source text of a plain null or boolean (`~`, `Null`, `True`, or
-    /// empty) when it differs from the default `null`, `true` or `false`.
-    pub spelling: Option<String>,
-    /// Where the node was in the source (ignored by `==`).
-    pub span: SourceSpan,
+    pub(crate) leading_comments: Vec<String>,
+    pub(crate) trailing_comment: Option<String>,
+    pub(crate) anchor: Option<String>,
+    pub(crate) tag: Option<String>,
+    pub(crate) style: Option<Style>,
+    pub(crate) spelling: Option<String>,
+    pub(crate) span: SourceSpan,
+}
+
+impl PartialEq for Meta {
+    fn eq(&self, other: &Meta) -> bool {
+        self.leading_comments == other.leading_comments
+            && self.trailing_comment == other.trailing_comment
+            && self.anchor == other.anchor
+            && self.tag == other.tag
+            && self.style == other.style
+            && self.spelling == other.spelling
+    }
 }
 
 impl Meta {
+    /// The full-line comments above the node (or above its mapping entry),
+    /// one per line, without `#` and trimmed.
+    pub fn leading_comments(&self) -> &[String] {
+        &self.leading_comments
+    }
+
+    /// Set the comments above the node, one per line (without `#`).
+    pub fn set_leading_comments(&mut self, comments: Vec<String>) {
+        self.leading_comments = comments;
+    }
+
+    /// The comment at the end of the node's line, without `#` and trimmed.
+    pub fn trailing_comment(&self) -> Option<&str> {
+        self.trailing_comment.as_deref()
+    }
+
+    /// Set (or, with `None`, remove) the comment at the end of the node's
+    /// line (without `#`).
+    pub fn set_trailing_comment(&mut self, comment: Option<String>) {
+        self.trailing_comment = comment;
+    }
+
+    /// The anchor's name, without `&`.
+    pub fn anchor(&self) -> Option<&str> {
+        self.anchor.as_deref()
+    }
+
+    /// Set (or remove) the anchor (without `&`).
+    pub fn set_anchor(&mut self, anchor: Option<String>) {
+        self.anchor = anchor;
+    }
+
+    /// The tag as written: `!local`, `!!str`, `!e!suffix` or `!<uri>`.
+    pub fn tag(&self) -> Option<&str> {
+        self.tag.as_deref()
+    }
+
+    /// Set (or remove) the tag, written as it should appear (`!!str`).
+    pub fn set_tag(&mut self, tag: Option<String>) {
+        self.tag = tag;
+    }
+
+    /// How the node was written; `None` lets the emitter choose. The
+    /// emitter uses a style when the value allows it (a string with a line
+    /// break can't be plain, say).
+    pub fn style(&self) -> Option<Style> {
+        self.style
+    }
+
+    /// Set (or clear) the style.
+    pub fn set_style(&mut self, style: Option<Style>) {
+        self.style = style;
+    }
+
+    /// How a plain null or boolean was spelled (`~`, `Null`, `True`, or
+    /// empty), when not `null`, `true` or `false`; writing keeps it.
+    pub fn spelling(&self) -> Option<&str> {
+        self.spelling.as_deref()
+    }
+
+    /// Set (or clear) a null's or boolean's spelling. It must read back as
+    /// the same value (`~` for a null, `True` for `true`).
+    pub fn set_spelling(&mut self, spelling: Option<String>) {
+        self.spelling = spelling;
+    }
+
     /// Single- or double-quoted.
     pub fn is_quoted(&self) -> bool {
         matches!(self.style, Some(Style::SingleQuoted | Style::DoubleQuoted))
@@ -328,113 +311,581 @@ impl Meta {
     }
 }
 
-/// A node and its presentation.
+/// A node with its presentation: the value ([`Node`]) and its comments,
+/// anchor, tag and style ([`Meta`]).
+///
+/// Build one from a value (`Elem::from(3)`, `"text".into()`) or with the
+/// constructors, and add presentation with the `with_*` methods:
+///
+/// ```
+/// use forgo_lib_yaml::{Document, Elem};
+///
+/// let mut doc = Document::parse("name: web\n")?;
+/// doc.set("replicas", Elem::from(3).with_trailing_comment("scaled by CI"))?;
+/// assert_eq!(doc.to_string(), "name: web\nreplicas: 3 # scaled by CI\n");
+/// # Ok::<(), forgo_lib_yaml::Error>(())
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct Elem {
-    /// The value.
-    pub node: Node,
-    /// Comments, properties and style.
-    pub meta: Meta,
+    pub(crate) node: Node,
+    pub(crate) meta: Meta,
 }
-impl Elem {
-    // ========================================================================
-    // Constructors
-    // ========================================================================
 
+impl Elem {
     /// An element with no comments, properties or style.
-    pub fn new(node: Node) -> Self {
-        Self {
+    pub fn new(node: Node) -> Elem {
+        Elem {
             node,
             meta: Meta::default(),
         }
     }
 
     /// An empty mapping.
-    pub fn map() -> Self {
-        Self::new(Node::map())
+    pub fn map() -> Elem {
+        Elem::new(Node::map())
     }
 
     /// An empty sequence.
-    pub fn seq() -> Self {
-        Self::new(Node::seq())
+    pub fn seq() -> Elem {
+        Elem::new(Node::seq())
     }
 
     /// A string. The emitter quotes it only when it has to.
-    pub fn string(s: impl Into<String>) -> Self {
-        Self::new(Node::string(s))
+    pub fn string(s: impl Into<String>) -> Elem {
+        Elem::new(Node::string(s))
     }
 
-    /// A number, written as `n` displays.
-    pub fn number(n: impl ToString) -> Self {
-        Self::new(Node::number(n))
+    /// An integer ([`Node::int`]).
+    pub fn int(i: impl Into<i128>) -> Elem {
+        Elem::new(Node::int(i))
+    }
+
+    /// A float ([`Node::float`]).
+    pub fn float(f: f64) -> Elem {
+        Elem::new(Node::float(f))
     }
 
     /// A boolean.
-    pub fn boolean(b: bool) -> Self {
-        Self::new(Node::boolean(b))
+    pub fn boolean(b: bool) -> Elem {
+        Elem::new(Node::boolean(b))
     }
 
     /// A null.
-    pub fn null() -> Self {
-        Self::new(Node::null())
+    pub fn null() -> Elem {
+        Elem::new(Node::null())
     }
 
-    // ========================================================================
-    // Fluent Metadata Builders
-    // ========================================================================
-
-    /// With a comment at the end of its line.
-    pub fn with_comment(mut self, comment: impl Into<String>) -> Self {
+    /// With a comment at the end of its line (without `#`).
+    pub fn with_trailing_comment(mut self, comment: impl Into<String>) -> Elem {
         self.meta.trailing_comment = Some(comment.into());
         self
     }
 
-    /// With full-line comments above it.
-    pub fn with_leading_comments(mut self, comments: Vec<String>) -> Self {
-        self.meta.leading_comments = comments;
+    /// With one more full-line comment above it (without `#`).
+    pub fn with_leading_comment(mut self, comment: impl Into<String>) -> Elem {
+        self.meta.leading_comments.push(comment.into());
         self
     }
 
     /// With an anchor (`&name`), for aliases to refer to.
-    pub fn with_anchor(mut self, anchor: impl Into<String>) -> Self {
+    pub fn with_anchor(mut self, anchor: impl Into<String>) -> Elem {
         self.meta.anchor = Some(anchor.into());
         self
     }
 
-    /// Emit with block style: a literal block scalar for strings, block
-    /// layout for collections.
-    pub fn prefer_block(mut self) -> Self {
-        self.meta.style = Some(match self.node {
-            Node::Map(_) | Node::Seq(_) => Style::Block,
-            _ => Style::Literal(BlockHeader::default()),
-        });
-        self
-    }
-
-    /// Emit strings double-quoted.
-    pub fn prefer_quoted(mut self) -> Self {
-        self.meta.style = Some(Style::DoubleQuoted);
+    /// With a tag, written as it should appear (`!!str`, `!local`).
+    pub fn with_tag(mut self, tag: impl Into<String>) -> Elem {
+        self.meta.tag = Some(tag.into());
         self
     }
 
     /// With a style, used when the value allows it.
-    pub fn with_style(mut self, style: Style) -> Self {
+    pub fn with_style(mut self, style: Style) -> Elem {
         self.meta.style = Some(style);
         self
     }
 
-    // ========================================================================
-    // Accessors
-    // ========================================================================
+    /// Written in block style: a literal block scalar for a string, block
+    /// layout for a collection.
+    pub fn prefer_block(self) -> Elem {
+        let style = match self.node {
+            Node::Map(_) | Node::Seq(_) => Style::Block,
+            _ => Style::Literal(BlockHeader::default()),
+        };
+        self.with_style(style)
+    }
+
+    /// Written in flow style: `[a, b]`, `{a: 1}`.
+    pub fn prefer_flow(self) -> Elem {
+        self.with_style(Style::Flow)
+    }
+
+    /// A string written double-quoted.
+    pub fn prefer_quoted(self) -> Elem {
+        self.with_style(Style::DoubleQuoted)
+    }
 
     /// The value.
     pub fn node(&self) -> &Node {
         &self.node
     }
 
-    /// The value, mutably.
+    /// The value, to change in place (the element keeps its comments and
+    /// properties).
     pub fn node_mut(&mut self) -> &mut Node {
         &mut self.node
+    }
+
+    /// The value, taken out of the element.
+    pub fn into_node(self) -> Node {
+        self.node
+    }
+
+    /// Comments, anchor, tag and style.
+    pub fn meta(&self) -> &Meta {
+        &self.meta
+    }
+
+    /// Comments, anchor, tag and style, to change.
+    pub fn meta_mut(&mut self) -> &mut Meta {
+        &mut self.meta
+    }
+
+    /// Where the element was in the text it was parsed from, as a byte
+    /// range; `None` for elements built in code.
+    pub fn span(&self) -> Option<std::ops::Range<usize>> {
+        self.meta.span.range()
+    }
+
+    /// Replace the value with `value`, keeping what belongs to this place
+    /// in the document: the comments, the anchor (aliases still refer to
+    /// it), a string's quoting and a collection's flow or block style.
+    /// `value`'s own comments and properties win where it has them. This is
+    /// how [`Document::set`] replaces a value.
+    ///
+    /// ```
+    /// use forgo_lib_yaml::Document;
+    ///
+    /// let mut doc = Document::parse("image: 'app:1.0'  # pinned\n")?;
+    /// doc.get_mut("image").unwrap().set("app:1.1");
+    /// assert_eq!(doc.to_string(), "image: 'app:1.1'  # pinned\n");
+    /// # Ok::<(), forgo_lib_yaml::Error>(())
+    /// ```
+    pub fn set(&mut self, value: impl Into<Elem>) {
+        let mut new = value.into();
+        let old = &mut self.meta;
+        if new.meta.leading_comments.is_empty() {
+            new.meta.leading_comments = std::mem::take(&mut old.leading_comments);
+        }
+        if new.meta.trailing_comment.is_none() {
+            new.meta.trailing_comment = old.trailing_comment.take();
+        }
+        if new.meta.anchor.is_none() {
+            new.meta.anchor = old.anchor.take();
+        }
+        if new.meta.style.is_none() {
+            let keep = match (&self.node, &new.node) {
+                (Node::Scalar(Scalar::Str(_)), Node::Scalar(Scalar::Str(_))) => old.is_quoted(),
+                (Node::Map(_), Node::Map(_)) | (Node::Seq(_), Node::Seq(_)) => true,
+                _ => false,
+            };
+            if keep {
+                new.meta.style = old.style;
+            }
+        }
+        *self = new;
+    }
+
+    /// The string, if this is one ([`Node::as_str`]).
+    pub fn as_str(&self) -> Option<&str> {
+        self.node.as_str()
+    }
+
+    /// The boolean, if this is one.
+    pub fn as_bool(&self) -> Option<bool> {
+        self.node.as_bool()
+    }
+
+    /// The integer, if this is one that fits an `i64`.
+    pub fn as_i64(&self) -> Option<i64> {
+        self.node.as_i64()
+    }
+
+    /// The integer, if this is one that fits a `u64`.
+    pub fn as_u64(&self) -> Option<u64> {
+        self.node.as_u64()
+    }
+
+    /// The number as a float: a float, or an integer.
+    pub fn as_f64(&self) -> Option<f64> {
+        self.node.as_f64()
+    }
+
+    /// The mapping, if this is one.
+    pub fn as_map(&self) -> Option<&Mapping> {
+        self.node.as_map()
+    }
+
+    /// The mapping, to change, if this is one.
+    pub fn as_map_mut(&mut self) -> Option<&mut Mapping> {
+        self.node.as_map_mut()
+    }
+
+    /// The sequence's items, if this is one.
+    pub fn as_seq(&self) -> Option<&[Elem]> {
+        self.node.as_seq()
+    }
+
+    /// The sequence's items, to change, if this is one.
+    pub fn as_seq_mut(&mut self) -> Option<&mut Vec<Elem>> {
+        self.node.as_seq_mut()
+    }
+
+    /// The type, as [`Node::type_name`] names it.
+    pub fn type_name(&self) -> &'static str {
+        self.node.type_name()
+    }
+}
+
+impl From<Node> for Elem {
+    fn from(node: Node) -> Elem {
+        Elem::new(node)
+    }
+}
+
+impl From<Scalar> for Elem {
+    fn from(scalar: Scalar) -> Elem {
+        Elem::new(Node::Scalar(scalar))
+    }
+}
+
+impl From<Mapping> for Elem {
+    fn from(map: Mapping) -> Elem {
+        Elem::new(Node::Map(map))
+    }
+}
+
+impl From<Vec<Elem>> for Elem {
+    /// A sequence of the items.
+    fn from(items: Vec<Elem>) -> Elem {
+        Elem::new(Node::Seq(items))
+    }
+}
+
+impl From<&str> for Elem {
+    fn from(s: &str) -> Elem {
+        Elem::string(s)
+    }
+}
+
+impl From<String> for Elem {
+    fn from(s: String) -> Elem {
+        Elem::string(s)
+    }
+}
+
+impl From<&String> for Elem {
+    fn from(s: &String) -> Elem {
+        Elem::string(s.as_str())
+    }
+}
+
+impl From<std::borrow::Cow<'_, str>> for Elem {
+    fn from(s: std::borrow::Cow<'_, str>) -> Elem {
+        Elem::string(s.into_owned())
+    }
+}
+
+impl From<bool> for Elem {
+    fn from(b: bool) -> Elem {
+        Elem::boolean(b)
+    }
+}
+
+macro_rules! from_int {
+    ($($t:ty),*) => {$(
+        impl From<$t> for Elem {
+            fn from(i: $t) -> Elem {
+                Elem::int(i)
+            }
+        }
+    )*};
+}
+
+from_int!(i8, i16, i32, i64, i128, u8, u16, u32, u64);
+
+impl From<isize> for Elem {
+    fn from(i: isize) -> Elem {
+        Elem::new(Node::Scalar(Scalar::Num {
+            text: i.to_string(),
+        }))
+    }
+}
+
+impl From<usize> for Elem {
+    fn from(i: usize) -> Elem {
+        Elem::new(Node::Scalar(Scalar::Num {
+            text: i.to_string(),
+        }))
+    }
+}
+
+impl From<u128> for Elem {
+    fn from(i: u128) -> Elem {
+        Elem::new(Node::Scalar(Scalar::Num {
+            text: i.to_string(),
+        }))
+    }
+}
+
+impl From<f64> for Elem {
+    fn from(f: f64) -> Elem {
+        Elem::float(f)
+    }
+}
+
+impl From<f32> for Elem {
+    /// The float, as the shortest text that reads back as this `f32`.
+    fn from(f: f32) -> Elem {
+        Elem::new(Node::Scalar(Scalar::Num {
+            text: float_text(f, f.is_nan(), f.is_infinite()),
+        }))
+    }
+}
+
+impl<T: Into<Elem>> From<Option<T>> for Elem {
+    /// The value, or a null for `None`.
+    fn from(value: Option<T>) -> Elem {
+        value.map_or_else(Elem::null, Into::into)
+    }
+}
+
+impl<T: Into<Elem>> FromIterator<T> for Elem {
+    /// A sequence of the items.
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Elem {
+        Elem::new(Node::Seq(iter.into_iter().map(Into::into).collect()))
+    }
+}
+
+/// The shortest text that reads back as the float `f` (as written by
+/// `Debug`, which round-trips), in the core schema's spelling: `.inf`,
+/// `-.inf`, `.nan`, and a `.0` or exponent so it can't read as an integer.
+fn float_text<F: fmt::Debug>(f: F, nan: bool, infinite: bool) -> String {
+    let text = format!("{f:?}");
+    if nan {
+        return ".nan".into();
+    }
+    if infinite {
+        return if text.starts_with('-') {
+            "-.inf".into()
+        } else {
+            ".inf".into()
+        };
+    }
+    text
+}
+
+/// A mapping: its entries, in order. Keys may repeat (YAML forbids it, but
+/// parsing keeps them, see [`Document::check_unique_keys`]); looking a key
+/// up finds its last entry.
+///
+/// A `Mapping` is a slice of `(key, value)` entries (it dereferences to
+/// one), with methods to look keys up and to add and remove entries.
+///
+/// ```
+/// use forgo_lib_yaml::{Document, Elem, Mapping};
+///
+/// let mut labels = Mapping::new();
+/// labels.set("app", "web");
+/// labels.set("tier", "backend");
+/// let mut doc = Document::parse("kind: Service\n")?;
+/// doc.set("metadata.labels", labels)?;
+/// assert_eq!(doc.to_string(), "kind: Service\nmetadata:\n  labels:\n    app: web\n    tier: backend\n");
+///
+/// let labels = doc.get("metadata.labels").and_then(Elem::as_map).unwrap();
+/// assert_eq!(labels.get("app").and_then(Elem::as_str), Some("web"));
+/// assert_eq!(labels.keys().map(|k| k.to_string()).collect::<Vec<_>>(), ["app", "tier"]);
+/// # Ok::<(), forgo_lib_yaml::Error>(())
+/// ```
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Mapping {
+    entries: Vec<(MapKey, Elem)>,
+}
+
+impl Mapping {
+    /// An empty mapping.
+    pub fn new() -> Mapping {
+        Mapping::default()
+    }
+
+    /// An empty mapping with room for `capacity` entries.
+    pub fn with_capacity(capacity: usize) -> Mapping {
+        Mapping {
+            entries: Vec::with_capacity(capacity),
+        }
+    }
+
+    fn position(&self, key: &str) -> Option<usize> {
+        self.entries.iter().rposition(|(k, _)| k.matches_text(key))
+    }
+
+    /// The value of `key`: the last entry with a string key equal to it,
+    /// or a scalar key written as it (`200`, `true`).
+    pub fn get(&self, key: &str) -> Option<&Elem> {
+        self.position(key).map(|i| &self.entries[i].1)
+    }
+
+    /// The value of `key`, to change.
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Elem> {
+        self.position(key).map(|i| &mut self.entries[i].1)
+    }
+
+    /// Whether `key` has an entry.
+    pub fn contains_key(&self, key: &str) -> bool {
+        self.position(key).is_some()
+    }
+
+    /// Set `key` to `value`: an existing entry gets the new value as
+    /// [`Elem::set`] gives it (keeping its comments); otherwise the entry
+    /// is added at the end.
+    pub fn set(&mut self, key: &str, value: impl Into<Elem>) {
+        match self.position(key) {
+            Some(i) => self.entries[i].1.set(value),
+            None => self.entries.push((MapKey::new(key), value.into())),
+        }
+    }
+
+    /// Add an entry at the end if `key` has none; returns whether it did.
+    pub fn insert(&mut self, key: &str, value: impl Into<Elem>) -> bool {
+        if self.contains_key(key) {
+            return false;
+        }
+        self.entries.push((MapKey::new(key), value.into()));
+        true
+    }
+
+    /// Add an entry at the end, even if its key is already there.
+    pub fn push(&mut self, key: impl Into<MapKey>, value: impl Into<Elem>) {
+        self.entries.push((key.into(), value.into()));
+    }
+
+    /// Add an entry at `index`, moving the entries after it.
+    ///
+    /// # Panics
+    ///
+    /// When `index` is past the end.
+    pub fn insert_at(&mut self, index: usize, key: impl Into<MapKey>, value: impl Into<Elem>) {
+        self.entries.insert(index, (key.into(), value.into()));
+    }
+
+    /// Remove `key`'s entry (the last, if it repeats) and return its value.
+    pub fn remove(&mut self, key: &str) -> Option<Elem> {
+        self.position(key).map(|i| self.entries.remove(i).1)
+    }
+
+    /// Remove the entry at `index` and return it.
+    ///
+    /// # Panics
+    ///
+    /// When `index` is out of bounds.
+    pub fn remove_at(&mut self, index: usize) -> (MapKey, Elem) {
+        self.entries.remove(index)
+    }
+
+    /// Keep only the entries for which `keep` returns `true`.
+    pub fn retain(&mut self, mut keep: impl FnMut(&MapKey, &mut Elem) -> bool) {
+        self.entries.retain_mut(|(k, v)| keep(k, v));
+    }
+
+    /// Remove every entry.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// The keys, in order.
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &MapKey> + ExactSizeIterator {
+        self.entries.iter().map(|(k, _)| k)
+    }
+
+    /// The values, in order.
+    pub fn values(&self) -> impl DoubleEndedIterator<Item = &Elem> + ExactSizeIterator {
+        self.entries.iter().map(|(_, v)| v)
+    }
+
+    /// The values, in order, to change.
+    pub fn values_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Elem> + ExactSizeIterator {
+        self.entries.iter_mut().map(|(_, v)| v)
+    }
+
+    /// The entries, taken out of the mapping.
+    pub fn into_entries(self) -> Vec<(MapKey, Elem)> {
+        self.entries
+    }
+}
+
+impl std::ops::Deref for Mapping {
+    type Target = [(MapKey, Elem)];
+
+    fn deref(&self) -> &[(MapKey, Elem)] {
+        &self.entries
+    }
+}
+
+impl std::ops::DerefMut for Mapping {
+    fn deref_mut(&mut self) -> &mut [(MapKey, Elem)] {
+        &mut self.entries
+    }
+}
+
+impl From<Vec<(MapKey, Elem)>> for Mapping {
+    fn from(entries: Vec<(MapKey, Elem)>) -> Mapping {
+        Mapping { entries }
+    }
+}
+
+impl<K: Into<MapKey>, V: Into<Elem>> FromIterator<(K, V)> for Mapping {
+    fn from_iter<I: IntoIterator<Item = (K, V)>>(iter: I) -> Mapping {
+        Mapping {
+            entries: iter
+                .into_iter()
+                .map(|(k, v)| (k.into(), v.into()))
+                .collect(),
+        }
+    }
+}
+
+impl<K: Into<MapKey>, V: Into<Elem>> Extend<(K, V)> for Mapping {
+    /// Add the entries at the end (as [`Mapping::push`] does).
+    fn extend<I: IntoIterator<Item = (K, V)>>(&mut self, iter: I) {
+        self.entries
+            .extend(iter.into_iter().map(|(k, v)| (k.into(), v.into())));
+    }
+}
+
+impl IntoIterator for Mapping {
+    type Item = (MapKey, Elem);
+    type IntoIter = std::vec::IntoIter<(MapKey, Elem)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Mapping {
+    type Item = &'a (MapKey, Elem);
+    type IntoIter = std::slice::Iter<'a, (MapKey, Elem)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Mapping {
+    type Item = &'a mut (MapKey, Elem);
+    type IntoIter = std::slice::IterMut<'a, (MapKey, Elem)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.entries.iter_mut()
     }
 }
 
@@ -450,9 +901,7 @@ pub enum MapKey {
 
 impl MapKey {
     /// A plain string key.
-    // Public API (takes `impl Into<String>`, so it isn't `FromStr`).
-    #[allow(clippy::should_implement_trait)]
-    pub fn from_str(s: impl Into<String>) -> Self {
+    pub fn new(s: impl Into<String>) -> Self {
         MapKey::Str(s.into())
     }
 
@@ -499,7 +948,7 @@ impl MapKey {
 impl MapKey {
     /// Does this key match `text`? String and scalar keys compare by their
     /// text; a null key matches any null spelling (`null`, `~`, ...).
-    fn matches_text(&self, text: &str) -> bool {
+    pub(crate) fn matches_text(&self, text: &str) -> bool {
         if self.as_str() == Some(text) {
             return true;
         }
@@ -588,19 +1037,15 @@ impl PartialEq<&str> for MapKey {
 
 // Display for MapKey
 impl fmt::Display for MapKey {
+    /// A scalar key's text (`name`, `200`, `true`); other keys as flow
+    /// YAML (`[a, b]`, `*alias`).
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            MapKey::Str(s) => write!(f, "{}", s),
-            MapKey::Complex(elem) => {
-                // For complex keys, we need to serialize them
-                // This is a simplified representation
-                match &elem.node {
-                    Node::Seq(_) => write!(f, "[...]"),
-                    Node::Map(_) => write!(f, "{{...}}"),
-                    Node::Scalar(s) => write!(f, "{}", s.to_string()),
-                    Node::Alias(a) => write!(f, "*{}", a),
-                }
-            }
+            MapKey::Str(s) => f.write_str(s),
+            MapKey::Complex(elem) => match &elem.node {
+                Node::Scalar(s) => write!(f, "{s}"),
+                _ => write!(f, "{elem}"),
+            },
         }
     }
 }
@@ -618,12 +1063,11 @@ impl From<&str> for MapKey {
     }
 }
 
-/// A YAML node.
+/// A YAML value: a mapping, sequence, scalar or alias.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Node {
-    /// A mapping, entries in source order. Keys may repeat; lookups use
-    /// the last one (see [`Doc::check_unique_keys`]).
-    Map(Vec<(MapKey, Elem)>),
+    /// A mapping, entries in source order.
+    Map(Mapping),
     /// A sequence.
     Seq(Vec<Elem>),
     /// A scalar.
@@ -632,6 +1076,27 @@ pub enum Node {
     Alias(String),
 }
 impl Node {
+    /// The type: `mapping`, `sequence`, `string`, `integer`, `float`,
+    /// `boolean`, `null` or `alias` (a number is an integer when the core
+    /// schema reads it as one).
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Node::Map(_) => "mapping",
+            Node::Seq(_) => "sequence",
+            Node::Scalar(Scalar::Str(_)) => "string",
+            Node::Scalar(Scalar::Bool(_)) => "boolean",
+            Node::Scalar(Scalar::Null) => "null",
+            Node::Scalar(Scalar::Num { text }) => {
+                if crate::schema::is_int(text) {
+                    "integer"
+                } else {
+                    "float"
+                }
+            }
+            Node::Alias(_) => "alias",
+        }
+    }
+
     // ========================================================================
     // Type Guards
     // ========================================================================
@@ -665,37 +1130,32 @@ impl Node {
     // Type Conversions (Safe Downcasts)
     // ========================================================================
 
-    /// The entries, if this is a mapping.
-    pub fn as_map(&self) -> Option<&Vec<(MapKey, Elem)>> {
+    /// The mapping, if this is one.
+    pub fn as_map(&self) -> Option<&Mapping> {
         match self {
             Node::Map(m) => Some(m),
             _ => None,
         }
     }
 
-    /// The entries, mutably, if this is a mapping.
-    pub fn as_map_mut(&mut self) -> Option<&mut Vec<(MapKey, Elem)>> {
+    /// The mapping, to change, if this is one.
+    pub fn as_map_mut(&mut self) -> Option<&mut Mapping> {
         match self {
             Node::Map(m) => Some(m),
             _ => None,
         }
     }
 
-    /// The items, if this is a sequence.
-    pub fn as_seq(&self) -> Option<&Vec<Elem>> {
+    /// The sequence's items, if this is one.
+    pub fn as_seq(&self) -> Option<&[Elem]> {
         match self {
             Node::Seq(v) => Some(v),
             _ => None,
         }
     }
 
-    /// The items, mutably, if this is a sequence.
+    /// The sequence's items, to change, if this is one.
     pub fn as_seq_mut(&mut self) -> Option<&mut Vec<Elem>> {
-        self.seq_mut()
-    }
-
-    /// Same as [`Node::as_seq_mut`].
-    pub fn seq_mut(&mut self) -> Option<&mut Vec<Elem>> {
         match self {
             Node::Seq(v) => Some(v),
             _ => None,
@@ -732,19 +1192,21 @@ impl Node {
         self.as_scalar().and_then(|s| s.as_bool())
     }
 
-    /// The number as an `i64` (decimal, `0o` octal or `0x` hex).
+    /// The integer, if this is one that fits an `i64` (written in decimal,
+    /// `0o` octal or `0x` hex).
     pub fn as_i64(&self) -> Option<i64> {
         self.as_scalar().and_then(|s| s.as_i64())
     }
 
-    /// The number as an `f64`, including `.inf` and `.nan`.
-    pub fn as_f64(&self) -> Option<f64> {
-        self.as_scalar().and_then(|s| s.as_f64())
-    }
-
-    /// The number as a `u64` (decimal, `0o` octal or `0x` hex).
+    /// The integer, if this is one that fits a `u64`.
     pub fn as_u64(&self) -> Option<u64> {
         self.as_scalar().and_then(|s| s.as_u64())
+    }
+
+    /// The number as a float: a float (including `.inf` and `.nan`), or an
+    /// integer.
+    pub fn as_f64(&self) -> Option<f64> {
+        self.as_scalar().and_then(|s| s.as_f64())
     }
 
     // ========================================================================
@@ -753,7 +1215,7 @@ impl Node {
 
     /// An empty mapping.
     pub fn map() -> Self {
-        Node::Map(vec![])
+        Node::Map(Mapping::new())
     }
 
     /// An empty sequence.
@@ -766,10 +1228,28 @@ impl Node {
         Node::Scalar(Scalar::Str(s.into()))
     }
 
-    /// A number, written as `n` displays.
-    pub fn number(n: impl ToString) -> Self {
+    /// An integer, written in decimal.
+    pub fn int(i: impl Into<i128>) -> Self {
         Node::Scalar(Scalar::Num {
-            text: n.to_string(),
+            text: i.into().to_string(),
+        })
+    }
+
+    /// A float, written as the shortest text that reads back as the same
+    /// float, and as a float rather than an integer: `1.0`, `-0.0`,
+    /// `1e-310`, `.inf`, `-.inf`, `.nan`.
+    ///
+    /// ```
+    /// use forgo_lib_yaml::Node;
+    ///
+    /// assert_eq!(Node::float(1.0).to_string(), "1.0");
+    /// assert_eq!(Node::float(f64::NEG_INFINITY).to_string(), "-.inf");
+    /// assert_eq!(Node::float(0.1).as_f64(), Some(0.1));
+    /// assert_eq!(Node::float(1.0).type_name(), "float");
+    /// ```
+    pub fn float(f: f64) -> Self {
+        Node::Scalar(Scalar::Num {
+            text: float_text(f, f.is_nan(), f.is_infinite()),
         })
     }
 
@@ -785,36 +1265,61 @@ impl Node {
 }
 
 /// A YAML document: the root node, the comments after it, directives and
-/// markers. A parsed document also keeps its source text, so
-/// [`Doc::to_string`] writes it back unchanged except where it was edited.
+/// markers. A parsed document also keeps its source text, so writing it
+/// (its `Display`, `to_string`) gives it back unchanged except where it
+/// was edited.
 ///
 /// Documents compare equal (`==`) when their trees (values, comments,
 /// styles) and document fields are equal; where they came from, and how
 /// their source broke lines, doesn't matter.
+///
+/// ```
+/// use forgo_lib_yaml::Document;
+///
+/// let mut doc = Document::parse("replicas: 2   # scaled by CI\n")?;
+/// assert_eq!(doc.get_as::<u32>("replicas")?, 2);
+/// doc.set("replicas", 3)?;
+/// assert_eq!(doc.to_string(), "replicas: 3   # scaled by CI\n");
+/// # Ok::<(), forgo_lib_yaml::Error>(())
+/// ```
+///
+/// # Wildcards
+///
+/// A path with `*` reads every match ([`Document::select`]). An edit with
+/// one changes every match or, if one fails, none: the document is left
+/// as it was. The steps up to the last `*` select what is there; the steps
+/// after it may lead to new values, as they may in a path without
+/// wildcards. So `doc.set("jobs.*.permissions.contents", "read")` sets the
+/// key in every job, adding it where it's missing, and
+/// `doc.remove("jobs.*.steps[0]")` removes the first step of every job
+/// that has one.
 #[derive(Clone, Debug)]
-pub struct Doc {
+pub struct Document {
     pub(crate) root: Elem,
     // True if the original input began with at least one blank line (CR, LF, or CRLF).
     pub(crate) had_leading_blank: bool,
     pub(crate) saw_carriage_return: bool,
 
     /// The `%YAML` directive: `(1, 2)` for `%YAML 1.2`.
-    pub yaml_version: Option<(u8, u8)>,
+    pub(crate) yaml_version: Option<(u8, u8)>,
     /// `%TAG` directives as (handle, prefix): `("!e!", "tag:example.com,2000:")`.
-    pub tag_handles: Vec<(String, String)>,
+    pub(crate) tag_handles: Vec<(String, String)>,
     /// The document starts with `---`.
-    pub explicit_start: bool,
+    pub(crate) explicit_start: bool,
     /// The document ends with `...`.
-    pub explicit_end: bool,
+    pub(crate) explicit_end: bool,
     /// Comments after the document's last node.
     pub(crate) footer_comments: Vec<String>,
     /// The source stream had no document at all (only comments or nothing).
     pub(crate) no_content: bool,
     /// The source text, for format-preserving output (ignored by `==`).
     pub(crate) origin: Origin,
+    /// The file it was read from ([`Document::read`]), for errors (ignored
+    /// by `==`).
+    pub(crate) file: Option<Arc<Path>>,
 }
 
-impl PartialEq for Doc {
+impl PartialEq for Document {
     fn eq(&self, other: &Self) -> bool {
         self.root == other.root
             && self.footer_comments == other.footer_comments
@@ -826,62 +1331,7 @@ impl PartialEq for Doc {
     }
 }
 
-/// An error from parsing, checking, editing, writing, or file I/O.
-#[derive(Debug)]
-#[non_exhaustive]
-pub enum Error {
-    /// Reading or writing a file failed.
-    Io(std::io::Error),
-    /// A document breaks a rule beyond syntax (from
-    /// [`Doc::check_unique_keys`]).
-    Parse(String),
-    /// The input isn't valid YAML.
-    Syntax {
-        /// 1-based line.
-        line: usize,
-        /// 1-based column, in characters.
-        col: usize,
-        /// What is wrong.
-        msg: String,
-    },
-    /// The document can't be written: nested too deeply, or (for the
-    /// `*_preserving` methods) its source layout can't be kept.
-    Emit(String),
-    /// An edit can't be applied, such as sorting a list that holds more
-    /// than strings ([`crate::try_normalize_string_list`]).
-    Edit(String),
-    /// Formatting output failed.
-    Fmt(std::fmt::Error),
-}
-
-impl From<std::fmt::Error> for Error {
-    fn from(e: std::fmt::Error) -> Self {
-        Error::Fmt(e)
-    }
-}
-
-// If you need std::io::Error conversions elsewhere:
-impl From<std::io::Error> for Error {
-    fn from(e: std::io::Error) -> Self {
-        Error::Io(e)
-    }
-}
-
-impl std::error::Error for Error {}
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Error::Io(e) => write!(f, "I/O error: {e}"),
-            Error::Parse(s) => write!(f, "Parse error: {s}"),
-            Error::Syntax { line, col, msg } => write!(f, "Parse error at {line}:{col}: {msg}"),
-            Error::Emit(s) => write!(f, "Emit error: {s}"),
-            Error::Edit(s) => write!(f, "Edit error: {s}"),
-            Error::Fmt(e) => write!(f, "Format error: {e}"),
-        }
-    }
-}
-
-impl Doc {
+impl Document {
     /// The `%YAML` directive, if any.
     pub fn yaml_version(&self) -> Option<(u8, u8)> {
         self.yaml_version
@@ -923,7 +1373,7 @@ impl Doc {
             },
             None => Origin::default(),
         };
-        Doc {
+        Document {
             root,
             had_leading_blank,
             saw_carriage_return,
@@ -934,6 +1384,7 @@ impl Doc {
             footer_comments,
             no_content: false,
             origin,
+            file: None,
         }
     }
 
@@ -943,7 +1394,7 @@ impl Doc {
         saw_carriage_return: bool,
         source: Option<(Arc<str>, (usize, usize))>,
     ) -> Self {
-        let mut d = Doc::from_parts(
+        let mut d = Document::from_parts(
             Elem::new(Node::Scalar(Scalar::Null)),
             false,
             saw_carriage_return,
@@ -962,19 +1413,16 @@ impl Doc {
     /// YAML in code.
     ///
     /// ```
-    /// use forgo_lib_yaml::{Doc, Elem, MapKey};
+    /// use forgo_lib_yaml::{Document, Elem, Mapping};
     ///
-    /// let mut root = Elem::map();
-    /// root.node_mut()
-    ///     .as_map_mut()
-    ///     .unwrap()
-    ///     .push((MapKey::from("name"), Elem::string("demo")));
-    /// assert_eq!(Doc::new(root).to_string()?, "name: demo\n");
-    /// # Ok::<(), forgo_lib_yaml::Error>(())
+    /// let mut root = Mapping::new();
+    /// root.set("name", "demo");
+    /// root.set("ports", Elem::from_iter([80, 443]));
+    /// assert_eq!(Document::new(root).to_string(), "name: demo\nports:\n  - 80\n  - 443\n");
     /// ```
-    pub fn new(root: Elem) -> Self {
-        Doc::from_parts(
-            root,
+    pub fn new(root: impl Into<Elem>) -> Self {
+        Document::from_parts(
+            root.into(),
             false,
             false,
             None,
@@ -992,18 +1440,18 @@ impl Doc {
     /// being a placeholder once its root is set.
     ///
     /// ```
-    /// use forgo_lib_yaml::Doc;
+    /// use forgo_lib_yaml::Document;
     ///
-    /// let docs = Doc::from_stream("# nothing here yet\n")?;
-    /// assert!(docs[0].is_placeholder());
-    /// assert_eq!(Doc::to_stream_string(&docs)?, "# nothing here yet\n");
+    /// let doc = Document::parse("# nothing here yet\n")?;
+    /// assert!(doc.is_placeholder());
+    /// assert_eq!(doc.to_string(), "# nothing here yet\n");
     /// # Ok::<(), forgo_lib_yaml::Error>(())
     /// ```
     pub fn is_placeholder(&self) -> bool {
         self.no_content && self.root == Elem::new(Node::Scalar(Scalar::Null))
     }
 
-    /// Forget the source layout: from now on [`Doc::to_string`] writes the
+    /// Forget the source layout: from now on writing the document gives the
     /// whole document in the standard layout (two-space indentation,
     /// single spaces, no blank lines) instead of keeping the source text
     /// of unchanged parts. Comments, styles and markers are still kept.
@@ -1016,123 +1464,164 @@ impl Doc {
         &self.footer_comments
     }
 
-    /// Parse the first document of a YAML stream. The whole stream must be
-    /// valid. A stream without documents gives a
-    /// [placeholder](Doc::is_placeholder) that keeps its comments.
-    // Public API; `str::parse::<Doc>()` works through the `FromStr` impl below.
-    #[allow(clippy::should_implement_trait)]
-    pub fn from_str(input: &str) -> Result<Self, Error> {
-        crate::compose::compose_first(input, &crate::ParseOptions::default())
+    /// Parse one YAML document. Text with only comments (or nothing) gives
+    /// a [placeholder](Document::is_placeholder) that keeps its comments.
+    ///
+    /// ```
+    /// use forgo_lib_yaml::{Document, ErrorKind};
+    ///
+    /// let doc = Document::parse("name: demo\nreplicas: 3\n")?;
+    /// assert_eq!(doc.get_as::<u32>("replicas")?, 3);
+    ///
+    /// let err = Document::parse("a: 1\n---\nb: 2\n").unwrap_err();
+    /// assert_eq!(err.kind(), ErrorKind::MultipleDocuments);
+    /// # Ok::<(), forgo_lib_yaml::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Syntax`] when the text isn't valid YAML (with its line and
+    /// column), [`ErrorKind::Depth`] when collections nest deeper than the
+    /// limit, and [`ErrorKind::MultipleDocuments`] when the text holds more
+    /// than one document: read those as a [`Stream`](crate::Stream).
+    pub fn parse(text: &str) -> Result<Self, Error> {
+        crate::compose::compose_one(text, &crate::ParseOptions::default())
     }
 
-    /// Parse every document of a YAML stream. A stream with no documents
-    /// (only comments, or `...`) gives one [placeholder](Doc::is_placeholder)
-    /// that keeps its text; empty input gives no documents.
-    pub fn from_stream(input: &str) -> Result<Vec<Self>, Error> {
-        crate::compose::compose_stream(input)
+    /// [`Document::parse`] with options (the nesting limit).
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::parse`].
+    pub fn parse_with(text: &str, options: &crate::ParseOptions) -> Result<Self, Error> {
+        crate::compose::compose_one(text, options)
     }
 
-    /// [`Doc::from_str`] with explicit limits.
-    pub fn from_str_with(input: &str, options: &crate::ParseOptions) -> Result<Self, Error> {
-        crate::compose::compose_first(input, options)
+    pub(crate) fn depth(&self) -> usize {
+        tree_depth(&self.root)
     }
 
-    /// [`Doc::from_stream`] with explicit limits.
-    pub fn from_stream_with(
-        input: &str,
-        options: &crate::ParseOptions,
-    ) -> Result<Vec<Self>, Error> {
-        crate::compose::compose_stream_with(input, options)
-    }
-
-    /// Nesting depth of the tree (collections), computed without recursion.
-    fn depth(&self) -> usize {
-        let mut max = 0;
-        let mut stack = vec![(&self.root, 0usize)];
-        while let Some((e, d)) = stack.pop() {
-            match &e.node {
-                Node::Seq(items) => {
-                    max = max.max(d + 1);
-                    stack.extend(items.iter().map(|i| (i, d + 1)));
-                }
-                Node::Map(entries) => {
-                    max = max.max(d + 1);
-                    for (k, v) in entries {
-                        stack.push((v, d + 1));
-                        if let MapKey::Complex(ke) = k {
-                            stack.push((ke, d + 1));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        max
-    }
-
-    /// The emitter recurses over the tree; refuse trees deeper than the
-    /// default parse limit allows (for trees built in code).
-    fn check_emit_depth(&self) -> Result<(), Error> {
-        const MAX: usize = 512;
-        if self.depth() > MAX {
-            return Err(Error::Emit(format!(
-                "collections are nested more than {MAX} levels deep"
-            )));
+    /// The emitter recurses over the tree: a tree deeper than the default
+    /// parse limit (built in code) is refused where its layout must be
+    /// kept, and written without recursion otherwise.
+    pub(crate) fn check_emit_depth(&self) -> Result<(), Error> {
+        if self.depth() > EMIT_DEPTH {
+            return Err(Error::new(
+                ErrorKind::Depth,
+                format!("collections are nested more than {EMIT_DEPTH} levels deep"),
+            ));
         }
         Ok(())
     }
 
-    /// Decode a byte stream (UTF-8, UTF-16 or UTF-32, detected per YAML
-    /// 1.2.2 §5.2) and parse its first document.
+    /// Decode bytes (UTF-8, UTF-16 or UTF-32, detected per YAML 1.2.2
+    /// §5.2, with or without a byte order mark) and parse one document.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Encoding`] for bytes in none of those encodings, and as
+    /// [`Document::parse`].
     pub fn from_slice(bytes: &[u8]) -> Result<Self, Error> {
-        let text = crate::syntax::input::decode(bytes)?;
-        Self::from_str(&text)
+        Self::from_slice_with(bytes, &crate::ParseOptions::default())
     }
 
-    /// Write the document as YAML.
+    /// [`Document::from_slice`] with options.
     ///
-    /// A parsed document keeps its source text: untouched, it is written
-    /// back byte for byte, and after edits only the changed entries are
-    /// rewritten (see [`Doc::reformat`] to rewrite everything). Documents
-    /// built in code, and parts that changed, use the emitter's layout:
-    /// directives, `---` and `...` when the document has them, and CRLF
-    /// line breaks when the source used them.
-    pub fn to_string(&self) -> Result<String, Error> {
-        self.check_emit_depth()?;
+    /// # Errors
+    ///
+    /// As [`Document::from_slice`].
+    pub fn from_slice_with(bytes: &[u8], options: &crate::ParseOptions) -> Result<Self, Error> {
+        let text = crate::syntax::input::decode(bytes)?;
+        Self::parse_with(&text, options)
+    }
+
+    /// Read and parse a file holding one document. The document remembers
+    /// the file: every error it returns later names it ([`Error::file`]).
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Io`] when the file can't be read (with the I/O error as
+    /// its source), and as [`Document::from_slice`]; with the file.
+    pub fn read(path: impl AsRef<Path>) -> Result<Self, Error> {
+        Self::read_with(path, &crate::ParseOptions::default())
+    }
+
+    /// [`Document::read`] with options.
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::read`].
+    pub fn read_with(path: impl AsRef<Path>, options: &crate::ParseOptions) -> Result<Self, Error> {
+        let path = path.as_ref();
+        let bytes = fs::read(path).map_err(|e| Error::from(e).with_file(path))?;
+        let mut doc = Self::from_slice_with(&bytes, options).map_err(|e| e.with_file(path))?;
+        doc.file = Some(Arc::from(path));
+        Ok(doc)
+    }
+
+    /// The file the document was read from ([`Document::read`]).
+    pub fn file(&self) -> Option<&Path> {
+        self.file.as_deref()
+    }
+
+    /// An error from this document: with its file, if it has one.
+    pub(crate) fn tag(&self, e: Error) -> Error {
+        match &self.file {
+            Some(f) if e.file().is_none() => e.with_file(f.to_path_buf()),
+            _ => e,
+        }
+    }
+
+    /// The document as YAML: see its `Display`.
+    pub(crate) fn text(&self) -> String {
+        if let Some(src) = crate::preserve::untouched(self) {
+            return src.to_string();
+        }
+        if self.depth() > EMIT_DEPTH {
+            return flow_text(&self.root);
+        }
         if let Some(text) = crate::preserve::doc_text(self) {
-            return Ok(text);
+            return text;
         }
         self.render()
     }
 
-    /// [`Doc::to_string`] for tools that must never rewrite a whole file: a
-    /// parsed document comes back as its source text with only the edited
-    /// parts changed, or the call fails ([`Error::Emit`]) instead of
-    /// rendering everything. A document built in code is rendered.
+    /// The document as YAML, for tools that must never rewrite a whole file:
+    /// a parsed document comes back as its source text with only the edited
+    /// parts changed, or the call fails instead of rendering everything. A
+    /// document built in code is rendered.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorKind::Unsupported`] when the edits can't keep the source
+    /// layout, and [`ErrorKind::Depth`] for a tree too deep to write.
     ///
     /// ```
-    /// use forgo_lib_yaml::{Doc, Node};
+    /// use forgo_lib_yaml::Document;
     ///
-    /// let mut doc = Doc::from_str("a: 1   # one\nb: [x, y]\n")?;
-    /// doc.visit_values_mut(&["a"], |v| {
-    ///     *v.node_mut() = Node::number(2);
-    ///     true
-    /// });
+    /// let mut doc = Document::parse("a: 1   # one\nb: [x, y]\n")?;
+    /// doc.set("a", 2)?;
     /// assert_eq!(doc.to_string_preserving()?, "a: 2   # one\nb: [x, y]\n");
     /// # Ok::<(), forgo_lib_yaml::Error>(())
     /// ```
     pub fn to_string_preserving(&self) -> Result<String, Error> {
+        if let Some(src) = crate::preserve::untouched(self) {
+            return Ok(src.to_string());
+        }
         self.check_emit_depth()?;
         if self.origin.source.is_none() {
-            return self.render();
+            return Ok(self.render());
         }
         crate::preserve::doc_text(self).ok_or_else(|| {
-            Error::Emit("the document can't keep its source layout after this edit".into())
+            Error::new(
+                ErrorKind::Unsupported,
+                "the document can't keep its source layout after this edit",
+            )
         })
     }
 
     /// The document in the emitter's layout, ignoring its source text.
-    pub(crate) fn render(&self) -> Result<String, Error> {
+    pub(crate) fn render(&self) -> String {
         let mut out = String::new();
         // If the first thing we'll emit is a comment, don't add the preserved
         // leading blank line: the comment should come first.
@@ -1149,8 +1638,8 @@ impl Doc {
         if self.had_leading_blank && !begins_with_comment && !self.is_placeholder() {
             out.push('\n');
         }
-        self.emit_one_into(&mut out, false)?;
-        Ok(self.line_breaks(out))
+        self.emit_one_into(&mut out, false);
+        self.line_breaks(out)
     }
 
     /// CR line breaks in the source become CRLF in the output.
@@ -1162,25 +1651,24 @@ impl Doc {
         }
     }
 
-    fn emit_directives(&self, out: &mut String) -> Result<(), Error> {
+    fn emit_directives(&self, out: &mut String) {
         use std::fmt::Write;
         if let Some((maj, min)) = self.yaml_version {
-            writeln!(out, "%YAML {maj}.{min}")?;
+            let _ = writeln!(out, "%YAML {maj}.{min}");
         }
         for (handle, prefix) in &self.tag_handles {
-            writeln!(out, "%TAG {handle} {prefix}")?;
+            let _ = writeln!(out, "%TAG {handle} {prefix}");
         }
-        Ok(())
     }
 
-    fn emit_body_with(&self, out: &mut String, header_written: bool) -> Result<(), Error> {
+    fn emit_body_with(&self, out: &mut String, header_written: bool) {
         if !self.is_placeholder() {
             Emitter::default().emit_root(
                 &self.root,
                 !self.footer_comments.is_empty(),
                 header_written,
                 out,
-            )?;
+            );
             if header_written && !out.ends_with('\n') {
                 out.push('\n');
             }
@@ -1190,7 +1678,6 @@ impl Doc {
                 push_comment_line(c, out);
             }
         }
-        Ok(())
     }
 
     /// An empty root takes every comment above `...` as its own, so footer
@@ -1225,35 +1712,8 @@ impl Doc {
         }
     }
 
-    /// Write a stream of documents, separated by `---` (and `...` where
-    /// directives need it). Parsed documents keep their source text as in
-    /// [`Doc::to_string`].
-    pub fn to_stream_string(docs: &[Self]) -> Result<String, Error> {
-        for d in docs {
-            d.check_emit_depth()?;
-        }
-        if let Ok(Some(text)) = crate::preserve::stream_text(docs, false) {
-            return Ok(text);
-        }
-        Self::render_stream(docs)
-    }
-
-    /// [`Doc::to_stream_string`] with the guarantee of
-    /// [`Doc::to_string_preserving`]: parsed documents keep their source
-    /// layout, or the call fails instead of rendering them.
-    pub fn to_stream_string_preserving(docs: &[Self]) -> Result<String, Error> {
-        for d in docs {
-            d.check_emit_depth()?;
-        }
-        match crate::preserve::stream_text(docs, true) {
-            Ok(Some(text)) => Ok(text),
-            Ok(None) => Self::render_stream(docs),
-            Err(why) => Err(Error::Emit(why)),
-        }
-    }
-
     /// A stream in the emitter's layout, ignoring source text.
-    pub(crate) fn render_stream(docs: &[Self]) -> Result<String, Error> {
+    pub(crate) fn render_stream(docs: &[Self]) -> String {
         let mut out = String::new();
         if let Some(first) = docs.first()
             && first.had_leading_blank
@@ -1268,22 +1728,32 @@ impl Doc {
             // A document must start with `---` unless the previous one
             // ended with `...` (or it is the first).
             let needs_start = i > 0 && !docs[i - 1].explicit_end;
-            d.emit_one_into(&mut out, needs_start)?;
+            if d.depth() > EMIT_DEPTH {
+                if needs_start && !out.ends_with('\n') {
+                    out.push('\n');
+                }
+                if needs_start {
+                    out.push_str("---\n");
+                }
+                out.push_str(&flow_text(&d.root));
+            } else {
+                d.emit_one_into(&mut out, needs_start);
+            }
         }
-        Ok(match docs.first() {
+        match docs.first() {
             Some(d) => d.line_breaks(out),
             None => out,
-        })
+        }
     }
 
-    fn emit_one_into(&self, out: &mut String, needs_start: bool) -> Result<(), Error> {
+    fn emit_one_into(&self, out: &mut String, needs_start: bool) {
         // Directives must precede `---`; after another document they also
         // need that document to end with `...`.
         let has_directives = self.yaml_version.is_some() || !self.tag_handles.is_empty();
         if has_directives && needs_start && !out.ends_with("...\n") {
             out.push_str("...\n");
         }
-        self.emit_directives(out)?;
+        self.emit_directives(out);
         let header_written = false;
         if self.explicit_start || has_directives || needs_start {
             out.push_str("---");
@@ -1295,11 +1765,11 @@ impl Doc {
                 out.push(' ');
                 out.push_str(&h);
                 out.push('\n');
-                self.emit_body_with(out, true)?;
+                self.emit_body_with(out, true);
                 if self.explicit_end {
                     self.emit_end(out);
                 }
-                return Ok(());
+                return;
             }
             // Keep a scalar or flow root on the `---` line, as written.
             let inline = !self.is_placeholder()
@@ -1315,160 +1785,10 @@ impl Doc {
                 out.push('\n');
             }
         }
-        self.emit_body_with(out, header_written)?;
+        self.emit_body_with(out, header_written);
         if self.explicit_end {
             self.emit_end(out);
         }
-        Ok(())
-    }
-
-    /// Read a file and parse its first document (see [`Doc::from_str`]).
-    pub fn read_file(path: &Path) -> Result<Self, Error> {
-        let s = fs::read_to_string(path).map_err(Error::Io)?;
-        Self::from_str(&s)
-    }
-
-    /// Write the document to a file, replacing it (see [`Doc::to_string`]).
-    pub fn write_file(&self, path: &Path) -> Result<(), Error> {
-        let s = self.to_string()?;
-        fs::write(path, s).map_err(Error::Io)
-    }
-
-    /// Call `f` on each sequence at `path`, and return whether any call
-    /// returned `true` (return whether you changed something). `*` matches
-    /// every entry of a mapping and every item of a sequence. A path that
-    /// doesn't exist, or ends at something else, calls nothing.
-    pub fn visit_sequences_mut<P, F>(&mut self, path: P, mut f: F) -> bool
-    where
-        P: IntoPath,
-        F: FnMut(&mut Vec<Elem>) -> bool,
-    {
-        self.origin.touched = true;
-        let path = path.into_path();
-        fn go<F>(elem: &mut Elem, path: &[Seg], f: &mut F) -> bool
-        where
-            F: FnMut(&mut Vec<Elem>) -> bool,
-        {
-            if path.is_empty() {
-                if let Node::Seq(ref mut v) = elem.node {
-                    return f(v);
-                }
-                return false;
-            }
-            match &mut elem.node {
-                Node::Map(entries) => match &path[0] {
-                    Seg::Key(k) => entries
-                        .iter_mut()
-                        .rfind(|(kk, _)| kk == k)
-                        .map(|(_, child)| go(child, &path[1..], f))
-                        .unwrap_or(false),
-                    Seg::Wildcard => {
-                        let mut changed = false;
-                        for (_, child) in entries.iter_mut() {
-                            changed |= go(child, &path[1..], f);
-                        }
-                        changed
-                    }
-                },
-                Node::Seq(items) => match &path[0] {
-                    Seg::Wildcard => {
-                        let mut changed = false;
-                        for child in items.iter_mut() {
-                            changed |= go(child, &path[1..], f);
-                        }
-                        changed
-                    }
-                    Seg::Key(_) => false,
-                },
-                _ => false,
-            }
-        }
-        go(&mut self.root, &path, &mut f)
-    }
-
-    /// Call `f` on each mapping at `path`, and return whether any call
-    /// returned `true`. `*` matches every mapping entry; a sequence on the
-    /// way is crossed without a segment (the path continues in each item).
-    pub fn visit_maps_mut<P, F>(&mut self, path: P, mut f: F) -> bool
-    where
-        P: IntoPath,
-        F: FnMut(&mut Vec<(MapKey, Elem)>) -> bool,
-    {
-        self.origin.touched = true;
-        let path = path.into_path();
-        fn go<F>(node: &mut Elem, path: &[Seg], hit: &mut bool, f: &mut F)
-        where
-            F: FnMut(&mut Vec<(MapKey, Elem)>) -> bool,
-        {
-            if path.is_empty() {
-                if let Node::Map(ref mut m) = node.node {
-                    *hit = f(m) || *hit;
-                }
-                return;
-            }
-            match (&mut node.node, &path[0]) {
-                (Node::Map(entries), Seg::Key(k)) => {
-                    if let Some((_, v)) = entries.iter_mut().rfind(|(kk, _)| kk == k) {
-                        go(v, &path[1..], hit, f);
-                    }
-                }
-                (Node::Map(entries), Seg::Wildcard) => {
-                    for (_, v) in entries.iter_mut() {
-                        go(v, &path[1..], hit, f);
-                    }
-                }
-                (Node::Seq(items), _) => {
-                    for it in items.iter_mut() {
-                        go(it, path, hit, f);
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut hit = false;
-        go(&mut self.root, &path, &mut hit, &mut f);
-        hit
-    }
-
-    /// Call `f` on each node at `path`, and return whether any call
-    /// returned `true`. Paths work as in [`Doc::visit_maps_mut`].
-    pub fn visit_values_mut<P, F>(&mut self, path: P, mut f: F) -> bool
-    where
-        P: IntoPath,
-        F: FnMut(&mut Elem) -> bool,
-    {
-        self.origin.touched = true;
-        let path = path.into_path();
-        fn go<F>(node: &mut Elem, path: &[Seg], hit: &mut bool, f: &mut F)
-        where
-            F: FnMut(&mut Elem) -> bool,
-        {
-            if path.is_empty() {
-                *hit = f(node) || *hit;
-                return;
-            }
-            match (&mut node.node, &path[0]) {
-                (Node::Map(entries), Seg::Key(k)) => {
-                    if let Some((_, v)) = entries.iter_mut().rfind(|(kk, _)| kk == k) {
-                        go(v, &path[1..], hit, f);
-                    }
-                }
-                (Node::Map(entries), Seg::Wildcard) => {
-                    for (_, v) in entries.iter_mut() {
-                        go(v, &path[1..], hit, f);
-                    }
-                }
-                (Node::Seq(items), _) => {
-                    for it in items.iter_mut() {
-                        go(it, path, hit, f);
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut hit = false;
-        go(&mut self.root, &path, &mut hit, &mut f);
-        hit
     }
 
     /// Check that no mapping has two equal keys (YAML 1.2.2 §3.2.1.1).
@@ -1478,7 +1798,8 @@ impl Doc {
     pub fn check_unique_keys(&self) -> Result<(), Error> {
         struct Walk<'a> {
             anchors: Anchors<'a>,
-            path: Vec<String>,
+            path: crate::Path<'static>,
+            source: Option<&'a str>,
         }
         impl<'a> Walk<'a> {
             fn node(&mut self, e: &'a Elem) -> Result<(), Error> {
@@ -1493,23 +1814,34 @@ impl Doc {
                                 self.node(ke)?;
                             }
                             if !seen.insert(k.canonical(&self.anchors)) {
-                                let at = if self.path.is_empty() {
-                                    String::from("the root mapping")
-                                } else {
-                                    format!("`{}`", self.path.join("."))
+                                let mut err = Error::at_path(
+                                    ErrorKind::Duplicate,
+                                    &self.path,
+                                    format!("duplicate key `{k}`"),
+                                );
+                                // Where the key is: a plain key keeps no
+                                // span, so look for it before its value.
+                                let at = match k {
+                                    MapKey::Complex(ke) => ke.meta.span.range().map(|r| r.start),
+                                    MapKey::Str(name) => v.meta.span.range().map(|r| {
+                                        self.source
+                                            .and_then(|src| key_before(src, name, r.start))
+                                            .unwrap_or(r.start)
+                                    }),
                                 };
-                                return Err(Error::Parse(format!(
-                                    "duplicate mapping key `{k}` in {at}"
-                                )));
+                                if let (Some(src), Some(at)) = (self.source, at) {
+                                    err = err.at_offset_of(src, at);
+                                }
+                                return Err(err);
                             }
-                            self.path.push(k.to_string());
+                            self.path.push(crate::Seg::key(k.to_string()));
                             self.node(v)?;
                             self.path.pop();
                         }
                     }
                     Node::Seq(items) => {
                         for (i, it) in items.iter().enumerate() {
-                            self.path.push(i.to_string());
+                            self.path.push(crate::Seg::Index(i));
                             self.node(it)?;
                             self.path.pop();
                         }
@@ -1521,9 +1853,11 @@ impl Doc {
         }
         Walk {
             anchors: Anchors::new(),
-            path: Vec::new(),
+            path: crate::Path::root(),
+            source: self.origin.source.as_deref(),
         }
         .node(&self.root)
+        .map_err(|e| self.tag(e))
     }
 
     /// The root node.
@@ -1538,6 +1872,29 @@ impl Doc {
     }
 }
 
+/// Where the plain key `key` of a value starting at `value` is: the
+/// nearest `key:` before it, on its line or the two lines above, that
+/// starts a line's content or follows a flow indicator.
+fn key_before(src: &str, key: &str, value: usize) -> Option<usize> {
+    let mut from = src[..value].rfind('\n').map_or(0, |i| i + 1);
+    for _ in 0..2 {
+        from = src[..from.saturating_sub(1)]
+            .rfind('\n')
+            .map_or(0, |i| i + 1);
+    }
+    let window = &src[from..value];
+    window
+        .rmatch_indices(key)
+        .map(|(i, _)| from + i)
+        .find(|&at| {
+            let after = src[at + key.len()..].trim_start_matches([' ', '\t']);
+            let line = src[..at].rfind('\n').map_or(0, |i| i + 1);
+            let before = src[line..at].trim_end_matches([' ', '\t']);
+            after.starts_with(':')
+                && (before.is_empty() || before.ends_with(['-', '?', '{', ',', '[']))
+        })
+}
+
 /// `# text` on its own line.
 fn push_comment_line(c: &str, out: &mut String) {
     out.push('#');
@@ -1548,10 +1905,157 @@ fn push_comment_line(c: &str, out: &mut String) {
     out.push('\n');
 }
 
-impl std::str::FromStr for Doc {
+impl std::str::FromStr for Document {
     type Err = Error;
 
+    /// [`Document::parse`].
     fn from_str(input: &str) -> Result<Self, Error> {
-        crate::compose::compose_first(input, &crate::ParseOptions::default())
+        Document::parse(input)
     }
+}
+
+/// Trees deeper than this are written without recursion.
+pub(crate) const EMIT_DEPTH: usize = 512;
+
+/// Nesting depth of a tree (collections), computed without recursion.
+pub(crate) fn tree_depth(root: &Elem) -> usize {
+    let mut max = 0;
+    let mut stack = vec![(root, 0usize)];
+    while let Some((e, d)) = stack.pop() {
+        match &e.node {
+            Node::Seq(items) => {
+                max = max.max(d + 1);
+                stack.extend(items.iter().map(|i| (i, d + 1)));
+            }
+            Node::Map(entries) => {
+                max = max.max(d + 1);
+                for (k, v) in entries {
+                    stack.push((v, d + 1));
+                    if let MapKey::Complex(ke) = k {
+                        stack.push((ke, d + 1));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    max
+}
+
+impl fmt::Display for Elem {
+    /// The element as YAML in flow style: on one line unless comments
+    /// inside need more (`{name: web, ports: [80, 443]}`), with its anchor
+    /// and tag; strings are quoted only when they must be (`"true"`).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&crate::emitter::value_text(self))
+    }
+}
+
+impl fmt::Display for Node {
+    /// The value as YAML in flow style, as [`Elem`]'s `Display` writes it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&Elem::new(self.clone()), f)
+    }
+}
+
+impl fmt::Display for Document {
+    /// The document as YAML. A parsed document keeps its source text:
+    /// untouched, it is written back byte for byte, and after edits only
+    /// the changed entries are rewritten ([`Document::reformat`] rewrites
+    /// everything; [`Document::to_string_preserving`] fails rather than
+    /// rewrite more than the edits). Documents built in code, and parts
+    /// that changed, use the emitter's layout: directives, `---` and `...`
+    /// when the document has them, and CRLF line breaks when the source
+    /// used them.
+    ///
+    /// A tree nested deeper than 512 collections (only code builds one:
+    /// parsing stops at
+    /// [`ParseOptions::with_max_depth`](crate::ParseOptions::with_max_depth))
+    /// is written on one line in flow style, without its comments.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text())
+    }
+}
+
+/// `root` in flow style, without recursion: for trees too deep for the
+/// emitter. Strings are double-quoted; comments and styles are left out.
+pub(crate) fn flow_text(root: &Elem) -> String {
+    enum Work<'a> {
+        Elem(&'a Elem),
+        Key(&'a MapKey),
+        Text(&'static str),
+    }
+    fn quoted(out: &mut String, s: &str) {
+        out.push('"');
+        for c in s.chars() {
+            match c {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\n' => out.push_str("\\n"),
+                '\t' => out.push_str("\\t"),
+                '\r' => out.push_str("\\r"),
+                c if (c as u32) < 0x20 || c == '\u{7f}' => {
+                    out.push_str(&format!("\\x{:02X}", c as u32));
+                }
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+    }
+    let mut out = String::new();
+    let mut work = vec![Work::Elem(root)];
+    while let Some(w) = work.pop() {
+        match w {
+            Work::Text(t) => out.push_str(t),
+            Work::Key(MapKey::Str(k)) => quoted(&mut out, k),
+            Work::Key(MapKey::Complex(e)) => work.push(Work::Elem(e)),
+            Work::Elem(e) => {
+                if let Some(tag) = &e.meta.tag {
+                    out.push_str(tag);
+                    out.push(' ');
+                }
+                if let Some(anchor) = &e.meta.anchor {
+                    out.push('&');
+                    out.push_str(anchor);
+                    out.push(' ');
+                }
+                match &e.node {
+                    Node::Scalar(Scalar::Str(s)) => quoted(&mut out, s),
+                    Node::Scalar(Scalar::Num { text }) => out.push_str(text),
+                    Node::Scalar(Scalar::Bool(b)) => {
+                        out.push_str(if *b { "true" } else { "false" })
+                    }
+                    Node::Scalar(Scalar::Null) => out.push_str("null"),
+                    Node::Alias(a) => {
+                        out.push('*');
+                        out.push_str(a);
+                    }
+                    Node::Seq(items) => {
+                        out.push('[');
+                        work.push(Work::Text("]"));
+                        for (i, item) in items.iter().enumerate().rev() {
+                            work.push(Work::Elem(item));
+                            if i > 0 {
+                                work.push(Work::Text(", "));
+                            }
+                        }
+                    }
+                    Node::Map(entries) => {
+                        out.push('{');
+                        work.push(Work::Text("}"));
+                        for (i, (k, v)) in entries.iter().enumerate().rev() {
+                            work.push(Work::Elem(v));
+                            work.push(Work::Text(": "));
+                            work.push(Work::Key(k));
+                            if i > 0 {
+                                work.push(Work::Text(", "));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.push('\n');
+    out
 }

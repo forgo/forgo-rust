@@ -1310,7 +1310,7 @@ fn probe_list() -> Vec<probes::Probe> {
                 "forgo_lib_yaml = {{ path = {:?} }}",
                 forgo.display().to_string()
             ),
-            &debug("forgo_lib_yaml::Doc::from_stream(&text).expect(\"valid\")"),
+            &debug("forgo_lib_yaml::Stream::parse(&text).expect(\"valid\")"),
         ),
         serde_family("serde_yaml", "0.9.34", "serde_yaml"),
         serde_family("serde_yaml_ng", "0.10.0", "serde_yaml_ng"),

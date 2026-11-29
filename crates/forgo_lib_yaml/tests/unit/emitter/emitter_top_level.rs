@@ -12,12 +12,12 @@
 //! tests which validate compliance, these tests validate internal correctness
 //! and error handling.
 
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::Document;
 
 #[test]
 fn top_level_block_scalar_is_emitted_with_pipe() {
-    let d = Doc::from_str("|\n  hi\n  there\n").unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse("|\n  hi\n  there\n").unwrap();
+    let out = d.to_string();
     assert!(out.starts_with("|\n"));
     assert!(out.contains("  hi\n"));
     assert!(out.contains("  there\n"));
@@ -25,7 +25,7 @@ fn top_level_block_scalar_is_emitted_with_pipe() {
 
 #[test]
 fn top_level_quoted_scalar_stays_quoted_when_preferred() {
-    let d = Doc::from_str("\"k: v\"\n").unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse("\"k: v\"\n").unwrap();
+    let out = d.to_string();
     assert!(out.starts_with("\"k: v\"\n"), "{out}");
 }

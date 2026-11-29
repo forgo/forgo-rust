@@ -15,7 +15,7 @@
 use crate::common;
 
 use common::Fixture;
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::Document;
 
 // ============================================================================
 // 5.1 Character Set
@@ -221,8 +221,8 @@ fn ch_5_4_02_carriage_return_line_feed() {
 fn ch_5_4_03_normalized_line_breaks() {
     // CRLF should be normalized to LF
     let input = "key: value\r\n";
-    let doc = Doc::from_str(input).unwrap();
-    let output = doc.to_string().unwrap();
+    let doc = Document::parse(input).unwrap();
+    let output = doc.to_string();
     // Output should use LF, not CRLF
     assert!(!output.contains("\r\n") || output.contains("\n"));
 }
@@ -477,8 +477,8 @@ fn ch_5_7_20_escape_32bit_unicode() {
 fn ch_5_7_21_escape_only_in_double_quoted() {
     // Escapes should only work in double-quoted strings
     let single_quoted = "text: '\\n'\n";
-    let doc = Doc::from_str(single_quoted).unwrap();
-    let output = doc.to_string().unwrap();
+    let doc = Document::parse(single_quoted).unwrap();
+    let output = doc.to_string();
     // In single-quoted, \n should be literal, not escaped
     assert!(output.contains("\\n") || output.contains("'\\n'"));
 }
@@ -636,7 +636,7 @@ fn ch_5_8_1_10_unicode_zero_width_characters() {
 fn ch_5_8_2_01_null_character_error() {
     // U+0000 (NULL) is not allowed in plain scalars
     let input = "key: value\0more\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_err(),
         "NULL character should be rejected in plain scalars"
@@ -647,7 +647,7 @@ fn ch_5_8_2_01_null_character_error() {
 fn ch_5_8_2_02_backspace_character_error() {
     // U+0008 (BACKSPACE) is not allowed
     let input = "key: value\u{0008}more\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(result.is_err(), "Backspace character should be rejected");
 }
 
@@ -655,7 +655,7 @@ fn ch_5_8_2_02_backspace_character_error() {
 fn ch_5_8_2_03_vertical_tab_error() {
     // U+000B (VERTICAL TAB) is not allowed
     let input = "key: value\u{000B}more\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(result.is_err(), "Vertical tab should be rejected");
 }
 
@@ -663,7 +663,7 @@ fn ch_5_8_2_03_vertical_tab_error() {
 fn ch_5_8_2_04_form_feed_error() {
     // U+000C (FORM FEED) is not allowed
     let input = "key: value\u{000C}more\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(result.is_err(), "Form feed should be rejected");
 }
 
@@ -671,7 +671,7 @@ fn ch_5_8_2_04_form_feed_error() {
 fn ch_5_8_2_05_delete_character_error() {
     // U+007F (DELETE) is not allowed
     let input = "key: value\u{007F}more\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(result.is_err(), "Delete character should be rejected");
 }
 
@@ -679,7 +679,7 @@ fn ch_5_8_2_05_delete_character_error() {
 fn ch_5_8_2_06_c1_control_characters_error() {
     // U+0080..U+009F (C1 control characters) are not allowed
     let input = "key: value\u{0081}more\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(result.is_err(), "C1 control characters should be rejected");
 }
 
@@ -753,7 +753,7 @@ fn ch_5_8_3_05_paragraph_separator() {
 fn ch_5_8_4_01_invalid_escape_letter() {
     // Invalid escape like \q
     let input = "text: \"\\q\"\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_err(),
         "Invalid escape sequence \\q should be rejected"
@@ -764,7 +764,7 @@ fn ch_5_8_4_01_invalid_escape_letter() {
 fn ch_5_8_4_02_incomplete_hex_escape() {
     // Incomplete \xNN escape
     let input = "text: \"\\x4\"\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_err(),
         "Incomplete hex escape \\x4 should be rejected"
@@ -775,7 +775,7 @@ fn ch_5_8_4_02_incomplete_hex_escape() {
 fn ch_5_8_4_03_incomplete_unicode16_escape() {
     // Incomplete \uNNNN escape
     let input = "text: \"\\u004\"\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_err(),
         "Incomplete unicode escape \\u004 should be rejected"
@@ -786,7 +786,7 @@ fn ch_5_8_4_03_incomplete_unicode16_escape() {
 fn ch_5_8_4_04_incomplete_unicode32_escape() {
     // Incomplete \UNNNNNNNN escape
     let input = "text: \"\\U0000004\"\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_err(),
         "Incomplete 32-bit unicode escape should be rejected"
@@ -797,7 +797,7 @@ fn ch_5_8_4_04_incomplete_unicode32_escape() {
 fn ch_5_8_4_05_invalid_hex_digits() {
     // Invalid hex digits in escape
     let input = "text: \"\\x4G\"\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_err(),
         "Invalid hex digits in escape should be rejected"
@@ -808,12 +808,12 @@ fn ch_5_8_4_05_invalid_hex_digits() {
 fn ch_5_8_4_06_escape_at_end_of_string() {
     // Escape at end of string without target
     let input = "text: \"value\\\"\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     // This might be a valid escaped quote, so check carefully
     // The parser may reject the incomplete escape; if it accepts it as an
     // escaped quote:
     if let Ok(doc) = result {
-        let output = doc.to_string().unwrap();
+        let output = doc.to_string();
         assert!(output.contains("value"));
     }
 }
@@ -825,7 +825,7 @@ fn ch_5_8_4_06_escape_at_end_of_string() {
 fn ch_5_8_5_01_high_surrogate_alone() {
     // High surrogate (U+D800..U+DBFF) without low surrogate
     let input = "text: \"\\uD800\"\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_err(),
         "High surrogate without low surrogate should be rejected"
@@ -836,7 +836,7 @@ fn ch_5_8_5_01_high_surrogate_alone() {
 fn ch_5_8_5_02_low_surrogate_alone() {
     // Low surrogate (U+DC00..U+DFFF) without high surrogate
     let input = "text: \"\\uDC00\"\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_err(),
         "Low surrogate without high surrogate should be rejected"
@@ -847,7 +847,7 @@ fn ch_5_8_5_02_low_surrogate_alone() {
 fn ch_5_8_5_03_reversed_surrogate_pair() {
     // Low surrogate before high surrogate
     let input = "text: \"\\uDC00\\uD800\"\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     assert!(
         result.is_err(),
         "Reversed surrogate pair should be rejected"
@@ -858,11 +858,11 @@ fn ch_5_8_5_03_reversed_surrogate_pair() {
 fn ch_5_8_5_04_valid_surrogate_pair() {
     // Valid surrogate pair (U+D800 + U+DC00 = U+10000)
     let input = "text: \"\\uD800\\uDC00\"\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     if let Ok(doc) = result {
         // Implementation supports surrogate pairs correctly
-        let output = doc.to_string().unwrap();
+        let output = doc.to_string();
         // Should represent U+10000 (Linear B Syllable B008 A)
         assert!(!output.is_empty());
     } else {
@@ -950,7 +950,7 @@ fn ch_5_8_6_06_asterisk_in_plain_scalar() {
 fn ch_5_8_6_07_bracket_in_plain_scalar() {
     // Brackets in plain scalar in block context
     let input = "text: [not a flow sequence]\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     if result.is_ok() {
         // Implementation allows brackets in plain scalars
@@ -964,7 +964,7 @@ fn ch_5_8_6_07_bracket_in_plain_scalar() {
 fn ch_5_8_6_08_brace_in_plain_scalar() {
     // Braces in plain scalar in block context
     let input = "text: {not a flow mapping}\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     if result.is_ok() {
         // Implementation allows braces in plain scalars

@@ -1,9 +1,10 @@
-//! forgo_lib_yaml: events, `Doc` loading and emission.
+//! forgo_lib_yaml: events, `Document` loading and emission.
 
 use crate::data::{Data, float_text};
 use crate::libs::Emitter;
 use crate::suite::{Anchor, Ev, Style};
-use forgo_lib_yaml::{Doc, Elem, Event, MapKey, Node, Scalar, ScalarStyle};
+use forgo_lib_yaml::syntax::{Event, ScalarStyle};
+use forgo_lib_yaml::{Document, Elem, MapKey, Node, Scalar, Stream};
 use std::collections::HashMap;
 
 fn anchor(a: Option<std::borrow::Cow<'_, str>>) -> Anchor {
@@ -12,7 +13,7 @@ fn anchor(a: Option<std::borrow::Cow<'_, str>>) -> Anchor {
 
 pub fn events(s: &str) -> Result<Vec<Ev>, String> {
     let mut out = Vec::new();
-    for r in forgo_lib_yaml::events(s) {
+    for r in forgo_lib_yaml::syntax::events(s) {
         let (ev, _) = r.map_err(|e| e.to_string())?;
         out.push(match ev {
             Event::StreamStart => Ev::StreamStart,
@@ -65,7 +66,7 @@ pub fn events(s: &str) -> Result<Vec<Ev>, String> {
 
 pub fn count_events(s: &str) -> Result<usize, String> {
     let mut n = 0;
-    for r in forgo_lib_yaml::events(s) {
+    for r in forgo_lib_yaml::syntax::events(s) {
         r.map_err(|e| e.to_string())?;
         n += 1;
     }
@@ -73,7 +74,11 @@ pub fn count_events(s: &str) -> Result<usize, String> {
 }
 
 pub fn load_bench(s: &str) -> Result<usize, String> {
-    crate::libs::held(Doc::from_stream(s).map_err(|e| e.to_string()))
+    crate::libs::held(
+        Stream::parse(s)
+            .map(Stream::into_documents)
+            .map_err(|e| e.to_string()),
+    )
 }
 
 /// Core-schema tags are applied by the composer; other tags are kept.
@@ -89,7 +94,7 @@ fn is_core_tag(t: &str) -> bool {
 }
 
 fn elem(e: &Elem, anchors: &mut HashMap<String, Data>) -> Result<Data, String> {
-    let v = match &e.node {
+    let v = match e.node() {
         Node::Scalar(Scalar::Null) => Data::Null,
         Node::Scalar(Scalar::Bool(b)) => Data::Bool(*b),
         Node::Scalar(Scalar::Str(s)) => Data::Str(s.clone()),
@@ -119,20 +124,20 @@ fn elem(e: &Elem, anchors: &mut HashMap<String, Data>) -> Result<Data, String> {
             .cloned()
             .ok_or_else(|| format!("undefined alias *{name}"))?,
     };
-    let v = match e.meta.tag.as_deref() {
+    let v = match e.meta().tag() {
         Some(t) if t != "!" && !is_core_tag(t) => Data::Tagged(t.to_string(), Box::new(v)),
         _ => v,
     };
-    if let Some(a) = &e.meta.anchor {
-        anchors.insert(a.clone(), v.clone());
+    if let Some(a) = e.meta().anchor() {
+        anchors.insert(a.to_string(), v.clone());
     }
     Ok(v)
 }
 
-/// A stream without documents loads as one placeholder `Doc` (it keeps the
+/// A stream without documents loads as one placeholder `Document` (it keeps the
 /// stream's comments); it holds no data.
 pub fn load(s: &str) -> Result<Vec<Data>, String> {
-    let docs = Doc::from_stream(s).map_err(|e| e.to_string())?;
+    let docs = Stream::parse(s).map_err(|e| e.to_string())?;
     docs.iter()
         .filter(|d| !d.is_placeholder())
         .map(|d| elem(d.root(), &mut HashMap::new()))
@@ -142,31 +147,23 @@ pub fn load(s: &str) -> Result<Vec<Data>, String> {
 /// Parsed documents keep their source and write it back where the tree is
 /// unchanged; `reformat` makes the emitter render the whole tree, as the
 /// other libraries' emitters do.
-fn rendered(s: &str) -> Result<Vec<Doc>, String> {
-    let mut docs = Doc::from_stream(s).map_err(|e| e.to_string())?;
-    docs.iter_mut().for_each(Doc::reformat);
+fn rendered(s: &str) -> Result<Stream, String> {
+    let mut docs = Stream::parse(s).map_err(|e| e.to_string())?;
+    docs.iter_mut().for_each(Document::reformat);
     Ok(docs)
 }
 
 pub fn emit(s: &str) -> Result<String, String> {
-    Doc::to_stream_string(&rendered(s)?).map_err(|e| e.to_string())
+    Ok(rendered(s)?.to_string())
 }
 
 pub fn emitter(s: &str) -> Result<Emitter, String> {
     let docs = rendered(s)?;
-    Ok(Box::new(move || {
-        Doc::to_stream_string(&docs)
-            .map(|t| t.len())
-            .map_err(|e| e.to_string())
-    }))
+    Ok(Box::new(move || Ok(docs.to_string().len())))
 }
 
 /// Writing untouched parsed documents back (their source text).
 pub fn writer(s: &str) -> Result<Emitter, String> {
-    let docs = Doc::from_stream(s).map_err(|e| e.to_string())?;
-    Ok(Box::new(move || {
-        Doc::to_stream_string(&docs)
-            .map(|t| t.len())
-            .map_err(|e| e.to_string())
-    }))
+    let docs = Stream::parse(s).map_err(|e| e.to_string())?;
+    Ok(Box::new(move || Ok(docs.to_string().len())))
 }

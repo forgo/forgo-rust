@@ -15,7 +15,7 @@
 use crate::common;
 
 use common::Fixture;
-use forgo_lib_yaml::{Doc, Node, Scalar};
+use forgo_lib_yaml::{Document, Node, Scalar, Stream};
 
 // ============================================================================
 // 3.1 Processes
@@ -39,8 +39,8 @@ fn ch_3_1_1_01_native_to_representation() {
 fn ch_3_1_1_02_serialization_imposes_order() {
     // Serialization imposes ordering on mapping keys
     let input = "key1: value1\nkey2: value2\nkey3: value3\n";
-    let doc = Doc::from_str(input).unwrap();
-    let output = doc.to_string().unwrap();
+    let doc = Document::parse(input).unwrap();
+    let output = doc.to_string();
 
     // Output should maintain some consistent ordering
     assert!(output.contains("key1"));
@@ -64,8 +64,8 @@ fn ch_3_1_1_03_aliasing_duplicate_nodes() {
 fn ch_3_1_1_04_presentation_formatting() {
     // Presentation adds formatting and styling
     let input = "key: value\n";
-    let doc = Doc::from_str(input).unwrap();
-    let output = doc.to_string().unwrap();
+    let doc = Document::parse(input).unwrap();
+    let output = doc.to_string();
 
     // Output should be valid YAML text
     assert!(output.contains("key"));
@@ -102,7 +102,7 @@ fn ch_3_1_2_02_composing_stage() {
 fn ch_3_1_2_03_construction_stage() {
     // Construction builds native structures from representation
     let input = "string: hello\nnumber: 123\nbool: true\n";
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
 
     let Node::Map(root) = doc.root().node() else {
         panic!("Expected map");
@@ -120,8 +120,8 @@ fn ch_3_1_2_04_presentation_details_discarded() {
     let input1 = "key: value\n";
     let input2 = "key:    value   \n"; // Extra whitespace
 
-    let doc1 = Doc::from_str(input1).unwrap();
-    let doc2 = Doc::from_str(input2).unwrap();
+    let doc1 = Document::parse(input1).unwrap();
+    let doc2 = Document::parse(input2).unwrap();
 
     // Both should produce same logical structure
     let Node::Map(m1) = doc1.root().node() else {
@@ -138,7 +138,7 @@ fn ch_3_1_2_04_presentation_details_discarded() {
 fn ch_3_1_2_05_serialization_details_discarded() {
     // Construction must not depend on serialization details (anchor names, key order)
     let input = "a: 1\nb: 2\nc: 3\n";
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
 
     // The representation should be independent of key order
     let Node::Map(root) = doc.root().node() else {
@@ -157,7 +157,7 @@ fn ch_3_1_2_05_serialization_details_discarded() {
 fn ch_3_2_1_01_nodes_are_typed() {
     // All nodes must have tags (explicit or implicit)
     let input = "string: text\nnumber: 42\nlist: [a, b]\n";
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
 
     // Root should be a mapping node
     assert!(matches!(doc.root().node(), Node::Map(_)));
@@ -167,7 +167,7 @@ fn ch_3_2_1_01_nodes_are_typed() {
 fn ch_3_2_1_02_scalars_have_content() {
     // Scalar nodes contain string content
     let input = "text: hello world\n";
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
 
     let Node::Map(root) = doc.root().node() else {
         panic!("Expected map");
@@ -181,7 +181,7 @@ fn ch_3_2_1_02_scalars_have_content() {
 fn ch_3_2_1_03_sequences_are_ordered() {
     // Sequence nodes maintain ordered entries
     let input = "list:\n  - first\n  - second\n  - third\n";
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
 
     let Node::Map(root) = doc.root().node() else {
         panic!("Expected map");
@@ -195,7 +195,7 @@ fn ch_3_2_1_03_sequences_are_ordered() {
 fn ch_3_2_1_04_mappings_are_unordered() {
     // Mapping nodes are conceptually unordered
     let input = "map:\n  key1: val1\n  key2: val2\n";
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
 
     let Node::Map(root) = doc.root().node() else {
         panic!("Expected map");
@@ -209,7 +209,7 @@ fn ch_3_2_1_04_mappings_are_unordered() {
 fn ch_3_2_1_05_anchors_create_graph() {
     // Anchors and aliases create graph structure
     let input = "first: &anchor value\nsecond: *anchor\n";
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
 
     // Both should reference the same logical value
     let Node::Map(root) = doc.root().node() else {
@@ -239,7 +239,7 @@ fn ch_3_3_02_ill_formed_rejected() {
     // Ill-formed input should be rejected. (`key: value\n  - x` is NOT
     // ill-formed: the indented line continues the plain scalar.)
     let invalid = "key: [unclosed, flow\n";
-    let result = Doc::from_str(invalid);
+    let result = Document::parse(invalid);
 
     // Should fail to parse
     assert!(result.is_err());
@@ -249,7 +249,7 @@ fn ch_3_3_02_ill_formed_rejected() {
 fn ch_3_3_03_unidentified_alias() {
     // Alias without prior anchor should fail
     let invalid = "value: *undefined\n";
-    let result = Doc::from_str(invalid);
+    let result = Document::parse(invalid);
 
     // Should fail during composition
     assert!(result.is_err());
@@ -271,7 +271,7 @@ fn ch_3_3_04_valid_alias_reference() {
 fn ch_3_3_05_duplicate_mapping_keys() {
     // Non-unique mapping keys may be rejected or handled
     let input = "key: value1\nkey: value2\n";
-    let doc = Doc::from_str(input);
+    let doc = Document::parse(input);
 
     // Implementation may accept or reject duplicates
     // This test just ensures it doesn't panic
@@ -298,7 +298,7 @@ fn ch_3_3_06_tag_resolution() {
 fn ch_3_4_01_scalar_equality() {
     // Scalars are equal if tags and content match
     let input = "a: test\nb: test\n";
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
 
     let Node::Map(root) = doc.root().node() else {
         panic!("Expected map");
@@ -320,7 +320,7 @@ fn ch_3_4_01_scalar_equality() {
 fn ch_3_4_02_collection_equality() {
     // Collections are equal if entries are equal
     let input = "list1: [a, b, c]\nlist2: [a, b, c]\n";
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
 
     let Node::Map(root) = doc.root().node() else {
         panic!("Expected map");
@@ -334,7 +334,7 @@ fn ch_3_4_02_collection_equality() {
 fn ch_3_4_03_identity_vs_equality() {
     // Anchored nodes: identity vs equality
     let input = "anchor: &ref [1, 2, 3]\nalias: *ref\ncopy: [1, 2, 3]\n";
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
 
     let Node::Map(root) = doc.root().node() else {
         panic!("Expected map");
@@ -389,11 +389,11 @@ fn ch_3_5_03_aliases_preserved() {
 fn ch_3_5_04_types_preserved() {
     // Type information should be preserved
     let input = "null: null\nbool: true\nint: 42\nfloat: 3.14\nstr: text\n";
-    let doc = Doc::from_str(input).unwrap();
-    let output = doc.to_string().unwrap();
+    let doc = Document::parse(input).unwrap();
+    let output = doc.to_string();
 
     // Re-parse and verify types are maintained
-    let doc2 = Doc::from_str(&output).unwrap();
+    let doc2 = Document::parse(&output).unwrap();
     let Node::Map(root) = doc2.root().node() else {
         panic!("Expected map");
     };
@@ -417,8 +417,8 @@ fn ch_3_6_01_whitespace_irrelevant() {
     let compact = "key: value\n";
     let spaced = "key:    value   \n";
 
-    let doc1 = Doc::from_str(compact).unwrap();
-    let doc2 = Doc::from_str(spaced).unwrap();
+    let doc1 = Document::parse(compact).unwrap();
+    let doc2 = Document::parse(spaced).unwrap();
 
     // Both should produce same structure
     let Node::Map(m1) = doc1.root().node() else {
@@ -437,8 +437,8 @@ fn ch_3_6_02_comments_ignored() {
     let with_comments = "# Comment\nkey: value # inline\n";
     let without = "key: value\n";
 
-    let doc1 = Doc::from_str(with_comments).unwrap();
-    let doc2 = Doc::from_str(without).unwrap();
+    let doc1 = Document::parse(with_comments).unwrap();
+    let doc2 = Document::parse(without).unwrap();
 
     // Both should produce same content
     let Node::Map(m1) = doc1.root().node() else {
@@ -458,9 +458,9 @@ fn ch_3_6_03_style_irrelevant() {
     let quoted = "text: \"hello\"\n";
     let single = "text: 'hello'\n";
 
-    let doc1 = Doc::from_str(plain).unwrap();
-    let doc2 = Doc::from_str(quoted).unwrap();
-    let doc3 = Doc::from_str(single).unwrap();
+    let doc1 = Document::parse(plain).unwrap();
+    let doc2 = Document::parse(quoted).unwrap();
+    let doc3 = Document::parse(single).unwrap();
 
     // All should produce same content
     let Node::Map(m1) = doc1.root().node() else {
@@ -483,8 +483,8 @@ fn ch_3_6_04_collection_style_irrelevant() {
     let block = "list:\n  - a\n  - b\n";
     let flow = "list: [a, b]\n";
 
-    let doc1 = Doc::from_str(block).unwrap();
-    let doc2 = Doc::from_str(flow).unwrap();
+    let doc1 = Document::parse(block).unwrap();
+    let doc2 = Document::parse(flow).unwrap();
 
     // Both should produce same structure
     let Node::Map(m1) = doc1.root().node() else {
@@ -505,7 +505,7 @@ fn ch_3_6_04_collection_style_irrelevant() {
 fn ch_3_2_2_01_anchor_uniqueness_per_document() {
     // Anchor names must be unique within a document
     let input = "a: &duplicate value1\nb: &duplicate value2\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Should either error or handle gracefully (last wins)
     // YAML spec requires anchor names to be unique per document
@@ -525,7 +525,7 @@ fn ch_3_2_2_02_anchor_scope_does_not_cross_documents() {
 
     // The alias *ref in second document refers to undefined anchor
     // This should fail during stream parsing (multi-document)
-    let result = Doc::from_stream(input);
+    let result = Stream::parse(input);
     assert!(
         result.is_err(),
         "Anchor scope should not cross document boundaries"
@@ -536,7 +536,7 @@ fn ch_3_2_2_02_anchor_scope_does_not_cross_documents() {
 fn ch_3_2_2_03_circular_alias_self_reference() {
     // A node cannot reference itself directly
     let input = "a: &self\n  b: *self\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Circular references may be accepted (creating a graph)
     // or rejected depending on implementation
@@ -553,7 +553,7 @@ fn ch_3_2_2_03_circular_alias_self_reference() {
 fn ch_3_2_2_04_circular_alias_mutual() {
     // Mutual circular references: A -> B -> A
     let input = "a: &refA\n  child: *refB\nb: &refB\n  child: *refA\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // May be accepted (creates cycles) or rejected
     if result.is_err() {
@@ -594,7 +594,7 @@ fn ch_3_2_2_06_multiple_aliases_same_anchor() {
 fn ch_3_2_3_01_utf8_bom_handling() {
     // UTF-8 BOM (U+FEFF) should be stripped
     let input_with_bom = "\u{FEFF}key: value\n";
-    let doc = Doc::from_str(input_with_bom);
+    let doc = Document::parse(input_with_bom);
 
     // Should parse successfully, BOM stripped
     assert!(doc.is_ok(), "UTF-8 BOM should be accepted and stripped");
@@ -604,7 +604,7 @@ fn ch_3_2_3_01_utf8_bom_handling() {
 fn ch_3_2_3_02_yaml_directive_version() {
     // YAML directive specifies version
     let input = "%YAML 1.2\n---\nkey: value\n";
-    let doc = Doc::from_str(input);
+    let doc = Document::parse(input);
 
     assert!(doc.is_ok(), "YAML 1.2 directive should be accepted");
 }
@@ -613,7 +613,7 @@ fn ch_3_2_3_02_yaml_directive_version() {
 fn ch_3_2_3_03_yaml_directive_unsupported_version() {
     // YAML 1.3 doesn't exist yet
     let input = "%YAML 1.3\n---\nkey: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Should warn or error about unsupported version
     // Most implementations are lenient and parse anyway
@@ -630,16 +630,19 @@ fn ch_3_2_3_04_tag_directive_scope() {
 
     // First document can use !e! handle
     // Second document should not have access to !e! (unless redefined)
-    let doc = Doc::from_str(input);
+    let docs = Stream::parse(input).unwrap();
     // This tests directive scoping
-    assert!(doc.is_ok());
+    assert_eq!(docs.len(), 2);
+    assert_eq!(docs[0].tag_handles().len(), 1);
+    assert_eq!(docs[0].tag_handles()[0].0, "!e!");
+    assert!(docs[1].tag_handles().is_empty());
 }
 
 #[test]
 fn ch_3_2_3_05_duplicate_yaml_directive() {
     // Only one YAML directive allowed per document
     let input = "%YAML 1.2\n%YAML 1.2\n---\nkey: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Should error - duplicate directive
     assert!(
@@ -652,7 +655,7 @@ fn ch_3_2_3_05_duplicate_yaml_directive() {
 fn ch_3_2_3_06_duplicate_tag_handle() {
     // Cannot define the same tag handle twice
     let input = "%TAG !e! tag:example.com,2000:/\n%TAG !e! tag:other.com,2000:/\n---\nkey: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Should error - duplicate tag handle
     assert!(result.is_err(), "Duplicate TAG handle should be rejected");
@@ -662,7 +665,7 @@ fn ch_3_2_3_06_duplicate_tag_handle() {
 fn ch_3_2_3_07_directive_after_content() {
     // Directives must come before document content
     let input = "key: value\n%YAML 1.2\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Should error - directive after content
     assert!(
@@ -679,7 +682,7 @@ fn ch_3_2_3_07_directive_after_content() {
 fn ch_3_3_07_tabs_in_block_indentation() {
     // Tabs are not allowed in block indentation
     let input = "parent:\n\tchild: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Should error - tabs forbidden in indentation
     assert!(
@@ -703,7 +706,7 @@ fn ch_3_3_08_invalid_utf8_sequence() {
 fn ch_3_3_09_undefined_tag_handle() {
     // Using a tag handle that wasn't declared
     let input = "value: !undefined!type data\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Should error - tag handle not declared
     assert!(result.is_err(), "Undefined tag handle should be rejected");
@@ -713,7 +716,7 @@ fn ch_3_3_09_undefined_tag_handle() {
 fn ch_3_3_10_unknown_directive_ignored() {
     // Unknown directives should be ignored with warning
     let input = "%FUTURE 1.0\n---\nkey: value\n";
-    let doc = Doc::from_str(input);
+    let doc = Document::parse(input);
 
     // Should parse successfully, ignoring unknown directive
     assert!(doc.is_ok(), "Unknown directives should be ignored");
@@ -739,7 +742,7 @@ fn ch_3_4_01_explicit_tag_overrides_inference() {
 fn ch_3_4_02_tag_resolution_priority() {
     // Tag resolution: explicit > non-specific > schema default
     let input = "explicit: !!int 42\nimplicit: 42\n";
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
 
     let Node::Map(root) = doc.root().node() else {
         panic!("Expected map");
@@ -859,7 +862,7 @@ fn ch_3_7_2_01_duplicate_keys_different_formats() {
     // Keys that are semantically equal but written differently
     // For example: 0o13 (octal) and 11 (decimal) should be duplicate keys
     let input = "0o13: octal\n11: decimal\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Spec requires duplicate key detection based on canonical form
     // Most implementations will accept this (last wins), but strict
@@ -878,7 +881,7 @@ fn ch_3_7_2_01_duplicate_keys_different_formats() {
 fn ch_3_7_2_02_duplicate_keys_canonical_comparison() {
     // Different representations of same string
     let input = "\"key\": value1\nkey: value2\n";
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
 
     let Node::Map(m) = doc.root().node() else {
         panic!("Expected map");
@@ -902,18 +905,18 @@ fn ch_3_7_2_02_duplicate_keys_canonical_comparison() {
 #[test]
 fn ch_3_7_2_02b_duplicate_keys_through_aliases() {
     // An alias key equals the node it names.
-    let doc = Doc::from_str("&k a: 1\n*k : 2\n").unwrap();
+    let doc = Document::parse("&k a: 1\n*k : 2\n").unwrap();
     assert!(doc.check_unique_keys().is_err());
     // X38W: `*a` names the key `[a, b]` of the first entry.
-    let doc = Doc::from_str("{ &a [a, &b b]: *b, *a : [c, *b, d]}\n").unwrap();
+    let doc = Document::parse("{ &a [a, &b b]: *b, *a : [c, *b, d]}\n").unwrap();
     assert!(doc.check_unique_keys().is_err());
     // An alias names the latest anchor before it.
-    let doc = Doc::from_str("x: &k a\n&k b: 1\n*k : 2\n").unwrap();
+    let doc = Document::parse("x: &k a\n&k b: 1\n*k : 2\n").unwrap();
     assert!(doc.check_unique_keys().is_err());
-    let doc = Doc::from_str("&k a: 1\nx: &k b\n*k : 2\n").unwrap();
+    let doc = Document::parse("&k a: 1\nx: &k b\n*k : 2\n").unwrap();
     assert!(doc.check_unique_keys().is_ok());
     // A node holding an alias to itself doesn't loop.
-    let doc = Doc::from_str("&s [*s]: 1\n[[x]]: 2\n").unwrap();
+    let doc = Document::parse("&s [*s]: 1\n[[x]]: 2\n").unwrap();
     assert!(doc.check_unique_keys().is_ok());
 }
 
@@ -921,7 +924,7 @@ fn ch_3_7_2_02b_duplicate_keys_through_aliases() {
 fn ch_3_7_2_03_duplicate_keys_numeric_formats() {
     // Different numeric formats: hexadecimal and decimal
     let input = "0xB: hex\n11: decimal\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Should detect duplicates based on resolved numeric value
     if let Ok(doc) = result {
@@ -978,7 +981,7 @@ fn ch_3_7_4_01_different_directives_per_document() {
     // Each document in a stream can have different directives
     let input =
         "%YAML 1.2\n---\nfirst: doc1\n---\n%TAG !custom! tag:example.com,2000:/\nsecond: doc2\n";
-    let result = Doc::from_str(input);
+    let result = Stream::parse(input);
 
     // Directives are per-document, but same encoding required
     // Some parsers may only parse first document
@@ -991,7 +994,7 @@ fn ch_3_7_4_01_different_directives_per_document() {
 fn ch_3_7_4_02_bom_in_middle_of_stream() {
     // BOM can appear at start of any document in a stream
     let input = "---\nfirst: doc1\n---\n\u{FEFF}second: doc2\n";
-    let result = Doc::from_str(input);
+    let result = Stream::parse(input);
 
     // Should either accept BOM at document start or error gracefully
     if result.is_ok() {
@@ -1044,7 +1047,7 @@ fn ch_3_7_5_02_comments_between_collection_items() {
 fn ch_3_7_5_03_comment_after_directive() {
     // Comments can follow directives
     let input = "%YAML 1.2 # This is a comment\n---\nkey: value\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // Should parse successfully
     assert!(
@@ -1076,7 +1079,7 @@ fn ch_3_7_7_01_scalar_equality_requires_tag_match() {
     // Two scalars are equal only if tags AND content match
     // !!str "42" is NOT equal to !!int 42
     let input = "str_num: !!str 42\nint_num: !!int 42\n";
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
 
     let Node::Map(m) = doc.root().node() else {
         panic!("Expected map");
@@ -1090,7 +1093,7 @@ fn ch_3_7_7_01_scalar_equality_requires_tag_match() {
 fn ch_3_7_7_02_collection_equality_requires_content_match() {
     // Two collections are equal if their content matches
     let input = "list1: [1, 2, 3]\nlist2: [1, 2, 3]\n";
-    let doc = Doc::from_str(input).unwrap();
+    let doc = Document::parse(input).unwrap();
 
     let Node::Map(m) = doc.root().node() else {
         panic!("Expected map");
@@ -1108,8 +1111,8 @@ fn ch_3_7_8_01_construction_ignores_comments() {
     let with_comments = "key: value # comment\nlist: # comment\n  - item # comment\n";
     let without_comments = "key: value\nlist:\n  - item\n";
 
-    let doc1 = Doc::from_str(with_comments).unwrap();
-    let doc2 = Doc::from_str(without_comments).unwrap();
+    let doc1 = Document::parse(with_comments).unwrap();
+    let doc2 = Document::parse(without_comments).unwrap();
 
     // Should produce identical representation graphs
     let Node::Map(m1) = doc1.root().node() else {
@@ -1128,8 +1131,8 @@ fn ch_3_7_8_02_construction_ignores_whitespace_style() {
     let compact = "key: value\nlist: [1, 2, 3]\n";
     let expanded = "key:   value\nlist:\n  - 1\n  - 2\n  - 3\n";
 
-    let doc1 = Doc::from_str(compact).unwrap();
-    let doc2 = Doc::from_str(expanded).unwrap();
+    let doc1 = Document::parse(compact).unwrap();
+    let doc2 = Document::parse(expanded).unwrap();
 
     // Should produce equivalent structures
     let Node::Map(m1) = doc1.root().node() else {
@@ -1148,8 +1151,8 @@ fn ch_3_7_8_03_construction_ignores_key_order() {
     let order1 = "a: 1\nb: 2\nc: 3\n";
     let order2 = "c: 3\na: 1\nb: 2\n";
 
-    let doc1 = Doc::from_str(order1).unwrap();
-    let doc2 = Doc::from_str(order2).unwrap();
+    let doc1 = Document::parse(order1).unwrap();
+    let doc2 = Document::parse(order2).unwrap();
 
     // Should produce equivalent mappings (order may differ in iteration)
     let Node::Map(m1) = doc1.root().node() else {
@@ -1168,7 +1171,7 @@ fn ch_3_7_8_03_construction_ignores_key_order() {
 fn ch_3_7_9_01_utf8_bom_at_stream_start() {
     // UTF-8 BOM (EF BB BF) at start of stream
     let input = "\u{FEFF}key: value\n";
-    let doc = Doc::from_str(input);
+    let doc = Document::parse(input);
 
     assert!(doc.is_ok(), "UTF-8 BOM at stream start should be accepted");
 }
@@ -1178,7 +1181,7 @@ fn ch_3_7_9_02_bom_inside_double_quoted_scalar() {
     // BOM inside double-quoted scalar should be preserved (JSON compat)
     // But should be escaped on output
     let input = "text: \"\u{FEFF}data\"\n";
-    let doc = Doc::from_str(input);
+    let doc = Document::parse(input);
 
     // Should parse successfully
     assert!(doc.is_ok(), "BOM inside quoted scalar should be allowed");
@@ -1196,7 +1199,7 @@ fn ch_3_7_9_03_no_bom_ascii_start() {
 fn ch_3_7_10_01_self_referential_node_equality_undefined() {
     // Equality of self-referential nodes is implementation-defined
     let input = "node: &self\n  child: *self\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // May accept or reject cyclic structures
     // If accepted, equality testing for such nodes is implementation-defined
@@ -1210,7 +1213,7 @@ fn ch_3_7_10_01_self_referential_node_equality_undefined() {
 fn ch_3_7_10_02_duplicate_detection_in_cyclic_graph() {
     // Cannot determine duplicates when cycles exist
     let input = "a: &a {b: *b}\nb: &b {a: *a}\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // This creates mutual references
     // Duplicate key detection cannot work in presence of cycles

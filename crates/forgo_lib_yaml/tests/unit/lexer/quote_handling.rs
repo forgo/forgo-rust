@@ -14,7 +14,7 @@
 
 /// The event stream for `input` ends in a syntax error.
 fn events_fail(input: &str) -> bool {
-    forgo_lib_yaml::events(input).any(|r| r.is_err())
+    forgo_lib_yaml::syntax::events(input).any(|r| r.is_err())
 }
 
 #[test]
@@ -24,7 +24,7 @@ fn test_unterminated_double_quote_lexer() {
         events_fail(input),
         "unterminated double quote must be a syntax error"
     );
-    assert!(forgo_lib_yaml::Doc::from_str(input).is_err());
+    assert!(forgo_lib_yaml::Document::parse(input).is_err());
 }
 
 #[test]
@@ -34,23 +34,23 @@ fn test_unterminated_single_quote_lexer() {
         events_fail(input),
         "unterminated single quote must be a syntax error"
     );
-    assert!(forgo_lib_yaml::Doc::from_str(input).is_err());
+    assert!(forgo_lib_yaml::Document::parse(input).is_err());
 }
 
 #[test]
 fn test_extra_closing_bracket_debug() {
-    use forgo_lib_yaml::Doc;
+    use forgo_lib_yaml::Document;
     let input = "[a, b]]\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     eprintln!("Result for '[a, b]]': {:?}", result);
     assert!(result.is_err(), "Should reject extra closing bracket");
 }
 
 #[test]
 fn test_null_character_rejected() {
-    use forgo_lib_yaml::Doc;
+    use forgo_lib_yaml::Document;
     let input = "key: value\0more\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
     eprintln!("Result: {:?}", result);
     assert!(result.is_err(), "Should reject NULL character");
 }

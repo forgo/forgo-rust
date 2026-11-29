@@ -14,7 +14,7 @@
 //! covered in `block_scalars_strict.rs`, and style preservation is tested in
 //! `block_style.rs`.
 
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::Document;
 
 #[test]
 fn indent_indicator_and_folding() {
@@ -22,7 +22,7 @@ fn indent_indicator_and_folding() {
     // Indicator 2 means content must have 2 spaces of indentation
     let s = "|2\n  a\n  b\n\n  c\n";
 
-    let d = Doc::from_str(s).unwrap();
+    let d = Document::parse(s).unwrap();
     let out = crate::common::render(&d);
 
     // The parsed body is "a\nb\n\nc\n"; empty lines are emitted without indentation.
@@ -36,7 +36,7 @@ fn indent_indicator_and_folding() {
     // Test folded block scalar
     // Lines fold to space except when blank or more-indented
     let s2 = ">\n foo\n bar\n\n  baz\n";
-    let d2 = Doc::from_str(s2).unwrap();
+    let d2 = Document::parse(s2).unwrap();
     let out2 = crate::common::render(&d2);
 
     // For folded scalars: "foo\nbar" folds to "foo bar", blank line preserved,
@@ -54,21 +54,21 @@ fn indent_indicator_and_folding() {
 #[test]
 fn indent_indicator_validation() {
     // Valid: single digit 1-9
-    assert!(Doc::from_str("--- |1\n foo\n").is_ok());
-    assert!(Doc::from_str("--- |9\n         foo\n").is_ok());
+    assert!(Document::parse("--- |1\n foo\n").is_ok());
+    assert!(Document::parse("--- |9\n         foo\n").is_ok());
 
     // Invalid: 0 is not allowed
-    assert!(Doc::from_str("--- |0\n  foo\n").is_err());
+    assert!(Document::parse("--- |0\n  foo\n").is_err());
 
     // Invalid: multi-digit > 9 is not allowed
-    assert!(Doc::from_str("--- |10\n").is_err());
-    assert!(Doc::from_str("--- |99\n").is_err());
+    assert!(Document::parse("--- |10\n").is_err());
+    assert!(Document::parse("--- |99\n").is_err());
 
     // Valid: indicators can come before or after chomping
-    assert!(Doc::from_str("--- |2-\n  foo\n").is_ok());
-    assert!(Doc::from_str("--- |-2\n  foo\n").is_ok());
-    assert!(Doc::from_str("--- |2+\n  foo\n").is_ok());
-    assert!(Doc::from_str("--- |+2\n  foo\n").is_ok());
+    assert!(Document::parse("--- |2-\n  foo\n").is_ok());
+    assert!(Document::parse("--- |-2\n  foo\n").is_ok());
+    assert!(Document::parse("--- |2+\n  foo\n").is_ok());
+    assert!(Document::parse("--- |+2\n  foo\n").is_ok());
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn indent_indicator_with_chomping() {
     ];
 
     for (yaml, should_pass) in test_cases {
-        let result = Doc::from_str(yaml);
+        let result = Document::parse(yaml);
         assert_eq!(
             result.is_ok(),
             should_pass,

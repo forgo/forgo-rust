@@ -12,14 +12,14 @@
 //! these tests ensure that the emitter maintains the original style choices
 //! rather than normalizing them.
 
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::Document;
 
 #[test]
 fn preserves_literal_and_chomp() {
     // trailing + should be preserved on re-emit
     let s = "k: |+\n  a\n  b\n";
-    let d = Doc::from_str(s).unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse(s).unwrap();
+    let out = d.to_string();
     assert!(out.starts_with("k: |+"));
     assert!(out.contains("\n  a\n"));
     assert!(out.contains("\n  b\n"));
@@ -28,7 +28,7 @@ fn preserves_literal_and_chomp() {
 #[test]
 fn preserves_folded_header() {
     let s = "k: >-\n  a\n  b\n";
-    let d = Doc::from_str(s).unwrap();
-    let out = d.to_string().unwrap();
+    let d = Document::parse(s).unwrap();
+    let out = d.to_string();
     assert!(out.starts_with("k: >-"), "got:\n{out}");
 }

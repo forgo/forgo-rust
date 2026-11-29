@@ -2,12 +2,14 @@
 //!
 //! Covers:
 //! - IntoPath trait implementations
-//! - Support for &[&str], &[&str; N], Vec<&str>
-//! - Wildcard handling with "*"
-//! - Path conversions to Seg
+//! - Path strings: "jobs.build.steps", "jobs.*.steps"
+//! - Keys as they are: [&str; N], &[&str] (slices of an array or a Vec)
+//! - Wildcards: `*` in a path string, or Seg::Wildcard (in an array of
+//!   keys, "*" is a literal key)
+//! - Seg arrays
 
 use crate::api::*;
-use forgo_lib_yaml::{Elem, Seg, parse};
+use forgo_lib_yaml::{Document, Elem, ErrorKind, Seg};
 
 // ============================================================================
 // IntoPath Trait Tests - Array Literals
@@ -18,24 +20,28 @@ fn test_path_from_str_array_literal() {
     let mut doc = sample_jobs_doc();
 
     // Should work with array literal syntax
-    let modified = doc.visit_sequences_mut(&["jobs", "build", "steps"], |steps| {
-        steps.push(str_elem("new step"));
-        true
-    });
+    let modified = doc
+        .edit_array(["jobs", "build", "steps"], |steps| {
+            steps.push(str_elem("new step"));
+        })
+        .unwrap();
 
     assert!(modified);
 }
 
 #[test]
 fn test_path_with_wildcard_from_str_array() {
-    let mut doc = sample_jobs_doc();
+    let doc = sample_jobs_doc();
 
-    // Wildcard should work in array literal
-    let mut count = 0;
-    doc.visit_sequences_mut(&["jobs", "*", "steps"], |_steps| {
-        count += 1;
-        false
-    });
+    // In an array of keys, "*" is a key like any other, not a wildcard:
+    // no job is named "*".
+    assert_eq!(doc.select(["jobs", "*", "steps"]).count(), 0);
+
+    // The wildcard is `*` in a path string.
+    let count = doc
+        .select("jobs.*.steps")
+        .filter(|(_, steps)| steps.node().is_seq())
+        .count();
 
     // Should visit both "build" and "deploy" jobs
     assert_eq!(count, 2);
@@ -44,12 +50,13 @@ fn test_path_with_wildcard_from_str_array() {
 #[test]
 fn test_path_single_element_array() {
     let yaml = "key: value\n";
-    let mut doc = parse(yaml).unwrap();
+    let mut doc = Document::parse(yaml).unwrap();
 
-    let modified = doc.visit_values_mut(&["key"], |elem| {
+    let mut modified = false;
+    if let Some(elem) = doc.get_mut(["key"]) {
         *elem = Elem::string("modified");
-        true
-    });
+        modified = true;
+    }
 
     assert!(modified);
     assert_eq!(
@@ -63,10 +70,12 @@ fn test_path_empty_array() {
     let mut doc = sample_doc();
 
     // Empty path should target root
-    let modified = doc.visit_values_mut(&[] as &[&str], |_elem| {
+    let mut modified = false;
+    if let Some(root) = doc.get_mut(&[] as &[&str]) {
         // Root is a map
-        true
-    });
+        assert!(root.node().is_map());
+        modified = true;
+    }
 
     assert!(modified);
 }
@@ -80,10 +89,11 @@ fn test_path_from_slice() {
     let mut doc = sample_jobs_doc();
     let path_vec = vec!["jobs", "build", "steps"];
 
-    let modified = doc.visit_sequences_mut(path_vec.as_slice(), |steps| {
-        steps.push(str_elem("from slice"));
-        true
-    });
+    let modified = doc
+        .edit_array(path_vec.as_slice(), |steps| {
+            steps.push(str_elem("from slice"));
+        })
+        .unwrap();
 
     assert!(modified);
 }
@@ -93,10 +103,11 @@ fn test_path_from_vec() {
     let mut doc = sample_jobs_doc();
     let path = ["jobs", "build", "steps"];
 
-    let modified = doc.visit_sequences_mut(&path[..], |steps| {
-        steps.push(str_elem("from vec"));
-        true
-    });
+    let modified = doc
+        .edit_array(&path[..], |steps| {
+            steps.push(str_elem("from vec"));
+        })
+        .unwrap();
 
     assert!(modified);
 }
@@ -116,10 +127,11 @@ fn test_path_from_seg_array() {
         Seg::Key("steps".into()),
     ];
 
-    let modified = doc.visit_sequences_mut(path, |steps| {
-        steps.push(str_elem("from seg"));
-        true
-    });
+    let modified = doc
+        .edit_array(path, |steps| {
+            steps.push(str_elem("from seg"));
+        })
+        .unwrap();
 
     assert!(modified);
 }
@@ -128,11 +140,15 @@ fn test_path_from_seg_array() {
 fn test_path_mixed_key_and_wildcard() {
     let mut doc = sample_jobs_doc();
 
-    // Mix of keys and wildcards
-    let modified = doc.visit_sequences_mut(&["jobs", "*", "steps"], |steps| {
-        steps.len(); // Just access to verify it's a sequence
-        true
-    });
+    // Mix of keys and wildcards, as steps (in an array of keys, "*" would
+    // be a literal key)
+    let path = [Seg::key("jobs"), Seg::Wildcard, Seg::key("steps")];
+    let mut modified = false;
+    for (_, steps) in doc.select_mut(path) {
+        // Just access to verify it's a sequence
+        assert!(steps.as_seq_mut().is_some());
+        modified = true;
+    }
 
     assert!(modified);
 }
@@ -151,15 +167,14 @@ b:
 c:
   value: 3
 "#;
-    let mut doc = parse(yaml).unwrap();
+    let doc = Document::parse(yaml).unwrap();
 
     let mut visited = vec![];
-    doc.visit_values_mut(&["*", "value"], |elem| {
+    for (_, elem) in doc.select("*.value") {
         if let Some(n) = elem.node().as_i64() {
             visited.push(n);
         }
-        false
-    });
+    }
 
     assert_eq!(visited.len(), 3);
     assert!(visited.contains(&1));
@@ -179,15 +194,14 @@ outer2:
   inner3:
     value: c
 "#;
-    let mut doc = parse(yaml).unwrap();
+    let doc = Document::parse(yaml).unwrap();
 
     let mut visited = vec![];
-    doc.visit_values_mut(&["*", "*", "value"], |elem| {
+    for (_, elem) in doc.select("*.*.value") {
         if let Some(s) = elem.node().as_str() {
             visited.push(s.to_string());
         }
-        false
-    });
+    }
 
     assert_eq!(visited.len(), 3);
     assert!(visited.contains(&"a".to_string()));
@@ -197,14 +211,10 @@ outer2:
 
 #[test]
 fn test_wildcard_at_different_positions() {
-    let mut doc = sample_jobs_doc();
+    let doc = sample_jobs_doc();
 
     // Wildcard in middle
-    let mut count1 = 0;
-    doc.visit_values_mut(&["jobs", "*", "runs-on"], |_| {
-        count1 += 1;
-        false
-    });
+    let count1 = doc.select("jobs.*.runs-on").count();
 
     // Should match both jobs
     assert_eq!(count1, 2);
@@ -219,10 +229,11 @@ fn test_modify_all_jobs_with_wildcard() {
     let mut doc = sample_jobs_doc();
 
     // Add timeout to all jobs
-    doc.visit_maps_mut(&["jobs", "*"], |job_map| {
-        job_map.push(("timeout-minutes".into(), Elem::number(30)));
-        true
-    });
+    for (_, job) in doc.select_mut("jobs.*") {
+        if let Some(job_map) = job.as_map_mut() {
+            job_map.push("timeout-minutes", Elem::int(30));
+        }
+    }
 
     // Verify both jobs have timeout
     let jobs = doc.root().node().as_map().unwrap()[0]
@@ -245,10 +256,10 @@ fn test_add_step_to_all_jobs() {
     let mut doc = sample_jobs_doc();
 
     // Add a step to all jobs
-    doc.visit_sequences_mut(&["jobs", "*", "steps"], |steps| {
-        steps.push(Elem::string("run: echo done").with_comment("Completion step"));
-        true
-    });
+    doc.edit_array("jobs.*.steps", |steps| {
+        steps.push(Elem::string("run: echo done").with_trailing_comment("Completion step"));
+    })
+    .unwrap();
 
     // Verify step was added to both jobs
     let jobs = doc.root().node().as_map().unwrap()[0]
@@ -290,29 +301,27 @@ fn test_all_path_syntaxes_equivalent() {
 
     // 1. Array literal
     let mut doc1 = sample_doc();
-    doc1.visit_values_mut(&["version"], |elem| {
-        *elem = Elem::string("2.0");
-        true
-    });
+    doc1.set(["version"], Elem::string("2.0")).unwrap();
 
     // 2. Slice from vec
     let mut doc2 = sample_doc();
     let path = ["version"];
-    doc2.visit_values_mut(&path[..], |elem| {
-        *elem = Elem::string("2.0");
-        true
-    });
+    doc2.set(&path[..], Elem::string("2.0")).unwrap();
 
     // 3. Seg array
     let mut doc3 = sample_doc();
-    doc3.visit_values_mut(&[Seg::Key("version".into())], |elem| {
-        *elem = Elem::string("2.0");
-        true
-    });
+    doc3.set(&[Seg::Key("version".into())], Elem::string("2.0"))
+        .unwrap();
+
+    // 4. Path string
+    let mut doc4 = sample_doc();
+    doc4.set("version", Elem::string("2.0")).unwrap();
 
     // All should produce same result
+    assert_eq!(doc1.get_as::<&str>("version").unwrap(), "2.0");
     assert_eq!(doc1, doc2);
     assert_eq!(doc2, doc3);
+    assert_eq!(doc3, doc4);
 }
 
 // ============================================================================
@@ -324,9 +333,12 @@ fn test_nonexistent_path_does_not_panic() {
     let mut doc = sample_doc();
 
     // Path that doesn't exist should return false (not found)
-    let modified = doc.visit_values_mut(&["nonexistent", "path"], |_| true);
+    let modified = doc.get_mut(["nonexistent", "path"]).is_some();
 
     assert!(!modified);
+    // Reading it as a value says why.
+    let err = doc.get_as::<&Elem>(["nonexistent", "path"]).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::NotFound);
 }
 
 #[test]
@@ -334,22 +346,25 @@ fn test_type_mismatch_in_path_does_not_panic() {
     let mut doc = sample_doc();
 
     // Trying to traverse a scalar as a map should not panic
-    let modified = doc.visit_values_mut(&["version", "nested"], |_| true);
+    let modified = doc.get_mut(["version", "nested"]).is_some();
 
     assert!(!modified);
+    // Reading it as a value says why: `version` isn't a mapping.
+    let err = doc.get_as::<&Elem>(["version", "nested"]).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Type);
 }
 
 #[test]
 fn test_wildcard_on_non_map_does_not_panic() {
     let yaml = "- item1\n- item2\n";
-    let mut doc = parse(yaml).unwrap();
+    let doc = Document::parse(yaml).unwrap();
 
-    // Wildcard on a sequence should not panic
-    let modified = doc.visit_values_mut(&["*"], |_| true);
+    // Wildcard on a sequence should not panic: `*` matches every item
+    let items: Vec<_> = doc.select("*").map(|(_, e)| e.as_str()).collect();
+    assert_eq!(items, [Some("item1"), Some("item2")]);
 
-    // Might or might not modify depending on implementation
-    // Main thing is it shouldn't panic
-    let _ = modified;
+    // In an array of keys, "*" is a literal key, and a sequence has no keys
+    assert_eq!(doc.select(["*"]).count(), 0);
 }
 
 // ============================================================================
@@ -361,10 +376,10 @@ fn test_path_api_example_from_docs() {
     let mut doc = sample_jobs_doc();
 
     // Clean syntax as advertised
-    doc.visit_sequences_mut(&["jobs", "*", "steps"], |steps| {
+    doc.edit_array("jobs.*.steps", |steps| {
         steps.push(Elem::string("run: cleanup"));
-        true
-    });
+    })
+    .unwrap();
 
     // Verify it worked
     let jobs = doc.root().node().as_map().unwrap()[0]
@@ -373,4 +388,10 @@ fn test_path_api_example_from_docs() {
         .as_map()
         .unwrap();
     assert!(jobs.len() >= 2);
+    // Both jobs got the new step (`[*]` crosses the sequence)
+    let cleanups = doc
+        .select("jobs.*.steps[*]")
+        .filter(|(_, step)| step.as_str() == Some("run: cleanup"))
+        .count();
+    assert_eq!(cleanups, 2);
 }

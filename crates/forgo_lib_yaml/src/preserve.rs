@@ -1,6 +1,6 @@
 //! Format-preserving output.
 //!
-//! A parsed [`Doc`] keeps its source text (`ast::Origin`). Writing it back:
+//! A parsed [`Document`] keeps its source text (`ast::Origin`). Writing it back:
 //!
 //! - an untouched document is its source text, byte for byte;
 //! - an edited document is re-parsed from its source and compared with
@@ -18,29 +18,38 @@
 //! The result must parse back to the edited document, comments and styles
 //! included. Otherwise the caller renders the whole document instead.
 
-use crate::ast::{Doc, Elem, MapKey, Meta, Node};
+use crate::ast::{Document, Elem, MapKey, Meta, Node};
 use crate::compose::{compose, line_end_after, text_end};
 use crate::emitter::Emitter;
 use std::collections::HashMap;
 
 /// The document's text keeping its source layout. `None` when it has no
 /// source, or the spliced text doesn't read back as the document.
-pub(crate) fn doc_text(doc: &Doc) -> Option<String> {
-    let o = &doc.origin;
-    let src = o.source.as_deref()?.get(o.range.0..o.range.1)?;
-    let fields_same = doc.yaml_version == o.yaml_version
-        && doc.tag_handles == o.tag_handles
-        && doc.explicit_start == o.explicit_start
-        && doc.explicit_end == o.explicit_end;
-    if !o.touched && fields_same {
+pub(crate) fn doc_text(doc: &Document) -> Option<String> {
+    if let Some(src) = untouched(doc) {
         return Some(src.to_string());
     }
+    let o = &doc.origin;
+    let src = o.source.as_deref()?.get(o.range.0..o.range.1)?;
     let orig = reparse(src)?;
     if *doc == orig {
         return Some(src.to_string());
     }
     let text = splice_doc(doc, &orig, src, o.range.0)?;
     equivalent_doc(doc, &reparse(&text)?).then_some(text)
+}
+
+/// The source text of a parsed document that hasn't been changed (no
+/// mutable borrow of its tree was handed out, and its document-level
+/// fields are as parsed).
+pub(crate) fn untouched(doc: &Document) -> Option<&str> {
+    let o = &doc.origin;
+    let src = o.source.as_deref()?.get(o.range.0..o.range.1)?;
+    let fields_same = doc.yaml_version == o.yaml_version
+        && doc.tag_handles == o.tag_handles
+        && doc.explicit_start == o.explicit_start
+        && doc.explicit_end == o.explicit_end;
+    (!o.touched && fields_same).then_some(src)
 }
 
 /// A stream of documents, each keeping its source layout where it has
@@ -51,13 +60,28 @@ pub(crate) fn doc_text(doc: &Doc) -> Option<String> {
 ///   `Ok(None)` is returned when the result doesn't read back.
 /// - `strict`: those cases are errors instead; documents without a source
 ///   are still rendered (they have no layout to keep).
-pub(crate) fn stream_text(docs: &[Doc], strict: bool) -> Result<Option<String>, String> {
+pub(crate) fn stream_text(docs: &[Document], strict: bool) -> Result<Option<String>, String> {
     if docs.iter().all(|d| d.origin.source.is_none()) {
         return Ok(None);
     }
     // Untouched documents that make up a whole source: that source.
     if let Some(text) = whole_source(docs) {
         return Ok(Some(text.to_string()));
+    }
+    // A tree too deep for the emitter's recursion (built in code): the
+    // caller writes the stream without recursion.
+    let deep = docs
+        .iter()
+        .position(|d| untouched(d).is_none() && d.depth() > crate::ast::EMIT_DEPTH);
+    if let Some(i) = deep {
+        return if strict {
+            Err(format!(
+                "document {} is nested too deeply to keep its layout",
+                i + 1
+            ))
+        } else {
+            Ok(None)
+        };
     }
     let mut out = String::new();
     let mut prev_from_source = false;
@@ -70,11 +94,7 @@ pub(crate) fn stream_text(docs: &[Doc], strict: bool) -> Result<Option<String>, 
                     i + 1
                 ));
             }
-            None => match d.render() {
-                Ok(t) => (t, false),
-                Err(e) if strict => return Err(e.to_string()),
-                Err(_) => return Ok(None),
-            },
+            None => (d.render(), false),
         };
         // Documents that follow each other in the same source already
         // carry what separates them.
@@ -106,12 +126,12 @@ pub(crate) fn stream_text(docs: &[Doc], strict: bool) -> Result<Option<String>, 
         out.push_str(&text);
     }
     let back = compose(&out, &crate::ParseOptions::default(), false).ok();
-    let back: Vec<Doc> = back
+    let back: Vec<Document> = back
         .unwrap_or_default()
         .into_iter()
         .filter(|d| !d.is_placeholder())
         .collect();
-    let docs: Vec<&Doc> = docs.iter().filter(|d| !d.is_placeholder()).collect();
+    let docs: Vec<&Document> = docs.iter().filter(|d| !d.is_placeholder()).collect();
     let ok = back.len() == docs.len() && docs.iter().zip(&back).all(|(d, b)| equivalent_doc(d, b));
     match (ok, strict) {
         (true, _) => Ok(Some(out)),
@@ -121,7 +141,7 @@ pub(crate) fn stream_text(docs: &[Doc], strict: bool) -> Result<Option<String>, 
 }
 
 /// The source of `docs` when they are all of it, untouched and in order.
-fn whole_source(docs: &[Doc]) -> Option<&str> {
+fn whole_source(docs: &[Document]) -> Option<&str> {
     let first = docs.first()?.origin.source.as_ref()?;
     let mut at = 0;
     for d in docs {
@@ -155,7 +175,7 @@ fn is_marker(line: &str) -> bool {
     line.starts_with("---") && matches!(line.as_bytes().get(3), None | Some(b' ' | b'\t' | b'\r'))
 }
 
-fn reparse(src: &str) -> Option<Doc> {
+fn reparse(src: &str) -> Option<Document> {
     let mut docs = compose(src, &crate::ParseOptions::default(), false).ok()?;
     (docs.len() == 1).then(|| docs.swap_remove(0))
 }
@@ -163,7 +183,7 @@ fn reparse(src: &str) -> Option<Doc> {
 /// `back` (parsed from what was written for `doc`) reads as `doc`: equal,
 /// except where `doc` leaves a choice to the emitter (no recorded style or
 /// spelling, or a plain string key).
-pub(crate) fn equivalent_doc(doc: &Doc, back: &Doc) -> bool {
+pub(crate) fn equivalent_doc(doc: &Document, back: &Document) -> bool {
     equivalent(&doc.root, &back.root)
         && doc.footer_comments == back.footer_comments
         && doc.yaml_version == back.yaml_version
@@ -332,7 +352,7 @@ fn pair<T>(
     pairs
 }
 
-fn splice_doc(cur: &Doc, orig: &Doc, src: &str, base: usize) -> Option<String> {
+fn splice_doc(cur: &Document, orig: &Document, src: &str, base: usize) -> Option<String> {
     // Bare CR line breaks aren't handled line by line here.
     let bytes = src.as_bytes();
     if (0..bytes.len()).any(|i| bytes[i] == b'\r' && bytes.get(i + 1) != Some(&b'\n')) {
@@ -472,13 +492,9 @@ impl Splicer<'_> {
     }
 
     /// Render with the emitter.
-    fn fresh(
-        &self,
-        f: impl FnOnce(&Emitter, &mut String) -> Result<(), crate::Error>,
-        out: &mut String,
-    ) -> Option<()> {
+    fn fresh(&self, f: impl FnOnce(&Emitter, &mut String), out: &mut String) -> Option<()> {
         let mut s = String::new();
-        f(&self.em, &mut s).ok()?;
+        f(&self.em, &mut s);
         self.push_fresh(&s, out);
         Some(())
     }

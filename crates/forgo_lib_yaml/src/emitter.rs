@@ -1,4 +1,4 @@
-//! Emitter for `Doc` trees.
+//! Emitter for `Document` trees.
 //!
 //! Block collections are indented by `Emitter::indent` spaces per level
 //! (sequences under a key by `seq_indent`), and a collection inside a
@@ -9,7 +9,7 @@
 //! trailing comments at the end of the node's line. Scalar styles are
 //! chosen by `emitter_helpers::scalar_repr`.
 
-use crate::ast::{Elem, Error, MapKey, Node, Scalar, Style};
+use crate::ast::{Elem, MapKey, Node, Scalar, Style};
 use crate::emitter_helpers::{
     Ctx, Repr, emit_block, emit_indent, emit_quoted, emit_single, plain_ok, scalar_repr,
     scalar_text, write_folded_lines, write_props,
@@ -188,6 +188,19 @@ pub fn root_header(elem: &Elem) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+/// An element as YAML in flow style, for its `Display`: on one line
+/// unless comments inside need more. A tree nested deeper than the
+/// emitter's recursion limit is written without recursion
+/// (`ast::flow_text`).
+pub(crate) fn value_text(e: &Elem) -> String {
+    if crate::ast::tree_depth(e) > crate::ast::EMIT_DEPTH {
+        return crate::ast::flow_text(e);
+    }
+    let mut out = String::new();
+    Emitter::default().emit_flow_node(e, FLOW_ITEM, 0, &mut out);
+    out
+}
+
 fn trim_trailing_spaces(out: &mut String) {
     while out.ends_with(' ') {
         out.pop();
@@ -247,7 +260,7 @@ impl Emitter {
         followed_by_comments: bool,
         header_written: bool,
         out: &mut String,
-    ) -> Result<(), Error> {
+    ) {
         comment_lines(&elem.meta.leading_comments, 0, out);
         match &elem.node {
             Node::Map(_) | Node::Seq(_) if !is_flow(elem) => {
@@ -271,7 +284,6 @@ impl Emitter {
                 self.emit_flow(elem, self.indent, out);
                 trailing(elem, out);
                 out.push('\n');
-                Ok(())
             }
             Node::Scalar(sc) => {
                 let props = props_string(elem);
@@ -304,7 +316,6 @@ impl Emitter {
                         out.push('\n');
                     }
                 }
-                Ok(())
             }
             Node::Alias(name) => {
                 write_props(&elem.meta, out);
@@ -312,7 +323,6 @@ impl Emitter {
                 out.push_str(name);
                 trailing(elem, out);
                 out.push('\n');
-                Ok(())
             }
         }
     }
@@ -326,31 +336,24 @@ impl Emitter {
         indent: usize,
         inline_first: bool,
         out: &mut String,
-    ) -> Result<(), Error> {
+    ) {
         match &elem.node {
             Node::Map(entries) => {
                 for (i, (k, v)) in entries.iter().enumerate() {
-                    self.emit_entry(k, v, indent, inline_first && i == 0, out)?;
+                    self.emit_entry(k, v, indent, inline_first && i == 0, out);
                 }
             }
             Node::Seq(items) => {
                 for (i, it) in items.iter().enumerate() {
-                    self.emit_item(it, indent, inline_first && i == 0, out)?;
+                    self.emit_item(it, indent, inline_first && i == 0, out);
                 }
             }
             _ => unreachable!("not a collection"),
         }
-        Ok(())
     }
 
     /// A sequence item with its dash at `indent`, through its last line.
-    pub(crate) fn emit_item(
-        &self,
-        it: &Elem,
-        indent: usize,
-        inline: bool,
-        out: &mut String,
-    ) -> Result<(), Error> {
+    pub(crate) fn emit_item(&self, it: &Elem, indent: usize, inline: bool, out: &mut String) {
         if !inline {
             comment_lines(&it.meta.leading_comments, indent, out);
             emit_indent(indent, out);
@@ -373,7 +376,7 @@ impl Emitter {
         indent: usize,
         inline: bool,
         out: &mut String,
-    ) -> Result<(), Error> {
+    ) {
         if !inline {
             comment_lines(&v.meta.leading_comments, indent, out);
             emit_indent(indent, out);
@@ -424,7 +427,7 @@ impl Emitter {
             MapKey::Complex(ke) => {
                 if !self.write_inline_key(ke, key_ctx, out) {
                     out.push('?');
-                    self.emit_value_after_indicator(ke, indent, self.indent, out)?;
+                    self.emit_value_after_indicator(ke, indent, self.indent, out);
                     emit_indent(indent, out);
                     seq_step = self.indent;
                 }
@@ -557,7 +560,7 @@ impl Emitter {
         indent: usize,
         seq_step: usize,
         out: &mut String,
-    ) -> Result<(), Error> {
+    ) {
         match &v.node {
             Node::Scalar(sc) => {
                 out.push(' ');
@@ -599,10 +602,9 @@ impl Emitter {
                     Node::Seq(_) => seq_step,
                     _ => self.indent,
                 };
-                self.emit_block_collection(v, indent + step, false, out)?;
+                self.emit_block_collection(v, indent + step, false, out);
             }
         }
-        Ok(())
     }
 
     /// Emit a node inside a flow collection (no line break at the end).

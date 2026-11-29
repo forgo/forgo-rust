@@ -14,7 +14,7 @@
 //! cover basic document syntax; these tests validate implementation-specific
 //! behavior like directive round-tripping and marker preservation.
 
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::{Document, Stream};
 
 #[test]
 fn parse_yaml_and_tag_directives_then_docstart() {
@@ -24,7 +24,7 @@ fn parse_yaml_and_tag_directives_then_docstart() {
 ---
 key: val
 ";
-    let d = Doc::from_str(s).expect("parse");
+    let d = Document::parse(s).expect("parse");
     assert_eq!(d.yaml_version(), Some((1, 2)));
     assert_eq!(d.tag_handles().len(), 1);
     assert_eq!(d.tag_handles()[0].0, "!e!");
@@ -32,7 +32,7 @@ key: val
     assert!(d.explicit_start());
     assert!(!d.explicit_end());
 
-    let out = Doc::to_stream_string(&[d]).expect("emit");
+    let out = Stream::from(d).to_string();
     assert!(out.contains("%YAML 1.2"));
     assert!(out.contains("%TAG !e! tag:example.com,2000:app/"));
     assert!(out.contains("---"));
@@ -42,22 +42,22 @@ key: val
 #[test]
 fn parse_tag_directives_no_yaml_version() {
     let s = "%TAG !foo! tag:example.org,2001:foo/\n---\n!foo!bar baz\n";
-    let d = Doc::from_str(s).expect("parse");
+    let d = Document::parse(s).expect("parse");
     assert_eq!(d.yaml_version(), None);
     assert_eq!(d.tag_handles().len(), 1);
     assert!(d.explicit_start());
     // Emission sanity
-    let out = Doc::to_stream_string(&[d]).expect("emit");
+    let out = Stream::from(d).to_string();
     assert!(out.contains("%TAG !foo! tag:example.org,2001:foo/"));
 }
 
 #[test]
 fn single_doc_without_markers_behaves_like_before() {
     let s = "a: b\n";
-    let d = Doc::from_str(s).expect("parse");
+    let d = Document::parse(s).expect("parse");
     assert_eq!(d.yaml_version(), None);
     assert!(!d.explicit_start());
-    let out = d.to_string().expect("emit");
+    let out = d.to_string();
     assert_eq!(out, "a: b\n"); // back-compat: no --- injected
 }
 
@@ -71,7 +71,7 @@ a: 1
 --- # second
 b: 2
 ";
-    let docs = Doc::from_stream(s).expect("parse stream");
+    let docs = Stream::parse(s).expect("parse stream");
     assert_eq!(docs.len(), 2);
 
     assert_eq!(docs[0].yaml_version(), Some((1, 2)));
@@ -82,7 +82,7 @@ b: 2
     assert!(docs[1].explicit_start());
     assert!(!docs[1].explicit_end());
 
-    let out = Doc::to_stream_string(&docs).expect("emit stream");
+    let out = docs.to_string();
     // crude but stable checks
     assert!(out.contains("%YAML 1.2"));
     assert!(out.contains("---"));
@@ -99,7 +99,7 @@ fn directives_with_blank_lines_between() {
 ---
 key: val
 ";
-    let d = Doc::from_str(s).expect("parse");
+    let d = Document::parse(s).expect("parse");
     assert_eq!(d.yaml_version(), Some((1, 2)));
     assert_eq!(d.tag_handles().len(), 1);
     assert!(d.explicit_start());

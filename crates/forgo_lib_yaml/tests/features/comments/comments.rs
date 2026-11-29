@@ -13,7 +13,7 @@
 //! spec compliance. The spec tests in `spec/ch_6_structural.rs` validate
 //! basic comment syntax; these tests validate preservation behavior.
 
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::Document;
 
 fn show(tag: &str, s: &str) {
     println!("--- {} (visible) ---", tag);
@@ -43,7 +43,7 @@ root: # trailing on root line ignored (root is a map)
     - a  # after item a
     - b
 "#;
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
     let out = crate::common::render(&d);
     show("EMITTED YAML", &out);
 
@@ -65,7 +65,7 @@ fn comment_block_before_scalar_top_level() {
 # hello
 "abc"
 "#;
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
     let s = crate::common::render(&d);
     assert!(s.contains("# hello"));
     assert!(s.contains(r#""abc""#));
@@ -77,7 +77,7 @@ fn quoted_scalar_top_level_with_inline_comment() {
 # banner
 "abc" # note
 "#;
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
     let out = crate::common::render(&d);
     assert!(out.starts_with("# banner"));
     assert!(out.contains(r#""abc" # note"#));
@@ -88,7 +88,7 @@ fn unquoted_scalar_top_level_stays_unquoted() {
     let input = r#"
 abc
 "#;
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
     let out = crate::common::render(&d);
     // Should NOT force quotes when not originally quoted
     assert!(out.trim() == "abc");
@@ -100,7 +100,7 @@ fn quoted_scalar_as_seq_item_preserves_quotes() {
 - "abc"
 - def
 "#;
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
     let out = crate::common::render(&d);
     assert!(out.contains(r#"- "abc""#));
     assert!(out.contains("- def"));
@@ -109,7 +109,7 @@ fn quoted_scalar_as_seq_item_preserves_quotes() {
 #[test]
 fn leading_and_trailing_comments_keep_plain_map_value() {
     // Comments around a value never change how the value is written.
-    let d = Doc::from_str("root:\n  # before value\n  key: value # after value\n").unwrap();
+    let d = Document::parse("root:\n  # before value\n  key: value # after value\n").unwrap();
     let out = crate::common::render(&d);
     assert!(
         out.contains("  # before value\n  key: value # after value\n"),

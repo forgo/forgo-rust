@@ -16,7 +16,7 @@ use crate::common;
 
 /// The value of `key` in a one-level mapping document.
 fn value_of(input: &str, key: &str) -> Node {
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
     let Node::Map(root) = d.root().node() else {
         panic!("root not a map");
     };
@@ -25,7 +25,7 @@ fn value_of(input: &str, key: &str) -> Node {
 }
 
 use common::Fixture;
-use forgo_lib_yaml::{Doc, Node, Scalar};
+use forgo_lib_yaml::{Document, Node, Scalar};
 
 // ============================================================================
 // 10.1 Failsafe Schema
@@ -108,7 +108,7 @@ fn ch_10_1_06_failsafe_nested_collections() {
 #[test]
 fn ch_10_2_01_json_null() {
     let input = "value: null\n";
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
 
     let Node::Map(root) = d.root().node() else {
         panic!("root not a map");
@@ -120,7 +120,7 @@ fn ch_10_2_01_json_null() {
 #[test]
 fn ch_10_2_02_json_boolean_true() {
     let input = "flag: true\n";
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
 
     let Node::Map(root) = d.root().node() else {
         panic!("root not a map");
@@ -132,7 +132,7 @@ fn ch_10_2_02_json_boolean_true() {
 #[test]
 fn ch_10_2_03_json_boolean_false() {
     let input = "flag: false\n";
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
 
     let Node::Map(root) = d.root().node() else {
         panic!("root not a map");
@@ -144,7 +144,7 @@ fn ch_10_2_03_json_boolean_false() {
 #[test]
 fn ch_10_2_04_json_integer() {
     let input = "count: 42\n";
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
 
     let Node::Map(root) = d.root().node() else {
         panic!("root not a map");
@@ -183,7 +183,7 @@ fn ch_10_2_08_json_string() {
 fn ch_10_2_09_json_null_only_lowercase() {
     // JSON Schema: only "null" (not ~, Null, NULL, or empty)
     let input = "value: null\n";
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
 
     let Node::Map(root) = d.root().node() else {
         panic!("root not a map");
@@ -197,7 +197,7 @@ fn ch_10_2_10_json_tilde_not_null() {
     // JSON Schema: ~ should be a string, not null
     // (Only Core schema treats ~ as null)
     let input = "value: ~\n";
-    let result = Doc::from_str(input);
+    let result = Document::parse(input);
 
     // In strict JSON schema, ~ should be string
     // Most parsers use Core schema by default
@@ -216,7 +216,7 @@ fn ch_10_2_11_json_bool_case_sensitive() {
     // JSON Schema: only lowercase "true" and "false"
     // "True", "TRUE", etc. should be strings
     let input = "flag: true\n";
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
 
     let Node::Map(root) = d.root().node() else {
         panic!("root not a map");
@@ -238,7 +238,7 @@ fn ch_10_2_13_json_decimal_only_no_octal() {
     // JSON Schema: numbers are decimal only
     // No octal (0o), hex (0x), or binary (0b)
     let input = "value: 42\n";
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
 
     let Node::Map(root) = d.root().node() else {
         panic!("root not a map");
@@ -268,7 +268,7 @@ fn ch_10_2_16_json_no_special_floats() {
     // JSON Schema: no .inf, -.inf, .nan
     // Only regular float notation allowed
     let input = "value: 3.14\n";
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
 
     let Node::Map(root) = d.root().node() else {
         panic!("root not a map");
@@ -822,7 +822,7 @@ fn ch_10_4_01_plain_string() {
 #[test]
 fn ch_10_4_02_number_detection() {
     let input = "version: 123\n";
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
 
     let Node::Map(root) = d.root().node() else {
         panic!("root not a map");
@@ -834,7 +834,7 @@ fn ch_10_4_02_number_detection() {
 #[test]
 fn ch_10_4_03_quoted_forces_string() {
     let input = "version: \"123\"\n";
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
 
     let Node::Map(root) = d.root().node() else {
         panic!("root not a map");
@@ -851,7 +851,7 @@ fn ch_10_4_04_bool_detection() {
 #[test]
 fn ch_10_4_05_quoted_bool_is_string() {
     let input = "value: \"true\"\n";
-    let d = Doc::from_str(input).unwrap();
+    let d = Document::parse(input).unwrap();
 
     let Node::Map(root) = d.root().node() else {
         panic!("root not a map");

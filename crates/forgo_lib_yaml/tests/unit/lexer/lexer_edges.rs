@@ -12,43 +12,43 @@
 //! tests which validate compliance, these tests validate internal correctness
 //! and error handling.
 
-use forgo_lib_yaml::Doc;
+use forgo_lib_yaml::Document;
 
 #[test]
 fn ignores_utf8_bom() {
     let s = "\u{FEFF}key: val\n";
-    let mut d = Doc::from_str(s).unwrap();
+    let mut d = Document::parse(s).unwrap();
     // The source is kept as written, BOM included.
-    assert_eq!(d.to_string().unwrap(), s);
+    assert_eq!(d.to_string(), s);
     // Rendered, the BOM is gone.
     d.reformat();
-    assert_eq!(d.to_string().unwrap(), "key: val\n");
+    assert_eq!(d.to_string(), "key: val\n");
 }
 
 #[test]
 fn rejects_leading_tab_indent() {
     let s = "k:\n\t- x\n"; // tab before dash
-    let d = Doc::from_str(s);
+    let d = Document::parse(s);
     assert!(d.is_err(), "expected parse error on tab indentation");
 }
 
 #[test]
 fn handles_crlf_as_newline() {
     let s = "a: 1\r\nb: 2\r\n";
-    let d = Doc::from_str(s).unwrap();
+    let d = Document::parse(s).unwrap();
     assert_eq!(d.root().node().as_map().unwrap().len(), 2);
     // CRLF input is written back with CRLF line breaks.
-    let out = d.to_string().unwrap();
+    let out = d.to_string();
     assert_eq!(out, "a: 1\r\nb: 2\r\n");
 }
 
 #[test]
 fn handles_bare_cr_as_newline() {
     let s = "x: 1\ry: 2\r";
-    let mut d = Doc::from_str(s).unwrap();
+    let mut d = Document::parse(s).unwrap();
     assert_eq!(d.root().node().as_map().unwrap().len(), 2);
     // Kept as written; rendered, CR line breaks become CRLF.
-    assert_eq!(d.to_string().unwrap(), s);
+    assert_eq!(d.to_string(), s);
     d.reformat();
-    assert_eq!(d.to_string().unwrap(), "x: 1\r\ny: 2\r\n");
+    assert_eq!(d.to_string(), "x: 1\r\ny: 2\r\n");
 }

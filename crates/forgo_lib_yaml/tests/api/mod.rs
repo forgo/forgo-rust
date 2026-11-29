@@ -1,6 +1,6 @@
 //! Common utilities and test helpers for API tests
 
-use forgo_lib_yaml::{Doc, Elem, Node, Scalar};
+use forgo_lib_yaml::{Document, Elem, Mapping, Node, Scalar};
 
 // Re-export for convenience in test modules
 pub use forgo_lib_yaml;
@@ -14,8 +14,8 @@ mod node_guards;
 mod scalar_api;
 
 /// Create a simple test document for use in tests
-pub fn sample_doc() -> Doc {
-    Doc::from_str(
+pub fn sample_doc() -> Document {
+    Document::parse(
         r#"
 version: 1.2
 name: test-app
@@ -31,8 +31,8 @@ config:
 }
 
 /// Create a document with jobs (CI-like structure)
-pub fn sample_jobs_doc() -> Doc {
-    Doc::from_str(
+pub fn sample_jobs_doc() -> Document {
+    Document::parse(
         r#"
 jobs:
   build:
@@ -73,7 +73,7 @@ pub fn null_elem() -> Elem {
 
 /// Helper to create an empty map element
 pub fn map_elem() -> Elem {
-    Elem::new(Node::Map(vec![]))
+    Elem::new(Node::Map(Mapping::new()))
 }
 
 /// Helper to create an empty seq element

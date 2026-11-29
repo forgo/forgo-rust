@@ -60,9 +60,12 @@ byte order mark, …) or a deletion. On every result it checks:
 and compares the output with the exact expected text: only the edited
 entry may change. It also empties each nested block collection (one
 without anchors), which must be written `[]` or `{}` in its place by the
-strict writer (`Doc::to_stream_string_preserving`). The inputs are the
+strict writer (`Stream::to_string_preserving`). The inputs are the
 files in `editing/` (also with CRLF line breaks and without a final line
-break) and every valid suite case.
+break) and every valid suite case. Its file tests check that
+`edit_file_in_place` and `edit_stream_in_place` write only on a change,
+keep permissions, leave no temporary file, and leave the file alone
+after an error or for a multi-document file.
 
 ## Behaviour
 
@@ -71,6 +74,7 @@ break) and every valid suite case.
 | `api_tests` | 161 | constructors, accessors, paths |
 | `feature_tests` | 45 | comments, block scalars, flow, tags |
 | `integration_tests` | 16 | editing workflows |
+| `paths` | 29 | paths, typed reads, edits by path, streams, numbers, errors |
 | `regression_tests` | 13 | past bugs, property round trip |
 | `unit_tests` | 58 | scanner errors, markers, emitter |
 | `yaml_spec_1_2_2` | 671 | cases by spec chapter (`spec/`) |

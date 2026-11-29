@@ -8,7 +8,7 @@
 //! `"a"` is not. This deliberately re-implements resolution instead of
 //! using the library's, as an independent cross-check.
 
-use forgo_lib_yaml::{Event, ScalarStyle, Tag};
+use forgo_lib_yaml::syntax::{Event, ScalarStyle, Tag};
 
 const CORE: &str = "tag:yaml.org,2002:";
 
@@ -113,7 +113,7 @@ fn collection_tag(tag: &Option<Tag<'_>>, kind: &str) -> String {
 /// The normalized event lines of `text`.
 pub fn normalized_events(text: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
-    for r in forgo_lib_yaml::events(text) {
+    for r in forgo_lib_yaml::syntax::events(text) {
         let (ev, _) = r.map_err(|e| e.to_string())?;
         out.push(match ev {
             Event::StreamStart => "+STR".into(),
