@@ -56,7 +56,7 @@ test = true
 harness = false
 
 [[example]]
-name = "serde_config"
+name = "serde_manifests"
 required-features = ["serde"]
 test = true
 harness = false

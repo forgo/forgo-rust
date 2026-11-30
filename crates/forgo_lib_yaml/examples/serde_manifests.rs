@@ -2,7 +2,7 @@
 //! document, a whole Kubernetes manifest, or one part of a document.
 //!
 //! ```sh
-//! cargo run -p forgo_lib_yaml --example serde_config --features serde
+//! cargo run -p forgo_lib_yaml --example serde_manifests --features serde
 //! ```
 
 use forgo_lib_yaml::{Document, ErrorKind, Stream};
