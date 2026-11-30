@@ -663,10 +663,15 @@ fn edit_file_in_place_refuses_a_stream_and_leaves_files_alone_on_errors() {
         std::fs::read_to_string(&path).unwrap(),
         "name: api   # the service\nports: [80]\n"
     );
+    // This file's own temporary files (other tests write in the same
+    // directory at the same time).
     let leftovers: Vec<_> = std::fs::read_dir(dir)
         .unwrap()
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+        .filter(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            name.starts_with(".edit_file_in_place_error.yaml.") && name.ends_with(".tmp")
+        })
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
 }

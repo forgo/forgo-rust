@@ -15,7 +15,7 @@ your types. No required dependencies (serde is optional), no `unsafe`.
   that can't keep the layout is refused rather than re-rendered.
 - **Fast.** Reads zed's Cargo.lock in full at about 700 MB/s: nearly 4
   times the `toml` crate and 8 times `toml_edit`. Only toml-spanner, which
-  uses `unsafe`, reads faster (by 10 to 40%). Editing is the fastest
+  uses `unsafe`, reads faster (by 8 to 38%). Editing is the fastest
   measured: 5 to 10 times `toml_edit` ([How it compares](#how-it-compares)).
 - **Errors say what and where:** a kind, a message, and a line and
   column.
@@ -415,7 +415,7 @@ assert!(Document::parse("point = { x = 1, y = 2, }").is_ok());
 
 Against the other Rust TOML crates, measured on November 25, 2026 (Apple
 M-series, Rust 1.97.1). The full report, and how to reproduce it:
-[RESULTS.md](../forgo_lib_toml_bench/RESULTS.md).
+[RESULTS.md](https://github.com/forgo/forgo-rust/blob/main/crates/forgo_lib_toml_bench/RESULTS.md).
 
 **Compliance.** toml-test, TOML 1.1: share of valid documents accepted and
 invalid ones rejected. TOML 1.0 and the other crates are in the report.
@@ -424,7 +424,8 @@ invalid ones rejected. TOML 1.0 and the other crates are in the report.
 |---|---:|---:|
 | **forgo_lib_toml** | **100%** | **100%** |
 | toml-spanner 1.0.3 | 100% | 100% |
-| toml 1.2.3 | 100% | 100% |
+| toml 1.2.3 (`Table`) | 100% | 100% |
+| toml 1.2.3 (`DeTable`) | 100% | 99.2% |
 | toml_edit 0.25.21 | 100% | 100% |
 | boml 2.0.1 | 100% | 71.2% |
 | taplo 0.14.0 | 91.7% | 99.2% |

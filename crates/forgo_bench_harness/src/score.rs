@@ -172,9 +172,11 @@ pub fn render(rows: &[Row], forgo_name: &str) -> String {
         } else {
             format!("{:+.0}%", r.margin * 100.0)
         };
+        // A reason explains a tie or a loss (one reason can cover a
+        // metric's every input, wins included, where it's hidden).
         let why = match (r.verdict, r.why) {
+            (Verdict::Win | Verdict::Only, _) => String::new(),
             (_, Some(w)) => w.to_string(),
-            (Verdict::Win | Verdict::Only, None) => String::new(),
             (_, None) => "**no reason given**".to_string(),
         };
         s.push_str(&format!(

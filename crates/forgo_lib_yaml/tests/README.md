@@ -84,3 +84,9 @@ The `spec/` cases are written for this crate, and each one also checks
 that its input writes back byte for byte and that its rendering reads
 back equal (`common/`). The official suite above is the compliance
 reference.
+
+The `spec/` inputs quote the examples of [YAML Ain't Markup Language
+(YAML™) revision 1.2.2](https://yaml.org/spec/1.2.2/), copyright the
+YAML Language Development Team (2001–2009: Oren Ben-Kiki, Clark Evans
+and Ingy döt Net). The specification "may be freely copied, provided it
+is not modified"; its examples are quoted as written.

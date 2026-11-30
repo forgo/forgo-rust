@@ -17,6 +17,16 @@
 //! Chapter 8: Block Style Productions (Block Scalars, Block Collections)
 //! Chapter 9: Document Stream Productions (Documents, Streams)
 //! Chapter 10: Recommended Schemas (Failsafe, JSON, Core)
+//!
+//! ## Credit
+//!
+//! The inputs quote the examples of [YAML Ain't Markup Language (YAML™)
+//! revision 1.2.2](https://yaml.org/spec/1.2.2/), copyright the YAML
+//! Language Development Team (2001–2009: Oren Ben-Kiki, Clark Evans and
+//! Ingy döt Net). The specification "may be freely copied, provided it is
+//! not modified"; its examples are quoted as written, as plain text (the
+//! specification's visible markers for spaces, tabs and line breaks are
+//! the characters they stand for).
 
 #[path = "common/mod.rs"]
 mod common;

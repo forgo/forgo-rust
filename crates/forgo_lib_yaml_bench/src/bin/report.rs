@@ -1122,8 +1122,55 @@ const SCORED: &[Scored] = &[
     },
 ];
 
-/// Why forgo_lib_yaml ties or loses, where it does.
-const REASONS: &[Reason] = &[];
+/// Why forgo_lib_yaml ties or loses, where it does. A reason with no input
+/// covers every input of its metric.
+const REASONS: &[Reason] = &[
+    Reason {
+        metric: "Parse to events, MB/s",
+        input: "long",
+        why: "most of the time goes to copying long scalars, which the fastest scanners all do at about the same speed",
+    },
+    Reason {
+        metric: "Parse to events, MB/s",
+        input: "flow",
+        why: "every `{`, `,` and `:` is a token in each scanner; libyaml-safer, a port of libyaml's C, is as fast on dense flow collections",
+    },
+    Reason {
+        metric: "Load, MB/s",
+        input: "long",
+        why: "most of the time goes to copying long scalars, which the fastest loaders all do at about the same speed",
+    },
+    Reason {
+        metric: "Allocations",
+        input: "",
+        why: "besides each value, the tree keeps its comments, style and span (to edit and write back byte for byte), allocated where a node has them; serde-saphyr keeps only data",
+    },
+    Reason {
+        metric: "Peak heap",
+        input: "",
+        why: "the tree keeps the source text (to write unchanged parts back as they were) and each node's span, style and comments; serde-saphyr and yaml-rust2 keep only data. Long scalars are kept twice: as written, and decoded",
+    },
+    Reason {
+        metric: "Heap kept by the tree",
+        input: "",
+        why: "the tree keeps the source text and each node's decoded value, span, style and comments; serde-saphyr keeps only data, and yaml-edit only the source, decoding values when they are read",
+    },
+    Reason {
+        metric: "Typed load, peak heap",
+        input: "",
+        why: "the peak is mostly the values read (about 3.9 MB for k8s), which every library builds alike",
+    },
+    Reason {
+        metric: "Clean release build, s",
+        input: "",
+        why: "a full YAML 1.2.2 parser with views, an editor, an emitter and paths; yaml-rust is a smaller parser and emitter",
+    },
+    Reason {
+        metric: "Binary size (fat LTO, stripped)",
+        input: "",
+        why: "a full YAML 1.2.2 parser with views, an editor, an emitter and paths; yaml-peg is a smaller parser",
+    },
+];
 
 fn job(
     exe: &Path,
@@ -1265,7 +1312,15 @@ fn measure(args: &Args) -> Run {
             for input in STREAM_INPUTS {
                 for &t in &threads {
                     let label = format!("{input} × {t}");
-                    jobs.push(job(&m, "stream", FORGO, input, &label, &[t.to_string()], quick));
+                    jobs.push(job(
+                        &m,
+                        "stream",
+                        FORGO,
+                        input,
+                        &label,
+                        &[t.to_string()],
+                        quick,
+                    ));
                 }
             }
             child::interleave("stream", &jobs, if quick { 1 } else { 3 }, timeout)
@@ -1798,7 +1853,10 @@ fn stream(runs: &[Run]) {
         "One multi-document stream parsed on several threads (`ParseOptions::with_threads`): forgo_lib_yaml cuts it before document markers and parses the pieces at once, with the same result as on one thread. No other library does this. MB/s of one stream's text, higher is better; dropping the documents (on one thread) is included. This machine has {} performance and {} efficiency cores.\n",
         m.p_cores, m.e_cores
     );
-    println!("| Input | {} | Speed-up |", thread_titles(&thread_columns(runs, "stream", STREAM_INPUTS[0])).join(" | "));
+    println!(
+        "| Input | {} | Speed-up |",
+        thread_titles(&thread_columns(runs, "stream", STREAM_INPUTS[0])).join(" | ")
+    );
     let cols = thread_columns(runs, "stream", STREAM_INPUTS[0]);
     println!("|---|{}--:|", "--:|".repeat(cols.len()));
     for input in STREAM_INPUTS {
@@ -1808,7 +1866,10 @@ fn stream(runs: &[Run]) {
             .map(|(l, _)| across(runs, "stream", FORGO, l, 0))
             .collect();
         let cells: Vec<String> = vals.iter().map(|v| v.map_or("—".into(), sig)).collect();
-        let speedup = match (vals.first().copied().flatten(), vals.iter().flatten().copied().reduce(f64::max)) {
+        let speedup = match (
+            vals.first().copied().flatten(),
+            vals.iter().flatten().copied().reduce(f64::max),
+        ) {
             (Some(one), Some(best)) => format!("{:.1}×", best / one),
             _ => "—".into(),
         };

@@ -380,7 +380,8 @@ fn shared(lib: &str, text: &str, threads: usize, t: &Timing) -> Result<f64, Stri
                 &docs,
                 |docs: &forgo_lib_yaml::Stream| {
                     let mut sum = Sum::default();
-                    docs.iter().for_each(|d| walk_forgo(d.root().elem(), &mut sum));
+                    docs.iter()
+                        .for_each(|d| walk_forgo(d.root().elem(), &mut sum));
                     sum.0
                 },
                 t.warm,
