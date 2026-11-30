@@ -87,7 +87,7 @@ fn comment_lines(comments: &[String], indent: usize, out: &mut String) {
 }
 
 fn trailing(e: &Elem, out: &mut String) {
-    if let Some(tc) = &e.meta.trailing_comment {
+    if let Some(tc) = e.meta.trailing_comment() {
         out.push_str(" # ");
         out.push_str(tc);
     }
@@ -111,8 +111,8 @@ fn is_flow(e: &Elem) -> bool {
 /// Does anything inside `e` (not `e` itself) carry a comment?
 fn has_inner_comments(e: &Elem) -> bool {
     fn any(e: &Elem) -> bool {
-        !e.meta.leading_comments.is_empty()
-            || e.meta.trailing_comment.is_some()
+        !e.meta.leading_comments().is_empty()
+            || e.meta.trailing_comment().is_some()
             || has_inner_comments(e)
     }
     match &e.node {
@@ -141,15 +141,15 @@ fn compact(it: &Elem) -> bool {
     let first_has_comments = match &it.node {
         Node::Map(entries) => entries
             .first()
-            .map(|(_, v)| !v.meta.leading_comments.is_empty()),
-        Node::Seq(items) => items.first().map(|v| !v.meta.leading_comments.is_empty()),
+            .map(|(_, v)| !v.meta.leading_comments().is_empty()),
+        Node::Seq(items) => items.first().map(|v| !v.meta.leading_comments().is_empty()),
         _ => None,
     };
     first_has_comments == Some(false)
         && !is_flow(it)
-        && it.meta.anchor.is_none()
-        && it.meta.tag.is_none()
-        && it.meta.trailing_comment.is_none()
+        && it.meta.anchor().is_none()
+        && it.meta.tag().is_none()
+        && it.meta.trailing_comment().is_none()
 }
 
 /// Does `s` start with a document marker (`---`/`...` + space or end)?
@@ -172,13 +172,13 @@ pub fn root_header(elem: &Elem) -> Option<String> {
             s.push_str(props_string(elem).trim_end());
         }
         Node::Scalar(sc)
-            if elem.meta.tag.is_none()
-                && elem.meta.anchor.is_none()
-                && !elem.meta.leading_comments.is_empty()
+            if elem.meta.tag().is_none()
+                && elem.meta.anchor().is_none()
+                && !elem.meta.leading_comments().is_empty()
                 && scalar_repr(sc, &elem.meta, ROOT) == Repr::Empty => {}
         _ => return None,
     }
-    if let Some(tc) = &elem.meta.trailing_comment {
+    if let Some(tc) = elem.meta.trailing_comment() {
         if !s.is_empty() {
             s.push(' ');
         }
@@ -246,7 +246,7 @@ impl Emitter {
                 *header,
                 parent,
                 self.indent,
-                e.meta.trailing_comment.as_deref(),
+                e.meta.trailing_comment(),
                 out,
             ),
         }
@@ -261,14 +261,15 @@ impl Emitter {
         header_written: bool,
         out: &mut String,
     ) {
-        comment_lines(&elem.meta.leading_comments, 0, out);
+        comment_lines(elem.meta.leading_comments(), 0, out);
         match &elem.node {
             Node::Map(_) | Node::Seq(_) if !is_flow(elem) => {
                 let props = props_string(elem);
                 let props = props.trim_end();
-                if !header_written && (!props.is_empty() || elem.meta.trailing_comment.is_some()) {
+                if !header_written && (!props.is_empty() || elem.meta.trailing_comment().is_some())
+                {
                     out.push_str(props);
-                    if let Some(tc) = &elem.meta.trailing_comment {
+                    if let Some(tc) = elem.meta.trailing_comment() {
                         if !props.is_empty() {
                             out.push(' ');
                         }
@@ -355,7 +356,7 @@ impl Emitter {
     /// A sequence item with its dash at `indent`, through its last line.
     pub(crate) fn emit_item(&self, it: &Elem, indent: usize, inline: bool, out: &mut String) {
         if !inline {
-            comment_lines(&it.meta.leading_comments, indent, out);
+            comment_lines(it.meta.leading_comments(), indent, out);
             emit_indent(indent, out);
         }
         out.push('-');
@@ -378,7 +379,7 @@ impl Emitter {
         out: &mut String,
     ) {
         if !inline {
-            comment_lines(&v.meta.leading_comments, indent, out);
+            comment_lines(v.meta.leading_comments(), indent, out);
             emit_indent(indent, out);
         }
         let key_ctx = Ctx {
@@ -495,7 +496,7 @@ impl Emitter {
     /// Write a complex key as an implicit key if it can be one.
     fn write_inline_key(&self, ke: &Elem, key_ctx: Ctx, out: &mut String) -> bool {
         let short = |s: &str| !s.contains('\n') && short_key(s);
-        if !ke.meta.leading_comments.is_empty() || ke.meta.trailing_comment.is_some() {
+        if !ke.meta.leading_comments().is_empty() || ke.meta.trailing_comment().is_some() {
             return false;
         }
         // A key written as a block scalar keeps that form (`? |`), and so
@@ -643,7 +644,7 @@ impl Emitter {
                 self.emit_flow_node(ke, FLOW_KEY, indent, out);
                 let alias = matches!(ke.node, Node::Alias(_));
                 let only_props = out.len() == before + props_string(ke).trim_end().len()
-                    && (ke.meta.tag.is_some() || ke.meta.anchor.is_some());
+                    && (ke.meta.tag().is_some() || ke.meta.anchor().is_some());
                 if alias || only_props {
                     // `*a :` and `!tag :` need the space before `:`.
                     out.push(' ');
@@ -670,7 +671,7 @@ impl Emitter {
             };
             if multiline {
                 out.push('\n');
-                comment_lines(&node.meta.leading_comments, indent, out);
+                comment_lines(node.meta.leading_comments(), indent, out);
                 emit_indent(indent, out);
             } else if i > 0 {
                 out.push(' ');
@@ -694,7 +695,7 @@ impl Emitter {
             if i + 1 < n {
                 out.push(',');
             }
-            if multiline && let Some(tc) = &node.meta.trailing_comment {
+            if multiline && let Some(tc) = node.meta.trailing_comment() {
                 out.push_str(" # ");
                 out.push_str(tc);
             }

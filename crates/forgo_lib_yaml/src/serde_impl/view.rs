@@ -186,7 +186,7 @@ impl<'de> Deserializer<'de> for Deser<'de> {
     ) -> Result<V::Value> {
         let elem = self.value.elem();
         if !self.untag
-            && let Some(variant) = local_tag(elem.meta.tag.as_deref())
+            && let Some(variant) = local_tag(elem.meta.tag())
         {
             return visitor
                 .visit_enum(Tagged {

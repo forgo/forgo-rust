@@ -269,26 +269,26 @@ impl<'a> Composer<'a> {
             }
             Role::Value => {
                 if let Some(f) = self.stack.last_mut() {
-                    meta.leading_comments = std::mem::take(&mut f.entry_leading);
+                    meta.set_leading_comments(std::mem::take(&mut f.entry_leading));
                 }
                 // A nested collection leaves later comments to its first child.
                 if !collection && !omitted {
-                    meta.leading_comments.append(&mut self.leading);
+                    meta.add_leading(&mut self.leading);
                 }
                 if let Some(c) = self.carry.take() {
-                    append_comment(&mut meta.trailing_comment, c);
+                    append_comment(&mut meta.rare_mut().trailing_comment, c);
                 }
             }
             Role::Root if collection => {
                 // Comments above a root collection belong to its first entry.
                 if let Some(c) = self.carry.take() {
-                    append_comment(&mut meta.trailing_comment, c);
+                    append_comment(&mut meta.rare_mut().trailing_comment, c);
                 }
             }
             Role::Item | Role::Root => {
-                meta.leading_comments = std::mem::take(&mut self.leading);
+                meta.set_leading_comments(std::mem::take(&mut self.leading));
                 if let Some(c) = self.carry.take() {
-                    append_comment(&mut meta.trailing_comment, c);
+                    append_comment(&mut meta.rare_mut().trailing_comment, c);
                 }
             }
         }
@@ -332,7 +332,7 @@ impl<'a> Composer<'a> {
             if key {
                 append_comment(&mut self.carry, text);
             } else if let Some(meta) = self.last_meta_mut() {
-                append_comment(&mut meta.trailing_comment, text);
+                append_comment(&mut meta.rare_mut().trailing_comment, text);
             }
         }
     }
@@ -345,7 +345,7 @@ impl<'a> Composer<'a> {
             && (c.start.index < span.end.index || c.start.line == span.end.line)
         {
             let text = c.text.trim().to_string();
-            append_comment(&mut meta.trailing_comment, text);
+            append_comment(&mut meta.rare_mut().trailing_comment, text);
             self.ci += 1;
         }
     }
@@ -353,7 +353,7 @@ impl<'a> Composer<'a> {
     /// A comment after a block collection's properties, on their line
     /// (`key: !!map # c`), belongs to the collection.
     fn props_line_comment(&mut self, flow: bool, span: Span, meta: &mut Meta) {
-        if flow || (meta.anchor.is_none() && meta.tag.is_none()) {
+        if flow || (meta.anchor().is_none() && meta.tag().is_none()) {
             return;
         }
         if let Some(c) = self.comments.get(self.ci)
@@ -361,7 +361,10 @@ impl<'a> Composer<'a> {
             && c.start.line == span.start.line
             && c.start.index > span.start.index
         {
-            append_comment(&mut meta.trailing_comment, c.text.trim().to_string());
+            append_comment(
+                &mut meta.rare_mut().trailing_comment,
+                c.text.trim().to_string(),
+            );
             self.ci += 1;
         }
     }
@@ -397,9 +400,11 @@ impl<'a> Composer<'a> {
         if let Some(a) = anchor {
             let a = a.into_owned();
             self.anchors.insert(a.clone());
-            meta.anchor = Some(a);
+            meta.rare_mut().anchor = Some(a);
         }
-        meta.tag = tag.map(source_tag);
+        if let Some(t) = tag {
+            meta.rare_mut().tag = Some(source_tag(t));
+        }
     }
 
     fn check_depth(&self, span: Span) -> Result<(), Error> {
@@ -532,22 +537,26 @@ impl<'a> Composer<'a> {
                     ScalarStyle::Folded => Style::Folded(block.unwrap_or_default()),
                 });
                 let resolved = tag.as_ref().map(|t| t.resolved.as_ref());
-                // Remember how a plain null or boolean was spelled.
-                let spelled = style == ScalarStyle::Plain
-                    && (schema::is_null(&value) || schema::parse_bool(&value).is_some());
-                let raw = spelled.then(|| value.to_string());
-                let scalar = schema::resolve(value.into_owned(), style, resolved);
-                let canonical = match &scalar {
-                    Scalar::Null => Some("null"),
-                    Scalar::Bool(true) => Some("true"),
-                    Scalar::Bool(false) => Some("false"),
-                    _ => None,
+                // Resolved before the text is copied: a null or a boolean
+                // keeps no text, only how it was spelled if that's unusual.
+                let kind = schema::kind(&value, style, resolved);
+                let scalar = match kind {
+                    schema::Kind::Null | schema::Kind::Bool(_) => {
+                        let (scalar, canonical) = match kind {
+                            schema::Kind::Null => (Scalar::Null, "null"),
+                            schema::Kind::Bool(true) => (Scalar::Bool(true), "true"),
+                            _ => (Scalar::Bool(false), "false"),
+                        };
+                        if style == ScalarStyle::Plain && value != canonical {
+                            meta.rare_mut().spelling = Some(value.into_owned());
+                        }
+                        scalar
+                    }
+                    schema::Kind::Int | schema::Kind::Float => Scalar::Num {
+                        text: value.into_owned(),
+                    },
+                    schema::Kind::Str => Scalar::Str(value.into_owned()),
                 };
-                if let (Some(raw), Some(canonical)) = (raw, canonical)
-                    && raw != canonical
-                {
-                    meta.spelling = Some(raw);
-                }
                 let block_style = matches!(style, ScalarStyle::Literal | ScalarStyle::Folded);
                 let was_key = self.role() == Role::Key;
                 if block_style && !was_key {
@@ -655,8 +664,8 @@ impl<'a> Composer<'a> {
 /// Plain, untagged, unanchored strings become `MapKey::Str`; every other
 /// key keeps its node and metadata (so quoting and types survive).
 fn make_key(elem: Elem) -> MapKey {
-    let plain_string = elem.meta.anchor.is_none()
-        && elem.meta.tag.is_none()
+    let plain_string = elem.meta.anchor().is_none()
+        && elem.meta.tag().is_none()
         && matches!(elem.meta.style, None | Some(Style::Plain))
         && matches!(elem.node, Node::Scalar(Scalar::Str(_)));
     if plain_string && let Node::Scalar(Scalar::Str(s)) = elem.node {
@@ -697,11 +706,11 @@ mod tests {
     fn places_comments() {
         let d = one("# head\na: 1 # one\n# before b\nb:\n  # inside\n  c: 2\n# tail\n");
         let m = d.root().node().as_map().unwrap();
-        assert_eq!(m[0].1.meta.leading_comments, vec!["head"]);
-        assert_eq!(m[0].1.meta.trailing_comment.as_deref(), Some("one"));
-        assert_eq!(m[1].1.meta.leading_comments, vec!["before b"]);
+        assert_eq!(m[0].1.meta.leading_comments(), vec!["head"]);
+        assert_eq!(m[0].1.meta.trailing_comment(), Some("one"));
+        assert_eq!(m[1].1.meta.leading_comments(), vec!["before b"]);
         let inner = m[1].1.node().as_map().unwrap();
-        assert_eq!(inner[0].1.meta.leading_comments, vec!["inside"]);
+        assert_eq!(inner[0].1.meta.leading_comments(), vec!["inside"]);
         assert_eq!(d.footer_comments, vec!["tail"]);
     }
 
@@ -709,14 +718,14 @@ mod tests {
     fn comment_after_indicator_goes_to_value() {
         let d = one("a: # note\n  - x\n");
         let m = d.root().node().as_map().unwrap();
-        assert_eq!(m[0].1.meta.trailing_comment.as_deref(), Some("note"));
+        assert_eq!(m[0].1.meta.trailing_comment(), Some("note"));
     }
 
     #[test]
     fn block_scalar_header_comment() {
         let d = one("a: | # hdr\n  text\nb: 2\n");
         let m = d.root().node().as_map().unwrap();
-        assert_eq!(m[0].1.meta.trailing_comment.as_deref(), Some("hdr"));
+        assert_eq!(m[0].1.meta.trailing_comment(), Some("hdr"));
         assert_eq!(m[0].1.node, Node::Scalar(Scalar::Str("text\n".into())));
     }
 

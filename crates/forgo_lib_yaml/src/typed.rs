@@ -96,8 +96,7 @@ pub(crate) fn text(e: &Elem) -> Option<&str> {
         Node::Scalar(Scalar::Bool(b)) => {
             Some(
                 e.meta
-                    .spelling
-                    .as_deref()
+                    .spelling()
                     .unwrap_or(if *b { "true" } else { "false" }),
             )
         }

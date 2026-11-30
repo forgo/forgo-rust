@@ -434,13 +434,12 @@ impl Document {
 fn fill(e: &mut Elem, node: Node) {
     e.node = node;
     e.meta.style = None;
-    e.meta.spelling = None;
+    e.meta.set_spelling(None);
     if e.meta
-        .tag
-        .as_deref()
+        .tag()
         .is_some_and(|t| t == "!!null" || t == "tag:yaml.org,2002:null")
     {
-        e.meta.tag = None;
+        e.meta.set_tag(None);
     }
 }
 

@@ -203,12 +203,12 @@ fn equivalent(a: &Elem, b: &Elem) -> bool {
             Node::Map(e) => e.is_empty(),
             _ => false,
         };
-    let meta = m.leading_comments == n.leading_comments
-        && m.trailing_comment == n.trailing_comment
-        && m.anchor == n.anchor
-        && m.tag == n.tag
+    let meta = m.leading_comments() == n.leading_comments()
+        && m.trailing_comment() == n.trailing_comment()
+        && m.anchor() == n.anchor()
+        && m.tag() == n.tag()
         && (m.style.is_none() || m.style == n.style || emptied)
-        && (m.spelling.is_none() || m.spelling == n.spelling);
+        && (m.spelling().is_none() || m.spelling() == n.spelling());
     meta && match (&a.node, &b.node) {
         (Node::Seq(x), Node::Seq(y)) => {
             x.len() == y.len() && x.iter().zip(y).all(|(p, q)| equivalent(p, q))
@@ -229,10 +229,10 @@ fn bare_string(k: &MapKey) -> Option<&str> {
         MapKey::Str(s) => Some(s),
         MapKey::Complex(e) => match &e.node {
             Node::Scalar(crate::ast::Scalar::Str(s))
-                if e.meta.anchor.is_none()
-                    && e.meta.tag.is_none()
-                    && e.meta.leading_comments.is_empty()
-                    && e.meta.trailing_comment.is_none() =>
+                if e.meta.anchor().is_none()
+                    && e.meta.tag().is_none()
+                    && e.meta.leading_comments().is_empty()
+                    && e.meta.trailing_comment().is_none() =>
             {
                 Some(s)
             }
@@ -276,7 +276,7 @@ fn indentation(s: &str) -> usize {
 }
 
 fn has_props(e: &Elem) -> bool {
-    e.meta.anchor.is_some() || e.meta.tag.is_some()
+    e.meta.anchor().is_some() || e.meta.tag().is_some()
 }
 
 fn block_collection(e: &Elem) -> bool {
@@ -302,11 +302,11 @@ fn one_line_kind(e: &Elem) -> bool {
 
 /// Everything but the leading comments (which belong to the entry).
 fn same_meta(a: &Meta, b: &Meta) -> bool {
-    a.trailing_comment == b.trailing_comment
-        && a.anchor == b.anchor
-        && a.tag == b.tag
+    a.trailing_comment() == b.trailing_comment()
+        && a.anchor() == b.anchor()
+        && a.tag() == b.tag()
         && a.style == b.style
-        && a.spelling == b.spelling
+        && a.spelling() == b.spelling()
 }
 
 fn same_value(a: &Elem, b: &Elem) -> bool {
@@ -389,7 +389,7 @@ fn splice_doc(cur: &Document, orig: &Document, src: &str, base: usize) -> Option
         || !block_collection(o)
         || r.node.is_map() != o.node.is_map()
         || !same_meta(&r.meta, &o.meta)
-        || r.meta.leading_comments != o.meta.leading_comments
+        || r.meta.leading_comments() != o.meta.leading_comments()
     {
         return None;
     }
@@ -540,7 +540,7 @@ impl Splicer<'_> {
     /// `!tag`; they may be on separate lines), which start at `start`.
     fn after_props(&self, e: &Elem, start: usize) -> usize {
         let b = self.src.as_bytes();
-        let (mut anchor, mut tag) = (e.meta.anchor.is_some(), e.meta.tag.is_some());
+        let (mut anchor, mut tag) = (e.meta.anchor().is_some(), e.meta.tag().is_some());
         let (mut i, mut last) = (start, start);
         while anchor || tag {
             while i < b.len() && matches!(b[i], b' ' | b'\t' | b'\r' | b'\n') {
@@ -646,7 +646,7 @@ impl Splicer<'_> {
                             self.entry(k, v, k0, v0, at, out)?;
                         }
                         None => {
-                            if inline && !v.meta.leading_comments.is_empty() {
+                            if inline && !v.meta.leading_comments().is_empty() {
                                 return None;
                             }
                             self.fresh(|em, s| em.emit_entry(k, v, col, inline, s), out)?;
@@ -670,7 +670,7 @@ impl Splicer<'_> {
                             self.item(it, &oi[j], at, out)?;
                         }
                         None => {
-                            if inline && !it.meta.leading_comments.is_empty() {
+                            if inline && !it.meta.leading_comments().is_empty() {
                                 return None;
                             }
                             self.fresh(|em, s| em.emit_item(it, col, inline, s), out)?;
@@ -767,8 +767,8 @@ impl Splicer<'_> {
             return self.copy(&at, out);
         }
         let body = self.lead(
-            &v.meta.leading_comments,
-            &v0.meta.leading_comments,
+            v.meta.leading_comments(),
+            v0.meta.leading_comments(),
             &at,
             out,
         )?;
@@ -794,8 +794,8 @@ impl Splicer<'_> {
             return self.copy(&at, out);
         }
         let body = self.lead(
-            &it.meta.leading_comments,
-            &it0.meta.leading_comments,
+            it.meta.leading_comments(),
+            it0.meta.leading_comments(),
             &at,
             out,
         )?;
@@ -881,11 +881,11 @@ impl Splicer<'_> {
             };
             out.push_str(&src[body..vs]);
             self.push_fresh(&text, out);
-            if v.meta.trailing_comment == v0.meta.trailing_comment {
+            if v.meta.trailing_comment() == v0.meta.trailing_comment() {
                 out.push_str(&src[ve..end]);
             } else {
                 let mut s = String::new();
-                if let Some(tc) = &v.meta.trailing_comment {
+                if let Some(tc) = v.meta.trailing_comment() {
                     s.push_str(" # ");
                     s.push_str(tc);
                 }
@@ -928,7 +928,7 @@ impl Splicer<'_> {
     ) -> Option<()> {
         if !orig.meta.is_flow()
             || !same_meta(&cur.meta, &orig.meta)
-            || cur.meta.leading_comments != orig.meta.leading_comments
+            || cur.meta.leading_comments() != orig.meta.leading_comments()
         {
             return None;
         }
@@ -966,8 +966,8 @@ impl Splicer<'_> {
             return self.flow_patches(cur, orig, patches);
         }
         let r = orig.meta.span.range()?;
-        let comments_same = cur.meta.leading_comments == orig.meta.leading_comments
-            && cur.meta.trailing_comment == orig.meta.trailing_comment;
+        let comments_same = cur.meta.leading_comments() == orig.meta.leading_comments()
+            && cur.meta.trailing_comment() == orig.meta.trailing_comment();
         if collection(cur) || collection(orig) || !comments_same || r.end <= r.start {
             return None;
         }
