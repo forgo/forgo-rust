@@ -71,10 +71,40 @@ pub(crate) fn compose(
     options: &crate::ParseOptions,
     keep_source: bool,
 ) -> Result<Vec<Document>, Error> {
+    let piece = Piece {
+        source: keep_source.then(|| Arc::from(input)),
+        base: 0,
+        saw_cr: input.contains('\r'),
+        leading_blank: input
+            .trim_start_matches('\u{FEFF}')
+            .starts_with(['\n', '\r']),
+    };
+    compose_in(input, options, piece)
+}
+
+/// Where a text being composed sits in its stream: the stream's text (the
+/// documents' source), the text's offset in it, and what the stream as a
+/// whole has (for a piece of it parsed alone, see `stream_parallel`).
+pub(crate) struct Piece {
+    pub(crate) source: Option<Arc<str>>,
+    pub(crate) base: usize,
+    pub(crate) saw_cr: bool,
+    pub(crate) leading_blank: bool,
+}
+
+/// [`compose`] of `input`, which is `piece.source[piece.base..]`'s start
+/// (or the whole stream). Documents' ranges are in the stream's text; node
+/// spans are in `input` (the caller shifts them).
+pub(crate) fn compose_in(
+    input: &str,
+    options: &crate::ParseOptions,
+    piece: Piece,
+) -> Result<Vec<Document>, Error> {
     let mut events = syntax::events(input);
     let mut c = Composer {
         src: input,
-        source: keep_source.then(|| Arc::from(input)),
+        source: piece.source,
+        base: piece.base,
         doc_start: 0,
         comments: Vec::new(),
         ci: 0,
@@ -90,10 +120,8 @@ pub(crate) fn compose(
         docs: Vec::new(),
         max_depth: options.max_depth,
         last: Last::None,
-        saw_cr: input.contains('\r'),
-        leading_blank: input
-            .trim_start_matches('\u{FEFF}')
-            .starts_with(['\n', '\r']),
+        saw_cr: piece.saw_cr,
+        leading_blank: piece.leading_blank,
     };
     // Stream: compose each event as it is parsed. Scanning one token ahead
     // makes the comments up to the next node available (a trailing comment
@@ -176,6 +204,8 @@ struct Composer<'a> {
     /// The input, shared by the composed documents (when kept).
     source: Option<Arc<str>>,
     /// Where the current document's text starts.
+    /// Where `src` starts in the stream's text.
+    base: usize,
     doc_start: usize,
     comments: Vec<Comment<'a>>,
     ci: usize,
@@ -440,10 +470,13 @@ impl<'a> Composer<'a> {
                     Some(d) => {
                         d.footer_comments.extend(rest);
                         // Anything after the last document is its text.
-                        d.origin.range.1 = len;
+                        d.origin.range.1 = self.base + len;
                     }
                     None => {
-                        let source = self.source.clone().map(|s| (s, (0, len)));
+                        let source = self
+                            .source
+                            .clone()
+                            .map(|s| (s, (self.base, self.base + len)));
                         self.docs
                             .push(Document::empty_with_comments(rest, self.saw_cr, source));
                     }
@@ -505,7 +538,9 @@ impl<'a> Composer<'a> {
                     info.explicit_start,
                     explicit,
                     footer,
-                    self.source.clone().map(|s| (s, range)),
+                    self.source
+                        .clone()
+                        .map(|s| (s, (self.base + range.0, self.base + range.1))),
                 );
                 doc.may_alias = std::mem::take(&mut self.saw_alias);
                 self.docs.push(doc);

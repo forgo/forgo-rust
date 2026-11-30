@@ -53,6 +53,7 @@ mod schema;
 #[cfg(feature = "serde")]
 mod serde_impl;
 mod stream;
+mod stream_parallel;
 pub mod syntax;
 mod typed;
 mod view;
@@ -88,7 +89,8 @@ const _: () = {
     send_sync::<syntax::Events<'static>>();
 };
 
-/// Limits applied while composing documents.
+/// How documents are parsed: the nesting limit, and how many threads a
+/// [`Stream`] may use.
 ///
 /// ```
 /// use forgo_lib_yaml::{Document, ParseOptions};
@@ -104,11 +106,20 @@ pub struct ParseOptions {
     /// recursively (dropping, cloning, comparing and emitting it). The
     /// event parser itself has no limit.
     pub max_depth: usize,
+    /// How many threads [`Stream::parse_with`] may use: 1 (the default)
+    /// parses on the calling thread, 0 uses every core.
+    pub threads: usize,
+    /// Streams shorter than this are parsed on one thread.
+    pub(crate) parallel_from: usize,
 }
 
 impl Default for ParseOptions {
     fn default() -> Self {
-        ParseOptions { max_depth: 512 }
+        ParseOptions {
+            max_depth: 512,
+            threads: 1,
+            parallel_from: stream_parallel::PARALLEL_FROM,
+        }
     }
 }
 
@@ -116,6 +127,31 @@ impl ParseOptions {
     /// These options with `max_depth` set.
     pub fn with_max_depth(mut self, max_depth: usize) -> Self {
         self.max_depth = max_depth;
+        self
+    }
+
+    /// These options with `threads` set: [`Stream::parse_with`] parses a
+    /// large stream's documents on up to that many threads (0: every core).
+    /// The result is the same as on one thread, errors included.
+    ///
+    /// ```
+    /// use forgo_lib_yaml::{ParseOptions, Stream};
+    ///
+    /// let text = "kind: Deployment\n---\n".repeat(50_000);
+    /// let stream = Stream::parse_with(&text, &ParseOptions::default().with_threads(0))?;
+    /// assert_eq!(stream.len(), 50_001);
+    /// # Ok::<(), forgo_lib_yaml::Error>(())
+    /// ```
+    pub fn with_threads(mut self, threads: usize) -> Self {
+        self.threads = threads;
+        self
+    }
+
+    /// These options parsing streams of any length on several threads, for
+    /// tests.
+    #[doc(hidden)]
+    pub fn parallel_from(mut self, bytes: usize) -> Self {
+        self.parallel_from = bytes;
         self
     }
 }

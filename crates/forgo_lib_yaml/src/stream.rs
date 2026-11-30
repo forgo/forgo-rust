@@ -72,14 +72,16 @@ impl Stream {
         Stream::parse_with(text, &ParseOptions::default())
     }
 
-    /// [`Stream::parse`] with options (the nesting limit).
+    /// [`Stream::parse`] with options: the nesting limit, and how many
+    /// threads may parse a large stream's documents
+    /// ([`ParseOptions::with_threads`]).
     ///
     /// # Errors
     ///
     /// As [`Stream::parse`].
     pub fn parse_with(text: &str, options: &ParseOptions) -> Result<Stream> {
         Ok(Stream {
-            docs: crate::compose::compose_stream_with(text, options)?,
+            docs: crate::stream_parallel::parse(text, options)?,
             file: None,
         })
     }
