@@ -168,6 +168,14 @@ impl SourceSpan {
         }
     }
 
+    /// The same span `by` bytes later (for a piece of a stream parsed on
+    /// its own); none past 4 GiB.
+    pub(crate) fn shift(&mut self, by: u32) {
+        if let Some((s, e)) = self.0 {
+            self.0 = s.checked_add(by).zip(e.checked_add(by));
+        }
+    }
+
     /// The node's byte range in the source, if it was parsed.
     #[inline]
     pub(crate) fn range(&self) -> Option<std::ops::Range<usize>> {

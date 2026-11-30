@@ -1149,6 +1149,8 @@ fn job(
 
 /// Inputs of the thread section: a large stream and a small document.
 const THREAD_INPUTS: &[&str] = &["k8s", "1 KB"];
+/// Streams for one stream parsed on several threads.
+const STREAM_INPUTS: &[&str] = &["k8s", "CI"];
 const EDIT_INPUTS: &[&str] = &["1 KB", "k8s"];
 
 fn measure(args: &Args) -> Run {
@@ -1255,6 +1257,18 @@ fn measure(args: &Args) -> Run {
                 }
             }
             child::interleave("threads", &jobs, if quick { 1 } else { 3 }, timeout)
+        });
+    }
+    if args.wants("stream") {
+        run.section("stream", 1.0, || {
+            let mut jobs = Vec::new();
+            for input in STREAM_INPUTS {
+                for &t in &threads {
+                    let label = format!("{input} × {t}");
+                    jobs.push(job(&m, "stream", FORGO, input, &label, &[t.to_string()], quick));
+                }
+            }
+            child::interleave("stream", &jobs, if quick { 1 } else { 3 }, timeout)
         });
     }
     if args.wants("shared") {
@@ -1508,6 +1522,7 @@ fn render(runs: &[Run], strict: bool, o: &Opts) {
     emitting(runs);
     threads(runs);
     shared(runs);
+    stream(runs);
     editing(runs);
     typed(runs);
     builds(runs);
@@ -1771,6 +1786,35 @@ fn threads(runs: &[Run]) {
         }
         println!();
     }
+}
+
+fn stream(runs: &[Run]) {
+    if !has(runs, "stream") {
+        return not_measured("Threads: one stream");
+    }
+    let m = &runs[0].machine;
+    println!("## Threads: one stream\n");
+    println!(
+        "One multi-document stream parsed on several threads (`ParseOptions::with_threads`): forgo_lib_yaml cuts it before document markers and parses the pieces at once, with the same result as on one thread. No other library does this. MB/s of one stream's text, higher is better; dropping the documents (on one thread) is included. This machine has {} performance and {} efficiency cores.\n",
+        m.p_cores, m.e_cores
+    );
+    println!("| Input | {} | Speed-up |", thread_titles(&thread_columns(runs, "stream", STREAM_INPUTS[0])).join(" | "));
+    let cols = thread_columns(runs, "stream", STREAM_INPUTS[0]);
+    println!("|---|{}--:|", "--:|".repeat(cols.len()));
+    for input in STREAM_INPUTS {
+        let cols = thread_columns(runs, "stream", input);
+        let vals: Vec<Option<f64>> = cols
+            .iter()
+            .map(|(l, _)| across(runs, "stream", FORGO, l, 0))
+            .collect();
+        let cells: Vec<String> = vals.iter().map(|v| v.map_or("—".into(), sig)).collect();
+        let speedup = match (vals.first().copied().flatten(), vals.iter().flatten().copied().reduce(f64::max)) {
+            (Some(one), Some(best)) => format!("{:.1}×", best / one),
+            _ => "—".into(),
+        };
+        println!("| {input} | {} | {speedup} |", cells.join(" | "));
+    }
+    println!();
 }
 
 fn shared(runs: &[Run]) {

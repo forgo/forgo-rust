@@ -231,6 +231,28 @@ fn run(args: &[String]) -> Result<Vec<f64>, String> {
             let tt = thread_timing(quick);
             shared(lib, text, threads, &tt).map(|r| vec![r])
         }
+        "stream" => {
+            // One stream parsed on several threads (forgo_lib_yaml only).
+            if lib != "forgo_lib_yaml" {
+                return Err("only forgo_lib_yaml parses one stream on several threads".into());
+            }
+            let threads: usize = args.get(3).and_then(|a| a.parse().ok()).ok_or("threads?")?;
+            let options = forgo_lib_yaml::ParseOptions::default().with_threads(threads);
+            let n = forgo_lib_yaml::Stream::parse_with(text, &options)
+                .map_err(|e| e.to_string())?
+                .len();
+            if n != input.docs {
+                return Err(format!("wrong: loaded {n} of {} documents", input.docs));
+            }
+            let secs = sample::per_call(
+                || {
+                    black_box(forgo_lib_yaml::Stream::parse_with(black_box(text), &options).ok());
+                },
+                t.warm,
+                t.window,
+            );
+            Ok(vec![mb / secs])
+        }
         "typed" => {
             let want = crate::typed::load("forgo_lib_yaml", name, text, true)?;
             if crate::typed::load(lib, name, text, true)? != want {

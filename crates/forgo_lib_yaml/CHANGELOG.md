@@ -15,7 +15,9 @@ The first release (not yet published).
   error (`MultipleDocuments`), so a multi-document file can't lose its
   other documents by being read and written as one.
 - `Stream`: every document of a text or file, a slice of `Document`s;
-  documents that don't change are written back byte for byte.
+  documents that don't change are written back byte for byte. With
+  `ParseOptions::with_threads`, a large stream's documents are parsed on
+  several threads, with the same result as on one.
 - Reading by path, as in forgo_lib_toml: `get`, `get_as` (into Rust
   types: strings, numbers with range checks, booleans, the tree's own
   types, and `Option`, `Vec` and maps of these, through `FromValue`),
