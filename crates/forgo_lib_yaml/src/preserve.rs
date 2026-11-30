@@ -3,8 +3,9 @@
 //! A parsed [`Document`] keeps its source text (`ast::Origin`). Writing it back:
 //!
 //! - an untouched document is its source text, byte for byte;
-//! - an edited document is re-parsed from its source and compared with
-//!   the edited tree. In each block collection that changed:
+//! - an edited document is compared with the document as parsed (kept
+//!   when it was first changed, so the source isn't parsed again). In each
+//!   block collection that changed:
 //!   - an entry that didn't change is copied, with the comments and blank
 //!     lines above it;
 //!   - a changed scalar, alias or flow value whose new text fits on one
@@ -15,8 +16,15 @@
 //!   - anything else (new entries, other changes) is rendered by the
 //!     emitter, in the indentation style the file uses.
 //!
-//! The result must parse back to the edited document, comments and styles
+//! The result must read back as the edited document, comments and styles
 //! included. Otherwise the caller renders the whole document instead.
+//! When every change is a scalar replaced in place, each new value is
+//! checked on its own, in a mapping or a flow collection like its own (the
+//! rest is the source's text), and the document isn't parsed again; any
+//! other change parses the whole result. Debug builds always parse it, and
+//! assert that both checks agree. In a stream, documents that meet at a
+//! `---` line the text can be cut before read as they do alone, so only
+//! the changed documents are read again.
 
 use crate::ast::{Document, Elem, MapKey, Meta, Node};
 use crate::compose::{compose, line_end_after, text_end};
@@ -31,15 +39,51 @@ pub(crate) fn doc_text(doc: &Document) -> Option<String> {
     }
     let o = &doc.origin;
     let src = o.source.as_deref()?.get(o.range.0..o.range.1)?;
-    let orig = reparse(src)?;
-    if *doc == orig {
+    // The document as parsed: kept when it was first changed, else (a
+    // document changed some other way) parsed again.
+    let parsed;
+    let orig: &Document = match &o.original {
+        Some(d) => d,
+        None => {
+            parsed = reparse(src)?;
+            &parsed
+        }
+    };
+    if doc == orig {
         return Some(src.to_string());
     }
     if orig.is_placeholder() && !doc.is_placeholder() {
-        return content_after_comments(doc, &orig, src);
+        return content_after_comments(doc, orig, src);
     }
-    let text = splice_doc(doc, &orig, src, o.range.0)?;
-    equivalent_doc(doc, &reparse(&text)?).then_some(text)
+    let (text, in_place) = splice_doc(doc, orig, src, o.range.0)?;
+    // Values replaced in place, each checked on its own as it was written,
+    // in a document whose text reads on its own as it does in its stream:
+    // the rest is the source's text, so the document reads back as the
+    // edited one without being read again. Debug builds check everything,
+    // and that the two checks agree.
+    let in_place = in_place && self_contained(o);
+    if in_place && !cfg!(debug_assertions) {
+        return Some(text);
+    }
+    let ok = reparse(&text).is_some_and(|back| equivalent_doc(doc, &back));
+    debug_assert!(
+        ok || !in_place,
+        "an in-place edit that doesn't read back:\n{text}"
+    );
+    ok.then_some(text)
+}
+
+/// Whether a document's text, cut from its stream, reads on its own as it
+/// does there: it starts the stream or at a `---` line the stream can be
+/// cut before, and ends the stream or where such a line starts.
+fn self_contained(o: &crate::ast::Origin) -> bool {
+    let Some(source) = o.source.as_deref() else {
+        return false;
+    };
+    let b = source.as_bytes();
+    let (start, end) = o.range;
+    (start == 0 || crate::stream_parallel::cut_before(b, start))
+        && (end >= b.len() || crate::stream_parallel::cut_before(b, end))
 }
 
 /// A document that had only comments (`orig`), now with content: the
@@ -113,7 +157,13 @@ pub(crate) fn stream_text(docs: &[Document], strict: bool) -> Result<Option<Stri
     }
     let mut out = String::new();
     let mut prev_from_source = false;
+    // Where each document's text starts in `out`, whether it was changed,
+    // and whether every document follows the one before it in the source.
+    let mut starts = Vec::with_capacity(docs.len());
+    let mut changed = Vec::with_capacity(docs.len());
+    let mut all_adjacent = true;
     for (i, d) in docs.iter().enumerate() {
+        changed.push(untouched(d).is_none());
         let (text, from_source) = match doc_text(d) {
             Some(t) => (t, true),
             None if strict && d.origin.source.is_some() => {
@@ -132,6 +182,7 @@ pub(crate) fn stream_text(docs: &[Document], strict: bool) -> Result<Option<Stri
                 && p.range.1 == o.range.0
         };
         prev_from_source = from_source;
+        all_adjacent &= i == 0 || adjacent;
         if i > 0 && !adjacent {
             let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
             if !out.is_empty() && !out.ends_with(['\n', '\r']) {
@@ -151,7 +202,20 @@ pub(crate) fn stream_text(docs: &[Document], strict: bool) -> Result<Option<Stri
                 }
             }
         }
+        starts.push(out.len());
         out.push_str(&text);
+    }
+    // Each changed document read back as itself on its own (`doc_text`).
+    // Where every document still follows the one before it, and every
+    // boundary next to a changed one is a `---` line the text can be cut
+    // before, each reads as it does alone: no need to read them all again.
+    let b = out.as_bytes();
+    let clean = all_adjacent
+        && (1..docs.len()).all(|i| {
+            !(changed[i - 1] || changed[i]) || crate::stream_parallel::cut_before(b, starts[i])
+        });
+    if clean {
+        return Ok(Some(out));
     }
     let back = compose(&out, &crate::ParseOptions::default(), false).ok();
     let back: Vec<Document> = back
@@ -341,6 +405,47 @@ fn same_value(a: &Elem, b: &Elem) -> bool {
     a.node == b.node && same_meta(&a.meta, &b.meta)
 }
 
+/// Whether `token`, the new text of a block value on one line, reads back
+/// as `v` on its own (its comments aside): the check for a value replaced
+/// in place. Nothing around it changed, and a value on one line ends with
+/// its line or its comment.
+fn reads_as(token: &str, v: &Elem) -> bool {
+    reads_as_in(token, v, "k: ", "")
+}
+
+/// Whether `token` reads back as `v` between `open` and `close`: as the
+/// value of a one-entry mapping (`k: `, `{k: `), or the item of a one-item
+/// sequence (`[`).
+fn reads_as_in(token: &str, v: &Elem, open: &str, close: &str) -> bool {
+    if token.contains(['\n', '\r']) {
+        return false;
+    }
+    let text = format!("{open}{token}{close}\n");
+    let Ok(docs) = compose(&text, &crate::ParseOptions::default(), false) else {
+        return false;
+    };
+    let [doc] = docs.as_slice() else {
+        return false;
+    };
+    let back = match &doc.root.node {
+        Node::Map(entries) => match &entries[..] {
+            [(_, back)] => back,
+            _ => return false,
+        },
+        Node::Seq(items) => match &items[..] {
+            [back] => back,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let (m, n) = (&v.meta, &back.meta);
+    v.node == back.node
+        && m.anchor() == n.anchor()
+        && m.tag() == n.tag()
+        && (m.style.is_none() || m.style == n.style)
+        && (m.spelling().is_none() || m.spelling() == n.spelling())
+}
+
 /// Pair each current entry with the source entry it came from: the one
 /// whose value has the same source position, else (maps) the first
 /// unused one with an equal key.
@@ -380,7 +485,10 @@ fn pair<T>(
     pairs
 }
 
-fn splice_doc(cur: &Document, orig: &Document, src: &str, base: usize) -> Option<String> {
+/// `cur`'s text, spliced into `orig`'s source `src` (at `base` in its
+/// stream), and whether every change was a value replaced in place and
+/// checked on its own (so the text needn't be read again).
+fn splice_doc(cur: &Document, orig: &Document, src: &str, base: usize) -> Option<(String, bool)> {
     // Bare CR line breaks aren't handled line by line here.
     let bytes = src.as_bytes();
     if (0..bytes.len()).any(|i| bytes[i] == b'\r' && bytes.get(i + 1) != Some(&b'\n')) {
@@ -400,6 +508,7 @@ fn splice_doc(cur: &Document, orig: &Document, src: &str, base: usize) -> Option
         base,
         em: infer_layout(o, src),
         crlf: src.contains("\r\n"),
+        rewrote: std::cell::Cell::new(false),
     };
     // A flow root (a JSON-style document) that kept its shape.
     if o.meta.is_flow()
@@ -407,11 +516,8 @@ fn splice_doc(cur: &Document, orig: &Document, src: &str, base: usize) -> Option
         && cur.explicit_end == orig.explicit_end
         && let (Some(range), Some(text)) = (o.meta.span.range(), sp.patch_flow(r, o))
     {
-        return Some(format!(
-            "{}{text}{}",
-            &src[..range.start],
-            &src[range.end..]
-        ));
+        let text = format!("{}{text}{}", &src[..range.start], &src[range.end..]);
+        return Some((text, !sp.rewrote.get()));
     }
     if !block_collection(r)
         || !block_collection(o)
@@ -447,9 +553,9 @@ fn splice_doc(cur: &Document, orig: &Document, src: &str, base: usize) -> Option
         if cur.explicit_end {
             f.push_str("...\n");
         }
-        sp.push_fresh(&f, &mut out);
+        sp.rewrite(&f, &mut out);
     }
-    Some(out)
+    Some((out, !sp.rewrote.get()))
 }
 
 /// The indentation the source uses: the most common step for nested
@@ -463,6 +569,7 @@ fn infer_layout(root: &Elem, src: &str) -> Emitter {
         base: 0,
         em: Emitter::default(),
         crlf: false,
+        rewrote: std::cell::Cell::new(false),
     };
     let mut stack = vec![(root, column(src, sp.first_head(root)))];
     while let Some((e, col)) = stack.pop() {
@@ -508,6 +615,9 @@ struct Splicer<'s> {
     em: Emitter,
     /// The source uses CRLF line breaks.
     crlf: bool,
+    /// Something was written other than values replaced in place and
+    /// checked on their own: the text must be read again to be checked.
+    rewrote: std::cell::Cell<bool>,
 }
 
 impl Splicer<'_> {
@@ -519,11 +629,18 @@ impl Splicer<'_> {
         }
     }
 
+    /// New text that isn't a value replaced in place: the result must be
+    /// read again to be checked.
+    fn rewrite(&self, s: &str, out: &mut String) {
+        self.rewrote.set(true);
+        self.push_fresh(s, out);
+    }
+
     /// Render with the emitter.
     fn fresh(&self, f: impl FnOnce(&Emitter, &mut String), out: &mut String) -> Option<()> {
         let mut s = String::new();
         f(&self.em, &mut s);
-        self.push_fresh(&s, out);
+        self.rewrite(&s, out);
         Some(())
     }
 
@@ -659,6 +776,7 @@ impl Splicer<'_> {
         match (&cur.node, &orig.node) {
             (Node::Map(ce), Node::Map(oe)) => {
                 let pairs = pair(ce, oe, self.base, |e| &e.1, |a, b| a.0 == b.0);
+                self.note_removals(&pairs, oe.len());
                 for (i, (k, v)) in ce.iter().enumerate() {
                     let inline = inline_first && i == 0;
                     line_break_before(inline, self.crlf, out);
@@ -684,6 +802,7 @@ impl Splicer<'_> {
             }
             (Node::Seq(ci), Node::Seq(oi)) => {
                 let pairs = pair(ci, oi, self.base, |e| e, |_, _| false);
+                self.note_removals(&pairs, oi.len());
                 for (i, it) in ci.iter().enumerate() {
                     let inline = inline_first && i == 0;
                     line_break_before(inline, self.crlf, out);
@@ -711,6 +830,14 @@ impl Splicer<'_> {
         Some(end)
     }
 
+    /// Entries or items of the source that `pairs` leaves out were
+    /// removed: the text must be read again to be checked.
+    fn note_removals(&self, pairs: &[Option<usize>], orig_len: usize) {
+        if pairs.iter().flatten().count() < orig_len {
+            self.rewrote.set(true);
+        }
+    }
+
     /// The start of an entry's own line (after its leading lines).
     fn head(&self, at: &Pos) -> usize {
         if at.was_inline {
@@ -727,10 +854,12 @@ impl Splicer<'_> {
         match (at.was_inline, at.inline) {
             (false, false) | (true, true) => out.push_str(&self.src[cs..ce]),
             (true, false) => {
+                self.rewrote.set(true);
                 out.extend(std::iter::repeat_n(' ', at.col));
                 out.push_str(&self.src[cs..ce]);
             }
             (false, true) => {
+                self.rewrote.set(true);
                 if self.src[cs..head].contains('#') {
                     return None;
                 }
@@ -767,7 +896,7 @@ impl Splicer<'_> {
                 }
                 s.push('\n');
             }
-            self.push_fresh(&s, out);
+            self.rewrite(&s, out);
         }
         if at.was_inline {
             if !at.inline {
@@ -903,13 +1032,28 @@ impl Splicer<'_> {
         // replace its text, keeping what surrounds it. A flow collection
         // that kept its shape keeps its layout too.
         if one_line_kind(v0) && ve > vs && line_end_after(src, ve) == end {
-            let text = match self.patch_flow(v, v0) {
-                Some(t) => t,
-                None => self.padded_like(self.em.inline_value(v, col)?, v0),
+            // A flow collection that kept its shape: its scalars patched,
+            // each checked on its own (`flow_patch`).
+            let (text, patched) = match self.patch_flow(v, v0) {
+                Some(t) => (t, true),
+                None => (self.padded_like(self.em.inline_value(v, col)?, v0), false),
             };
+            // A scalar for a scalar, on one line, its comments and
+            // properties as they were: checked on its own.
+            let same_comment = v.meta.trailing_comment() == v0.meta.trailing_comment();
+            let checked = same_comment
+                && (patched || matches!((&v.node, &v0.node), (Node::Scalar(_), Node::Scalar(_))))
+                && v.meta.leading_comments() == v0.meta.leading_comments()
+                && v.meta.anchor() == v0.meta.anchor()
+                && v.meta.tag() == v0.meta.tag()
+                && !src[vs..ve].contains(['\n', '\r'])
+                && (patched || reads_as(&text, v));
+            if !checked {
+                self.rewrote.set(true);
+            }
             out.push_str(&src[body..vs]);
             self.push_fresh(&text, out);
-            if v.meta.trailing_comment() == v0.meta.trailing_comment() {
+            if same_comment {
                 out.push_str(&src[ve..end]);
             } else {
                 let mut s = String::new();
@@ -918,7 +1062,7 @@ impl Splicer<'_> {
                     s.push_str(tc);
                 }
                 s.push('\n');
-                self.push_fresh(&s, out);
+                self.rewrite(&s, out);
             }
             return Some(());
         }
@@ -1026,7 +1170,23 @@ impl Splicer<'_> {
         if collection(cur) || collection(orig) || !comments_same || r.end <= r.start {
             return None;
         }
-        patches.push((r.start, r.end, self.em.flow_text(cur, in_map)?));
+        let text = self.em.flow_text(cur, in_map)?;
+        // A scalar for a scalar, on one line, its properties as they were:
+        // checked on its own, in a flow collection.
+        let checked = matches!((&cur.node, &orig.node), (Node::Scalar(_), Node::Scalar(_)))
+            && cur.meta.anchor() == orig.meta.anchor()
+            && cur.meta.tag() == orig.meta.tag()
+            && !self.src[r.start..r.end].contains(['\n', '\r'])
+            && reads_as_in(
+                &text,
+                cur,
+                if in_map { "{k: " } else { "[" },
+                if in_map { "}" } else { "]" },
+            );
+        if !checked {
+            self.rewrote.set(true);
+        }
+        patches.push((r.start, r.end, text));
         Some(())
     }
 
@@ -1061,7 +1221,7 @@ impl Splicer<'_> {
         {
             return None;
         }
-        self.push_fresh(&key, out);
+        self.rewrite(&key, out);
         out.push_str(&src[key_end..end]);
         Some(())
     }
@@ -1107,5 +1267,77 @@ fn keeps_trailing_lines(e: &Elem) -> bool {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Stream;
+
+    /// The splice of `doc` (its kept original), and whether it was all
+    /// values replaced in place and checked on their own.
+    fn splice(doc: &Document) -> (String, bool) {
+        let o = &doc.origin;
+        let src = &o.source.as_deref().unwrap()[o.range.0..o.range.1];
+        let orig = o.original.as_deref().expect("kept when first changed");
+        let (text, in_place) = splice_doc(doc, orig, src, o.range.0).unwrap();
+        (text, in_place && self_contained(o))
+    }
+
+    #[test]
+    fn values_replaced_in_place_are_checked_on_their_own() {
+        let src =
+            "name: web   # the service\nversion: 1.4.2\nports: [80]\nlabels:\n  tier: backend\n";
+        let mut doc = Document::parse(src).unwrap();
+        doc.set("version", "1.5.0").unwrap();
+        doc.set("labels.tier", "1.10").unwrap();
+        doc.set("name", "api").unwrap();
+        doc.set("ports[0]", 8080).unwrap();
+        let (text, in_place) = splice(&doc);
+        assert!(in_place);
+        assert_eq!(
+            text,
+            "name: api   # the service\nversion: 1.5.0\nports: [8080]\nlabels:\n  tier: \"1.10\"\n"
+        );
+        // Anything else is read back in full.
+        for edit in [
+            |d: &mut Document| d.set("replicas", 3).map(drop),
+            |d: &mut Document| d.remove("labels.tier").map(drop),
+            |d: &mut Document| d.edit_array("ports", |p| p.push(443.into())).map(drop),
+            |d: &mut Document| {
+                d.get_mut("name")
+                    .unwrap()
+                    .meta_mut()
+                    .set_trailing_comment(Some("api".into()));
+                Ok(())
+            },
+            |d: &mut Document| d.set("labels", crate::Elem::from(vec!["a"])).map(drop),
+        ] {
+            let mut doc = Document::parse(src).unwrap();
+            edit(&mut doc).unwrap();
+            assert!(!splice(&doc).1, "{}", doc.to_string());
+        }
+    }
+
+    #[test]
+    fn a_new_token_must_read_back_as_the_value() {
+        let v = |s: &str| crate::Elem::from(s);
+        assert!(reads_as("web", &v("web")));
+        assert!(reads_as("\"1.10\"", &v("1.10")));
+        assert!(!reads_as("1.10", &v("1.10")), "a float, not the string");
+        assert!(!reads_as("a: b", &v("a: b")), "a mapping");
+        assert!(!reads_as("a\nb", &v("a b")), "two lines");
+    }
+
+    #[test]
+    fn only_documents_cut_cleanly_from_their_stream_read_alone() {
+        let s = Stream::parse("a: 1\n---\nb: 2\n# about c\n---\nc: 3\n...\n%YAML 1.2\n---\nd: 4\n")
+            .unwrap();
+        let alone: Vec<bool> = s.iter().map(|d| self_contained(&d.origin)).collect();
+        // `b` ends where a comment comes before the next `---`; `c` and `d`
+        // meet at a directive.
+        assert_eq!(alone, [true, false, false, false]);
+        assert!(self_contained(&Document::parse("a: 1\n").unwrap().origin));
     }
 }

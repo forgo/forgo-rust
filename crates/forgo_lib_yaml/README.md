@@ -327,10 +327,12 @@ the comment builders add the rest.
 
 The emitter indents by two spaces, writes `- key: value` items compactly
 and keeps each node's comments, quoting, block style, anchors, tags and
-spellings (`~`, `True`, `0x1F`). Every edit is checked: the output is
-parsed again and must equal the edited document, or the whole document
-is rendered instead. `to_string_preserving` returns an error instead,
-for tools that must never reformat a file.
+spellings (`~`, `True`, `0x1F`). Every edit is checked: the output must
+read back as the edited document, or the whole document is rendered
+instead. A value replaced in place is checked on its own, so changing
+values costs no second parse; other edits parse the edited document
+again (only it, in a stream). `to_string_preserving` returns an error
+instead of rendering, for tools that must never reformat a file.
 
 ## serde
 
