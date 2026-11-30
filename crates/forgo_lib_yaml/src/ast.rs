@@ -31,21 +31,25 @@ impl Scalar {
     // ========================================================================
 
     /// Is this a string?
+    #[inline]
     pub fn is_str(&self) -> bool {
         matches!(self, Scalar::Str(_))
     }
 
     /// Is this a boolean?
+    #[inline]
     pub fn is_bool(&self) -> bool {
         matches!(self, Scalar::Bool(_))
     }
 
     /// Is this a number?
+    #[inline]
     pub fn is_num(&self) -> bool {
         matches!(self, Scalar::Num { .. })
     }
 
     /// Is this null?
+    #[inline]
     pub fn is_null(&self) -> bool {
         matches!(self, Scalar::Null)
     }
@@ -55,6 +59,7 @@ impl Scalar {
     // ========================================================================
 
     /// The string, if this is one.
+    #[inline]
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Scalar::Str(s) => Some(s),
@@ -63,6 +68,7 @@ impl Scalar {
     }
 
     /// The boolean, if this is one.
+    #[inline]
     pub fn as_bool(&self) -> Option<bool> {
         match self {
             Scalar::Bool(b) => Some(*b),
@@ -71,6 +77,7 @@ impl Scalar {
     }
 
     /// The value as a signed integer (decimal, `0o` octal or `0x` hex).
+    #[inline]
     pub fn as_i64(&self) -> Option<i64> {
         match self {
             Scalar::Num { text } => crate::schema::int_value(text)?.try_into().ok(),
@@ -79,6 +86,7 @@ impl Scalar {
     }
 
     /// The value as a float, including integers and `.inf`/`.nan`.
+    #[inline]
     pub fn as_f64(&self) -> Option<f64> {
         match self {
             Scalar::Num { text } => crate::schema::float_value(text),
@@ -87,6 +95,7 @@ impl Scalar {
     }
 
     /// The value as an unsigned integer (decimal, `0o` octal or `0x` hex).
+    #[inline]
     pub fn as_u64(&self) -> Option<u64> {
         match self {
             Scalar::Num { text } => crate::schema::int_value(text)?.try_into().ok(),
@@ -95,6 +104,7 @@ impl Scalar {
     }
 
     /// A number's text as written.
+    #[inline]
     pub fn num_text(&self) -> Option<&str> {
         match self {
             Scalar::Num { text } => Some(text),
@@ -151,6 +161,7 @@ impl SourceSpan {
         }
     }
 
+    #[inline]
     pub(crate) fn set_end(&mut self, end: usize) {
         if let (Some((_, e)), Ok(end)) = (&mut self.0, u32::try_from(end)) {
             *e = end;
@@ -158,6 +169,7 @@ impl SourceSpan {
     }
 
     /// The node's byte range in the source, if it was parsed.
+    #[inline]
     pub(crate) fn range(&self) -> Option<std::ops::Range<usize>> {
         self.0.map(|(s, e)| s as usize..e as usize)
     }
@@ -205,99 +217,168 @@ impl fmt::Debug for Origin {
 /// doesn't count.
 #[derive(Clone, Debug, Default)]
 pub struct Meta {
+    pub(crate) style: Option<Style>,
+    pub(crate) span: SourceSpan,
+    /// What most nodes don't have, kept apart so the common node stays
+    /// small: comments, anchor, tag and spelling.
+    pub(crate) rare: Option<Box<Rare>>,
+}
+
+/// The parts of a [`Meta`] that most nodes don't have.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Rare {
     pub(crate) leading_comments: Vec<String>,
     pub(crate) trailing_comment: Option<String>,
     pub(crate) anchor: Option<String>,
     pub(crate) tag: Option<String>,
-    pub(crate) style: Option<Style>,
     pub(crate) spelling: Option<String>,
-    pub(crate) span: SourceSpan,
 }
 
 impl PartialEq for Meta {
     fn eq(&self, other: &Meta) -> bool {
-        self.leading_comments == other.leading_comments
-            && self.trailing_comment == other.trailing_comment
-            && self.anchor == other.anchor
-            && self.tag == other.tag
-            && self.style == other.style
-            && self.spelling == other.spelling
+        self.style == other.style
+            && self.leading_comments() == other.leading_comments()
+            && self.trailing_comment() == other.trailing_comment()
+            && self.anchor() == other.anchor()
+            && self.tag() == other.tag()
+            && self.spelling() == other.spelling()
+    }
+}
+
+impl Meta {
+    /// The rare parts, made if needed.
+    #[inline]
+    pub(crate) fn rare_mut(&mut self) -> &mut Rare {
+        self.rare.get_or_insert_with(Box::default)
+    }
+
+    /// The comments above, taken out.
+    #[inline]
+    pub(crate) fn take_leading(&mut self) -> Vec<String> {
+        self.rare
+            .as_mut()
+            .map(|r| std::mem::take(&mut r.leading_comments))
+            .unwrap_or_default()
+    }
+
+    /// The comment on the node's line, taken out.
+    #[inline]
+    pub(crate) fn take_trailing(&mut self) -> Option<String> {
+        self.rare.as_mut().and_then(|r| r.trailing_comment.take())
+    }
+
+    /// The anchor, taken out.
+    #[inline]
+    pub(crate) fn take_anchor(&mut self) -> Option<String> {
+        self.rare.as_mut().and_then(|r| r.anchor.take())
+    }
+
+    /// Add comments above (none: nothing changes).
+    #[inline]
+    pub(crate) fn add_leading(&mut self, comments: &mut Vec<String>) {
+        if !comments.is_empty() {
+            self.rare_mut().leading_comments.append(comments);
+        }
     }
 }
 
 impl Meta {
     /// The full-line comments above the node (or above its mapping entry),
     /// one per line, without `#` and trimmed.
+    #[inline]
     pub fn leading_comments(&self) -> &[String] {
-        &self.leading_comments
+        self.rare.as_ref().map_or(&[], |r| &r.leading_comments)
     }
 
     /// Set the comments above the node, one per line (without `#`).
+    #[inline]
     pub fn set_leading_comments(&mut self, comments: Vec<String>) {
-        self.leading_comments = comments;
+        if !comments.is_empty() || self.rare.is_some() {
+            self.rare_mut().leading_comments = comments;
+        }
     }
 
     /// The comment at the end of the node's line, without `#` and trimmed.
+    #[inline]
     pub fn trailing_comment(&self) -> Option<&str> {
-        self.trailing_comment.as_deref()
+        self.rare.as_ref()?.trailing_comment.as_deref()
     }
 
     /// Set (or, with `None`, remove) the comment at the end of the node's
     /// line (without `#`).
+    #[inline]
     pub fn set_trailing_comment(&mut self, comment: Option<String>) {
-        self.trailing_comment = comment;
+        if comment.is_some() || self.rare.is_some() {
+            self.rare_mut().trailing_comment = comment;
+        }
     }
 
     /// The anchor's name, without `&`.
+    #[inline]
     pub fn anchor(&self) -> Option<&str> {
-        self.anchor.as_deref()
+        self.rare.as_ref()?.anchor.as_deref()
     }
 
     /// Set (or remove) the anchor (without `&`).
+    #[inline]
     pub fn set_anchor(&mut self, anchor: Option<String>) {
-        self.anchor = anchor;
+        if anchor.is_some() || self.rare.is_some() {
+            self.rare_mut().anchor = anchor;
+        }
     }
 
     /// The tag as written: `!local`, `!!str`, `!e!suffix` or `!<uri>`.
+    #[inline]
     pub fn tag(&self) -> Option<&str> {
-        self.tag.as_deref()
+        self.rare.as_ref()?.tag.as_deref()
     }
 
     /// Set (or remove) the tag, written as it should appear (`!!str`).
+    #[inline]
     pub fn set_tag(&mut self, tag: Option<String>) {
-        self.tag = tag;
+        if tag.is_some() || self.rare.is_some() {
+            self.rare_mut().tag = tag;
+        }
     }
 
     /// How the node was written; `None` lets the emitter choose. The
     /// emitter uses a style when the value allows it (a string with a line
     /// break can't be plain, say).
+    #[inline]
     pub fn style(&self) -> Option<Style> {
         self.style
     }
 
     /// Set (or clear) the style.
+    #[inline]
     pub fn set_style(&mut self, style: Option<Style>) {
         self.style = style;
     }
 
     /// How a plain null or boolean was spelled (`~`, `Null`, `True`, or
     /// empty), when not `null`, `true` or `false`; writing keeps it.
+    #[inline]
     pub fn spelling(&self) -> Option<&str> {
-        self.spelling.as_deref()
+        self.rare.as_ref()?.spelling.as_deref()
     }
 
     /// Set (or clear) a null's or boolean's spelling. It must read back as
     /// the same value (`~` for a null, `True` for `true`).
+    #[inline]
     pub fn set_spelling(&mut self, spelling: Option<String>) {
-        self.spelling = spelling;
+        if spelling.is_some() || self.rare.is_some() {
+            self.rare_mut().spelling = spelling;
+        }
     }
 
     /// Single- or double-quoted.
+    #[inline]
     pub fn is_quoted(&self) -> bool {
         matches!(self.style, Some(Style::SingleQuoted | Style::DoubleQuoted))
     }
 
     /// A literal or folded block scalar, or a block collection.
+    #[inline]
     pub fn is_block(&self) -> bool {
         matches!(
             self.style,
@@ -306,6 +387,7 @@ impl Meta {
     }
 
     /// A flow collection.
+    #[inline]
     pub fn is_flow(&self) -> bool {
         self.style == Some(Style::Flow)
     }
@@ -333,6 +415,7 @@ pub struct Elem {
 
 impl Elem {
     /// An element with no comments, properties or style.
+    #[inline]
     pub fn new(node: Node) -> Elem {
         Elem {
             node,
@@ -341,65 +424,77 @@ impl Elem {
     }
 
     /// An empty mapping.
+    #[inline]
     pub fn map() -> Elem {
         Elem::new(Node::map())
     }
 
     /// An empty sequence.
+    #[inline]
     pub fn seq() -> Elem {
         Elem::new(Node::seq())
     }
 
     /// A string. The emitter quotes it only when it has to.
+    #[inline]
     pub fn string(s: impl Into<String>) -> Elem {
         Elem::new(Node::string(s))
     }
 
     /// An integer ([`Node::int`]).
+    #[inline]
     pub fn int(i: impl Into<i128>) -> Elem {
         Elem::new(Node::int(i))
     }
 
     /// A float ([`Node::float`]).
+    #[inline]
     pub fn float(f: f64) -> Elem {
         Elem::new(Node::float(f))
     }
 
     /// A boolean.
+    #[inline]
     pub fn boolean(b: bool) -> Elem {
         Elem::new(Node::boolean(b))
     }
 
     /// A null.
+    #[inline]
     pub fn null() -> Elem {
         Elem::new(Node::null())
     }
 
     /// With a comment at the end of its line (without `#`).
+    #[inline]
     pub fn with_trailing_comment(mut self, comment: impl Into<String>) -> Elem {
-        self.meta.trailing_comment = Some(comment.into());
+        self.meta.rare_mut().trailing_comment = Some(comment.into());
         self
     }
 
     /// With one more full-line comment above it (without `#`).
+    #[inline]
     pub fn with_leading_comment(mut self, comment: impl Into<String>) -> Elem {
-        self.meta.leading_comments.push(comment.into());
+        self.meta.rare_mut().leading_comments.push(comment.into());
         self
     }
 
     /// With an anchor (`&name`), for aliases to refer to.
+    #[inline]
     pub fn with_anchor(mut self, anchor: impl Into<String>) -> Elem {
-        self.meta.anchor = Some(anchor.into());
+        self.meta.rare_mut().anchor = Some(anchor.into());
         self
     }
 
     /// With a tag, written as it should appear (`!!str`, `!local`).
+    #[inline]
     pub fn with_tag(mut self, tag: impl Into<String>) -> Elem {
-        self.meta.tag = Some(tag.into());
+        self.meta.rare_mut().tag = Some(tag.into());
         self
     }
 
     /// With a style, used when the value allows it.
+    #[inline]
     pub fn with_style(mut self, style: Style) -> Elem {
         self.meta.style = Some(style);
         self
@@ -407,6 +502,7 @@ impl Elem {
 
     /// Written in block style: a literal block scalar for a string, block
     /// layout for a collection.
+    #[inline]
     pub fn prefer_block(self) -> Elem {
         let style = match self.node {
             Node::Map(_) | Node::Seq(_) => Style::Block,
@@ -416,43 +512,51 @@ impl Elem {
     }
 
     /// Written in flow style: `[a, b]`, `{a: 1}`.
+    #[inline]
     pub fn prefer_flow(self) -> Elem {
         self.with_style(Style::Flow)
     }
 
     /// A string written double-quoted.
+    #[inline]
     pub fn prefer_quoted(self) -> Elem {
         self.with_style(Style::DoubleQuoted)
     }
 
     /// The value.
+    #[inline]
     pub fn node(&self) -> &Node {
         &self.node
     }
 
     /// The value, to change in place (the element keeps its comments and
     /// properties).
+    #[inline]
     pub fn node_mut(&mut self) -> &mut Node {
         &mut self.node
     }
 
     /// The value, taken out of the element.
+    #[inline]
     pub fn into_node(self) -> Node {
         self.node
     }
 
     /// Comments, anchor, tag and style.
+    #[inline]
     pub fn meta(&self) -> &Meta {
         &self.meta
     }
 
     /// Comments, anchor, tag and style, to change.
+    #[inline]
     pub fn meta_mut(&mut self) -> &mut Meta {
         &mut self.meta
     }
 
     /// Where the element was in the text it was parsed from, as a byte
     /// range; `None` for elements built in code.
+    #[inline]
     pub fn span(&self) -> Option<std::ops::Range<usize>> {
         self.meta.span.range()
     }
@@ -474,14 +578,14 @@ impl Elem {
     pub fn set(&mut self, value: impl Into<Elem>) {
         let mut new = value.into();
         let old = &mut self.meta;
-        if new.meta.leading_comments.is_empty() {
-            new.meta.leading_comments = std::mem::take(&mut old.leading_comments);
+        if new.meta.leading_comments().is_empty() {
+            new.meta.set_leading_comments(old.take_leading());
         }
-        if new.meta.trailing_comment.is_none() {
-            new.meta.trailing_comment = old.trailing_comment.take();
+        if new.meta.trailing_comment().is_none() {
+            new.meta.set_trailing_comment(old.take_trailing());
         }
-        if new.meta.anchor.is_none() {
-            new.meta.anchor = old.anchor.take();
+        if new.meta.anchor().is_none() {
+            new.meta.set_anchor(old.take_anchor());
         }
         if new.meta.style.is_none() {
             let keep = match (&self.node, &new.node) {
@@ -497,51 +601,61 @@ impl Elem {
     }
 
     /// The string, if this is one ([`Node::as_str`]).
+    #[inline]
     pub fn as_str(&self) -> Option<&str> {
         self.node.as_str()
     }
 
     /// The boolean, if this is one.
+    #[inline]
     pub fn as_bool(&self) -> Option<bool> {
         self.node.as_bool()
     }
 
     /// The integer, if this is one that fits an `i64`.
+    #[inline]
     pub fn as_i64(&self) -> Option<i64> {
         self.node.as_i64()
     }
 
     /// The integer, if this is one that fits a `u64`.
+    #[inline]
     pub fn as_u64(&self) -> Option<u64> {
         self.node.as_u64()
     }
 
     /// The number as a float: a float, or an integer.
+    #[inline]
     pub fn as_f64(&self) -> Option<f64> {
         self.node.as_f64()
     }
 
     /// The mapping, if this is one.
+    #[inline]
     pub fn as_map(&self) -> Option<&Mapping> {
         self.node.as_map()
     }
 
     /// The mapping, to change, if this is one.
+    #[inline]
     pub fn as_map_mut(&mut self) -> Option<&mut Mapping> {
         self.node.as_map_mut()
     }
 
     /// The sequence's items, if this is one.
+    #[inline]
     pub fn as_seq(&self) -> Option<&[Elem]> {
         self.node.as_seq()
     }
 
     /// The sequence's items, to change, if this is one.
+    #[inline]
     pub fn as_seq_mut(&mut self) -> Option<&mut Vec<Elem>> {
         self.node.as_seq_mut()
     }
 
     /// The type, as [`Node::type_name`] names it.
+    #[inline]
     pub fn type_name(&self) -> &'static str {
         self.node.type_name()
     }
@@ -714,11 +828,13 @@ pub struct Mapping {
 
 impl Mapping {
     /// An empty mapping.
+    #[inline]
     pub fn new() -> Mapping {
         Mapping::default()
     }
 
     /// An empty mapping with room for `capacity` entries.
+    #[inline]
     pub fn with_capacity(capacity: usize) -> Mapping {
         Mapping {
             entries: Vec::with_capacity(capacity),
@@ -731,16 +847,19 @@ impl Mapping {
 
     /// The value of `key`: the last entry with a string key equal to it,
     /// or a scalar key written as it (`200`, `true`).
+    #[inline]
     pub fn get(&self, key: &str) -> Option<&Elem> {
         self.position(key).map(|i| &self.entries[i].1)
     }
 
     /// The value of `key`, to change.
+    #[inline]
     pub fn get_mut(&mut self, key: &str) -> Option<&mut Elem> {
         self.position(key).map(|i| &mut self.entries[i].1)
     }
 
     /// Whether `key` has an entry.
+    #[inline]
     pub fn contains_key(&self, key: &str) -> bool {
         self.position(key).is_some()
     }
@@ -748,6 +867,7 @@ impl Mapping {
     /// Set `key` to `value`: an existing entry gets the new value as
     /// [`Elem::set`] gives it (keeping its comments); otherwise the entry
     /// is added at the end.
+    #[inline]
     pub fn set(&mut self, key: &str, value: impl Into<Elem>) {
         match self.position(key) {
             Some(i) => self.entries[i].1.set(value),
@@ -756,6 +876,7 @@ impl Mapping {
     }
 
     /// Add an entry at the end if `key` has none; returns whether it did.
+    #[inline]
     pub fn insert(&mut self, key: &str, value: impl Into<Elem>) -> bool {
         if self.contains_key(key) {
             return false;
@@ -765,6 +886,7 @@ impl Mapping {
     }
 
     /// Add an entry at the end, even if its key is already there.
+    #[inline]
     pub fn push(&mut self, key: impl Into<MapKey>, value: impl Into<Elem>) {
         self.entries.push((key.into(), value.into()));
     }
@@ -774,11 +896,13 @@ impl Mapping {
     /// # Panics
     ///
     /// When `index` is past the end.
+    #[inline]
     pub fn insert_at(&mut self, index: usize, key: impl Into<MapKey>, value: impl Into<Elem>) {
         self.entries.insert(index, (key.into(), value.into()));
     }
 
     /// Remove `key`'s entry (the last, if it repeats) and return its value.
+    #[inline]
     pub fn remove(&mut self, key: &str) -> Option<Elem> {
         self.position(key).map(|i| self.entries.remove(i).1)
     }
@@ -788,36 +912,43 @@ impl Mapping {
     /// # Panics
     ///
     /// When `index` is out of bounds.
+    #[inline]
     pub fn remove_at(&mut self, index: usize) -> (MapKey, Elem) {
         self.entries.remove(index)
     }
 
     /// Keep only the entries for which `keep` returns `true`.
+    #[inline]
     pub fn retain(&mut self, mut keep: impl FnMut(&MapKey, &mut Elem) -> bool) {
         self.entries.retain_mut(|(k, v)| keep(k, v));
     }
 
     /// Remove every entry.
+    #[inline]
     pub fn clear(&mut self) {
         self.entries.clear();
     }
 
     /// The keys, in order.
+    #[inline]
     pub fn keys(&self) -> impl DoubleEndedIterator<Item = &MapKey> + ExactSizeIterator {
         self.entries.iter().map(|(k, _)| k)
     }
 
     /// The values, in order.
+    #[inline]
     pub fn values(&self) -> impl DoubleEndedIterator<Item = &Elem> + ExactSizeIterator {
         self.entries.iter().map(|(_, v)| v)
     }
 
     /// The values, in order, to change.
+    #[inline]
     pub fn values_mut(&mut self) -> impl DoubleEndedIterator<Item = &mut Elem> + ExactSizeIterator {
         self.entries.iter_mut().map(|(_, v)| v)
     }
 
     /// The entries, taken out of the mapping.
+    #[inline]
     pub fn into_entries(self) -> Vec<(MapKey, Elem)> {
         self.entries
     }
@@ -901,11 +1032,13 @@ pub enum MapKey {
 
 impl MapKey {
     /// A plain string key.
+    #[inline]
     pub fn new(s: impl Into<String>) -> Self {
         MapKey::Str(s.into())
     }
 
     /// A key from any element.
+    #[inline]
     pub fn from_elem(elem: Elem) -> Self {
         MapKey::Complex(Box::new(elem))
     }
@@ -927,6 +1060,7 @@ impl MapKey {
     }
 
     /// The element of a `Complex` key.
+    #[inline]
     pub fn as_elem(&self) -> Option<&Elem> {
         match self {
             MapKey::Str(_) => None,
@@ -935,11 +1069,13 @@ impl MapKey {
     }
 
     /// Is this a `Str` key?
+    #[inline]
     pub fn is_str(&self) -> bool {
         matches!(self, MapKey::Str(_))
     }
 
     /// Is this a `Complex` key?
+    #[inline]
     pub fn is_complex(&self) -> bool {
         matches!(self, MapKey::Complex(_))
     }
@@ -948,6 +1084,7 @@ impl MapKey {
 impl MapKey {
     /// Does this key match `text`? String and scalar keys compare by their
     /// text; a null key matches any null spelling (`null`, `~`, ...).
+    #[inline]
     pub(crate) fn matches_text(&self, text: &str) -> bool {
         if self.as_str() == Some(text) {
             return true;
@@ -959,6 +1096,7 @@ impl MapKey {
     /// The key's value as a string, for uniqueness checks (YAML 1.2.2
     /// §3.2.1.1): equal for keys with equal values (`a` and `"a"`, `1` and
     /// `0x1`). Aliases stand for the node they name in `anchors`.
+    #[inline]
     pub(crate) fn canonical(&self, anchors: &Anchors<'_>) -> String {
         match self {
             MapKey::Str(s) => format!("s:{s}"),
@@ -1102,26 +1240,31 @@ impl Node {
     // ========================================================================
 
     /// Is this a mapping?
+    #[inline]
     pub fn is_map(&self) -> bool {
         matches!(self, Node::Map(_))
     }
 
     /// Is this a sequence?
+    #[inline]
     pub fn is_seq(&self) -> bool {
         matches!(self, Node::Seq(_))
     }
 
     /// Is this a scalar?
+    #[inline]
     pub fn is_scalar(&self) -> bool {
         matches!(self, Node::Scalar(_))
     }
 
     /// Is this an alias?
+    #[inline]
     pub fn is_alias(&self) -> bool {
         matches!(self, Node::Alias(_))
     }
 
     /// Is this a null scalar?
+    #[inline]
     pub fn is_null(&self) -> bool {
         matches!(self, Node::Scalar(Scalar::Null))
     }
@@ -1131,6 +1274,7 @@ impl Node {
     // ========================================================================
 
     /// The mapping, if this is one.
+    #[inline]
     pub fn as_map(&self) -> Option<&Mapping> {
         match self {
             Node::Map(m) => Some(m),
@@ -1139,6 +1283,7 @@ impl Node {
     }
 
     /// The mapping, to change, if this is one.
+    #[inline]
     pub fn as_map_mut(&mut self) -> Option<&mut Mapping> {
         match self {
             Node::Map(m) => Some(m),
@@ -1147,6 +1292,7 @@ impl Node {
     }
 
     /// The sequence's items, if this is one.
+    #[inline]
     pub fn as_seq(&self) -> Option<&[Elem]> {
         match self {
             Node::Seq(v) => Some(v),
@@ -1155,6 +1301,7 @@ impl Node {
     }
 
     /// The sequence's items, to change, if this is one.
+    #[inline]
     pub fn as_seq_mut(&mut self) -> Option<&mut Vec<Elem>> {
         match self {
             Node::Seq(v) => Some(v),
@@ -1163,6 +1310,7 @@ impl Node {
     }
 
     /// The scalar, if this is one.
+    #[inline]
     pub fn as_scalar(&self) -> Option<&Scalar> {
         match self {
             Node::Scalar(s) => Some(s),
@@ -1171,6 +1319,7 @@ impl Node {
     }
 
     /// The scalar, mutably, if this is one.
+    #[inline]
     pub fn as_scalar_mut(&mut self) -> Option<&mut Scalar> {
         match self {
             Node::Scalar(s) => Some(s),
@@ -1183,28 +1332,33 @@ impl Node {
     // ========================================================================
 
     /// The string, if this is a string scalar.
+    #[inline]
     pub fn as_str(&self) -> Option<&str> {
         self.as_scalar().and_then(|s| s.as_str())
     }
 
     /// The boolean, if this is a boolean scalar.
+    #[inline]
     pub fn as_bool(&self) -> Option<bool> {
         self.as_scalar().and_then(|s| s.as_bool())
     }
 
     /// The integer, if this is one that fits an `i64` (written in decimal,
     /// `0o` octal or `0x` hex).
+    #[inline]
     pub fn as_i64(&self) -> Option<i64> {
         self.as_scalar().and_then(|s| s.as_i64())
     }
 
     /// The integer, if this is one that fits a `u64`.
+    #[inline]
     pub fn as_u64(&self) -> Option<u64> {
         self.as_scalar().and_then(|s| s.as_u64())
     }
 
     /// The number as a float: a float (including `.inf` and `.nan`), or an
     /// integer.
+    #[inline]
     pub fn as_f64(&self) -> Option<f64> {
         self.as_scalar().and_then(|s| s.as_f64())
     }
@@ -1214,21 +1368,25 @@ impl Node {
     // ========================================================================
 
     /// An empty mapping.
+    #[inline]
     pub fn map() -> Self {
         Node::Map(Mapping::new())
     }
 
     /// An empty sequence.
+    #[inline]
     pub fn seq() -> Self {
         Node::Seq(vec![])
     }
 
     /// A string.
+    #[inline]
     pub fn string(s: impl Into<String>) -> Self {
         Node::Scalar(Scalar::Str(s.into()))
     }
 
     /// An integer, written in decimal.
+    #[inline]
     pub fn int(i: impl Into<i128>) -> Self {
         Node::Scalar(Scalar::Num {
             text: i.into().to_string(),
@@ -1247,6 +1405,7 @@ impl Node {
     /// assert_eq!(Node::float(0.1).as_f64(), Some(0.1));
     /// assert_eq!(Node::float(1.0).type_name(), "float");
     /// ```
+    #[inline]
     pub fn float(f: f64) -> Self {
         Node::Scalar(Scalar::Num {
             text: float_text(f, f.is_nan(), f.is_infinite()),
@@ -1254,11 +1413,13 @@ impl Node {
     }
 
     /// A boolean.
+    #[inline]
     pub fn boolean(b: bool) -> Self {
         Node::Scalar(Scalar::Bool(b))
     }
 
     /// A null.
+    #[inline]
     pub fn null() -> Self {
         Node::Scalar(Scalar::Null)
     }
@@ -1337,18 +1498,22 @@ impl PartialEq for Document {
 
 impl Document {
     /// The `%YAML` directive, if any.
+    #[inline]
     pub fn yaml_version(&self) -> Option<(u8, u8)> {
         self.yaml_version
     }
     /// The `%TAG` directives, as (handle, prefix).
+    #[inline]
     pub fn tag_handles(&self) -> &[(String, String)] {
         &self.tag_handles
     }
     /// The document starts with `---`.
+    #[inline]
     pub fn explicit_start(&self) -> bool {
         self.explicit_start
     }
     /// The document ends with `...`.
+    #[inline]
     pub fn explicit_end(&self) -> bool {
         self.explicit_end
     }
@@ -1454,6 +1619,7 @@ impl Document {
     /// assert_eq!(doc.to_string(), "# nothing here yet\n");
     /// # Ok::<(), forgo_lib_yaml::Error>(())
     /// ```
+    #[inline]
     pub fn is_placeholder(&self) -> bool {
         self.no_content && self.root == Elem::new(Node::Scalar(Scalar::Null))
     }
@@ -1462,11 +1628,13 @@ impl Document {
     /// whole document in the standard layout (two-space indentation,
     /// single spaces, no blank lines) instead of keeping the source text
     /// of unchanged parts. Comments, styles and markers are still kept.
+    #[inline]
     pub fn reformat(&mut self) {
         self.origin = Origin::default();
     }
 
     /// Comments after the document's last node.
+    #[inline]
     pub fn footer_comments(&self) -> &[String] {
         &self.footer_comments
     }
@@ -1491,6 +1659,7 @@ impl Document {
     /// column), [`ErrorKind::Depth`] when collections nest deeper than the
     /// limit, and [`ErrorKind::MultipleDocuments`] when the text holds more
     /// than one document: read those as a [`Stream`](crate::Stream).
+    #[inline]
     pub fn parse(text: &str) -> Result<Self, Error> {
         crate::compose::compose_one(text, &crate::ParseOptions::default())
     }
@@ -1500,10 +1669,12 @@ impl Document {
     /// # Errors
     ///
     /// As [`Document::parse`].
+    #[inline]
     pub fn parse_with(text: &str, options: &crate::ParseOptions) -> Result<Self, Error> {
         crate::compose::compose_one(text, options)
     }
 
+    #[inline]
     pub(crate) fn depth(&self) -> usize {
         tree_depth(&self.root)
     }
@@ -1528,6 +1699,7 @@ impl Document {
     ///
     /// [`ErrorKind::Encoding`] for bytes in none of those encodings, and as
     /// [`Document::parse`].
+    #[inline]
     pub fn from_slice(bytes: &[u8]) -> Result<Self, Error> {
         Self::from_slice_with(bytes, &crate::ParseOptions::default())
     }
@@ -1537,6 +1709,7 @@ impl Document {
     /// # Errors
     ///
     /// As [`Document::from_slice`].
+    #[inline]
     pub fn from_slice_with(bytes: &[u8], options: &crate::ParseOptions) -> Result<Self, Error> {
         let text = crate::syntax::input::decode(bytes)?;
         Self::parse_with(&text, options)
@@ -1549,6 +1722,7 @@ impl Document {
     ///
     /// [`ErrorKind::Io`] when the file can't be read (with the I/O error as
     /// its source), and as [`Document::from_slice`]; with the file.
+    #[inline]
     pub fn read(path: impl AsRef<Path>) -> Result<Self, Error> {
         Self::read_with(path, &crate::ParseOptions::default())
     }
@@ -1558,6 +1732,7 @@ impl Document {
     /// # Errors
     ///
     /// As [`Document::read`].
+    #[inline]
     pub fn read_with(path: impl AsRef<Path>, options: &crate::ParseOptions) -> Result<Self, Error> {
         let path = path.as_ref();
         let bytes = fs::read(path).map_err(|e| Error::from(e).with_file(path))?;
@@ -1567,11 +1742,13 @@ impl Document {
     }
 
     /// The file the document was read from ([`Document::read`]).
+    #[inline]
     pub fn file(&self) -> Option<&Path> {
         self.file.as_deref()
     }
 
     /// An error from this document: with its file, if it has one.
+    #[inline]
     pub(crate) fn tag(&self, e: Error) -> Error {
         match &self.file {
             Some(f) if e.file().is_none() => e.with_file(f.to_path_buf()),
@@ -1632,14 +1809,14 @@ impl Document {
         let mut out = String::new();
         // If the first thing we'll emit is a comment, don't add the preserved
         // leading blank line: the comment should come first.
-        let begins_with_comment = !self.root.meta.leading_comments.is_empty()
+        let begins_with_comment = !self.root.meta.leading_comments().is_empty()
             || match &self.root.node {
                 crate::ast::Node::Map(entries) => entries
                     .first()
-                    .is_some_and(|(_, v)| !v.meta.leading_comments.is_empty()),
+                    .is_some_and(|(_, v)| !v.meta.leading_comments().is_empty()),
                 crate::ast::Node::Seq(items) => items
                     .first()
-                    .is_some_and(|e| !e.meta.leading_comments.is_empty()),
+                    .is_some_and(|e| !e.meta.leading_comments().is_empty()),
                 _ => false,
             };
         if self.had_leading_blank && !begins_with_comment && !self.is_placeholder() {
@@ -1693,8 +1870,8 @@ impl Document {
         self.explicit_end
             && !self.footer_comments.is_empty()
             && !self.is_placeholder()
-            && self.root.meta.anchor.is_none()
-            && self.root.meta.tag.is_none()
+            && self.root.meta.anchor().is_none()
+            && self.root.meta.tag().is_none()
             && matches!(&self.root.node, Node::Scalar(sc)
                 if crate::emitter_helpers::scalar_repr(sc, &self.root.meta, crate::emitter_helpers::ROOT_CTX)
                     == crate::emitter_helpers::Repr::Empty)
@@ -1780,7 +1957,7 @@ impl Document {
             }
             // Keep a scalar or flow root on the `---` line, as written.
             let inline = !self.is_placeholder()
-                && self.root.meta.leading_comments.is_empty()
+                && self.root.meta.leading_comments().is_empty()
                 && match &self.root.node {
                     Node::Scalar(_) | Node::Alias(_) => true,
                     Node::Map(m) => m.is_empty() || self.root.meta.is_flow(),
@@ -1810,7 +1987,7 @@ impl Document {
         }
         impl<'a> Walk<'a> {
             fn node(&mut self, e: &'a Elem) -> Result<(), Error> {
-                if let Some(a) = &e.meta.anchor {
+                if let Some(a) = e.meta.anchor() {
                     self.anchors.insert(a, e);
                 }
                 match &e.node {
@@ -1868,11 +2045,13 @@ impl Document {
     }
 
     /// The root node.
+    #[inline]
     pub fn root(&self) -> &Elem {
         &self.root
     }
 
     /// The root node, for editing.
+    #[inline]
     pub fn root_mut(&mut self) -> &mut Elem {
         self.origin.touched = true;
         // The tree may change: aliases may move, and new ones appear.
@@ -2020,11 +2199,11 @@ pub(crate) fn flow_text(root: &Elem) -> String {
             Work::Key(MapKey::Str(k)) => quoted(&mut out, k),
             Work::Key(MapKey::Complex(e)) => work.push(Work::Elem(e)),
             Work::Elem(e) => {
-                if let Some(tag) = &e.meta.tag {
+                if let Some(tag) = e.meta.tag() {
                     out.push_str(tag);
                     out.push(' ');
                 }
-                if let Some(anchor) = &e.meta.anchor {
+                if let Some(anchor) = e.meta.anchor() {
                     out.push('&');
                     out.push_str(anchor);
                     out.push(' ');

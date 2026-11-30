@@ -227,7 +227,7 @@ fn spelling_ok(spelling: &str, scalar: &Scalar) -> bool {
 
 /// Choose how to write `scalar` with metadata `meta` in context `ctx`.
 pub(crate) fn scalar_repr<'a>(scalar: &'a Scalar, meta: &'a Meta, ctx: Ctx) -> Repr<'a> {
-    let tagged = meta.tag.is_some();
+    let tagged = meta.tag().is_some();
     match scalar {
         Scalar::Str(s) => match meta.style {
             Some(Style::DoubleQuoted) => Repr::Double,
@@ -287,12 +287,12 @@ pub(crate) fn scalar_repr<'a>(scalar: &'a Scalar, meta: &'a Meta, ctx: Ctx) -> R
                     Repr::Double
                 };
             }
-            if let Some(sp) = &meta.spelling
+            if let Some(sp) = &meta.spelling()
                 && spelling_ok(sp, other)
             {
                 if sp.is_empty() {
                     // Properties can stand alone on an empty node anywhere.
-                    if ctx.empty_ok || tagged || meta.anchor.is_some() {
+                    if ctx.empty_ok || tagged || meta.anchor().is_some() {
                         return Repr::Empty;
                     }
                 } else {
@@ -459,11 +459,11 @@ fn write_folded_body(s: &str, indent: usize, out: &mut String) {
 
 /// Write a node's tag and anchor, each followed by a space.
 pub(crate) fn write_props(meta: &Meta, out: &mut String) {
-    if let Some(t) = &meta.tag {
+    if let Some(t) = &meta.tag() {
         out.push_str(t);
         out.push(' ');
     }
-    if let Some(a) = &meta.anchor {
+    if let Some(a) = &meta.anchor() {
         out.push('&');
         out.push_str(a);
         out.push(' ');

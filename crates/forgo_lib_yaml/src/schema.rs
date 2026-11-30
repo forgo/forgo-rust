@@ -9,6 +9,7 @@
 //!   (with the tag kept on the node).
 //! - Any other tag is application-specific: the value stays a string.
 
+#[cfg(test)]
 use crate::ast::Scalar;
 use crate::syntax::ScalarStyle;
 
@@ -146,6 +147,7 @@ pub(crate) fn kind(text: &str, style: ScalarStyle, tag: Option<&str>) -> Kind {
 }
 
 /// Resolve a scalar's text using its style and resolved tag.
+#[cfg(test)]
 pub(crate) fn resolve(text: String, style: ScalarStyle, tag: Option<&str>) -> Scalar {
     match kind(&text, style, tag) {
         Kind::Null => Scalar::Null,

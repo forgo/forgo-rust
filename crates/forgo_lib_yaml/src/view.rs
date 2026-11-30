@@ -78,7 +78,7 @@ fn index(root: &Elem) -> HashMap<usize, Vec<Step>> {
         work.push(Work::Leave(step.is_some()));
         // The anchor is defined from the node's start, so an alias inside
         // the node refers to it.
-        if let Some(a) = &e.meta.anchor {
+        if let Some(a) = e.meta.anchor() {
             latest.insert(a, path.clone());
         }
         match &e.node {
@@ -130,6 +130,7 @@ impl Document {
     /// assert_eq!(items, ["a", "b"]);
     /// # Ok::<(), forgo_lib_yaml::Error>(())
     /// ```
+    #[inline]
     pub fn value(&self) -> Value<'_> {
         Value::new(self, &self.root)
     }
@@ -194,6 +195,7 @@ pub struct Value<'a> {
 }
 
 impl<'a> Value<'a> {
+    #[inline]
     pub(crate) fn new(doc: &'a Document, elem: &'a Elem) -> Value<'a> {
         Value {
             elem: doc.resolve(elem),
@@ -202,46 +204,55 @@ impl<'a> Value<'a> {
     }
 
     #[cfg_attr(not(feature = "serde"), allow(dead_code))]
+    #[inline]
     pub(crate) fn doc(&self) -> &'a Document {
         self.doc
     }
 
     /// The element: for an alias, the anchored element it names.
+    #[inline]
     pub fn elem(&self) -> &'a Elem {
         self.elem
     }
 
     /// The node: for an alias, the anchored node it names.
+    #[inline]
     pub fn node(&self) -> &'a Node {
         &self.elem.node
     }
 
     /// The string, if this is one ([`Node::as_str`]).
+    #[inline]
     pub fn as_str(&self) -> Option<&'a str> {
         self.elem.node.as_str()
     }
 
     /// The boolean, if this is one.
+    #[inline]
     pub fn as_bool(&self) -> Option<bool> {
         self.elem.node.as_bool()
     }
 
     /// The integer, if this is one that fits an `i64`.
+    #[inline]
     pub fn as_i64(&self) -> Option<i64> {
         self.elem.node.as_i64()
     }
 
     /// The integer, if this is one that fits a `u64`.
+    #[inline]
     pub fn as_u64(&self) -> Option<u64> {
         self.elem.node.as_u64()
     }
 
     /// The number as a float: a float, or an integer.
+    #[inline]
     pub fn as_f64(&self) -> Option<f64> {
         self.elem.node.as_f64()
     }
 
     /// Whether this is a null.
+    #[inline]
     pub fn is_null(&self) -> bool {
         self.elem.node.is_null()
     }
@@ -271,12 +282,14 @@ impl<'a> Value<'a> {
 
     /// Where the element was in the text it was parsed from, as a byte
     /// range ([`Elem::span`]): for an alias, where its anchored node is.
+    #[inline]
     pub fn span(&self) -> Option<std::ops::Range<usize>> {
         self.elem.span()
     }
 
     /// The type, as [`Node::type_name`] names it (an alias that names no
     /// anchor stays an `alias`).
+    #[inline]
     pub fn type_name(&self) -> &'static str {
         self.elem.node.type_name()
     }
@@ -291,6 +304,7 @@ impl<'a> Value<'a> {
     /// assert_eq!(test.get("steps[0].run").and_then(|v| v.as_str()), Some("make"));
     /// # Ok::<(), forgo_lib_yaml::Error>(())
     /// ```
+    #[inline]
     pub fn get<'p>(&self, path: impl IntoPath<'p>) -> Option<Value<'a>> {
         let path = path.into_path().ok()?;
         crate::read::walk(*self, path.segments()).ok().flatten()
@@ -350,7 +364,7 @@ fn is_merge_key(k: &MapKey) -> bool {
         MapKey::Complex(e) => {
             e.as_str() == Some("<<")
                 && matches!(
-                    e.meta.tag.as_deref(),
+                    e.meta.tag(),
                     Some("!!merge" | "!<tag:yaml.org,2002:merge>")
                 )
         }
@@ -367,11 +381,13 @@ impl<'a> Map<'a> {
 
     /// The value of `key`: the mapping's own entry (the last, if the key
     /// repeats), else the first merged mapping's that has it.
+    #[inline]
     pub fn get(&self, key: &str) -> Option<Value<'a>> {
         get_in(self.doc, self.map, key, self.depth, &mut None)
     }
 
     /// Whether `key` has a value.
+    #[inline]
     pub fn contains_key(&self, key: &str) -> bool {
         self.get(key).is_some()
     }
@@ -399,16 +415,19 @@ impl<'a> Map<'a> {
     }
 
     /// The keys, in the order of [`Map::iter`].
+    #[inline]
     pub fn keys(&self) -> impl Iterator<Item = &'a MapKey> + 'a {
         self.iter().map(|(k, _)| k)
     }
 
     /// The values, in the order of [`Map::iter`].
+    #[inline]
     pub fn values(&self) -> impl Iterator<Item = Value<'a>> + 'a {
         self.iter().map(|(_, v)| v)
     }
 
     /// How many entries [`Map::iter`] gives.
+    #[inline]
     pub fn len(&self) -> usize {
         match self.merge() {
             None => self.map.len(),
@@ -417,11 +436,13 @@ impl<'a> Map<'a> {
     }
 
     /// Whether there are no entries.
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
     /// The mapping as written: its own entries, merge keys included.
+    #[inline]
     pub fn mapping(&self) -> &'a Mapping {
         self.map
     }
@@ -598,27 +619,32 @@ pub struct Seq<'a> {
 
 impl<'a> Seq<'a> {
     /// The item at `index`.
+    #[inline]
     pub fn get(&self, index: usize) -> Option<Value<'a>> {
         self.items.get(index).map(|e| Value::new(self.doc, e))
     }
 
     /// The items, in order.
+    #[inline]
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = Value<'a>> + ExactSizeIterator + 'a {
         let doc = self.doc;
         self.items.iter().map(move |e| Value::new(doc, e))
     }
 
     /// How many items.
+    #[inline]
     pub fn len(&self) -> usize {
         self.items.len()
     }
 
     /// Whether there are no items.
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }
 
     /// The items as written.
+    #[inline]
     pub fn items(&self) -> &'a [Elem] {
         self.items
     }
@@ -678,6 +704,7 @@ pub(crate) fn check_expansion(value: Value<'_>) -> Result<()> {
 impl Document {
     /// Whether the document may hold an alias: parsed documents know;
     /// edited and built ones may.
+    #[inline]
     pub(crate) fn may_alias(&self) -> bool {
         self.may_alias
     }
