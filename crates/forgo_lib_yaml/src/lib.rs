@@ -1,34 +1,54 @@
-//! YAML 1.2.2 for Rust, that keeps your files as they are.
-//!
-//! - [`Document`]: parse one YAML document, read it by path
-//!   ([`Document::get`], [`Document::get_as`]), edit it
-//!   ([`Document::set`], [`Document::remove`]...) and write it back. The
-//!   text you didn't change stays byte for byte: comments, blank lines,
-//!   quoting and indentation.
-//! - [`Value`]: a value read from a document, as YAML means it: aliases
-//!   resolved, `<<` merge keys applied ([`Map`], [`Seq`]).
-//! - [`Stream`]: every document of a multi-document file (`---`).
-//! - [`Elem`] and [`Node`]: the tree, to build YAML in code.
-//! - [`syntax`]: a streaming parser that yields events with their source
-//!   spans.
+//! YAML 1.2.2 for Rust that keeps your files as they are: read documents
+//! by path, edit them in place keeping every comment, build YAML in code,
+//! and, with the `serde` feature, read it into your own types.
 //!
 //! ```
 //! use forgo_lib_yaml::Document;
 //!
 //! let mut doc = Document::parse("version: 1.4.2   # bump on release\nname: app\n")?;
-//! assert_eq!(doc.get_as::<&str>("name")?, "app");
+//! let name: &str = doc.get_as("name")?;
+//! assert_eq!(name, "app");
 //! doc.set("version", "1.5.0")?;
 //! assert_eq!(doc.to_string(), "version: 1.5.0   # bump on release\nname: app\n");
 //! # Ok::<(), forgo_lib_yaml::Error>(())
 //! ```
 //!
-//! With the `serde` feature: `from_str` and `to_string` (and
-//! `from_str_all`, `from_slice`, `from_document`, `from_value`,
-//! `to_elem`) read YAML into Rust types and write them back.
+//! # Where to start
 //!
-//! No required dependencies (serde is optional), no `unsafe`. Passes all
-//! 402 cases of the official yaml-test-suite. Compliance details,
-//! benchmarks and comparisons with other crates are in the
+//! | To | Use |
+//! |---|---|
+//! | parse one document, or a file | [`Document::parse`], [`Document::read`] |
+//! | parse several (`---`) | [`Stream`] |
+//! | read a value by path, as a Rust type | [`Document::get`], [`Document::get_as`] |
+//! | find every match of a path | [`Document::select`] |
+//! | look at what you read (aliases resolved, merge keys applied) | [`Value`], [`Map`], [`Seq`] |
+//! | edit | [`Document::set`], [`Document::insert`], [`Document::remove`], [`Document::edit_array`], [`Document::get_mut`] |
+//! | edit a file on disk | [`edit_file_in_place`], [`edit_stream_in_place`] |
+//! | build YAML in code, with comments and styles | [`Elem`], [`Node`], [`Mapping`] |
+#![cfg_attr(
+    feature = "serde",
+    doc = "| read into your own types, and back | [`from_str`], [`from_str_all`], [`from_document`], [`to_string`] |"
+)]
+#![cfg_attr(
+    not(feature = "serde"),
+    doc = "| read into your own types, and back | `from_str`, `from_str_all`, `from_document`, `to_string` (feature `serde`) |"
+)]
+//! | parse without building a tree | [`syntax::events`] |
+//! | handle errors | [`Error`], [`ErrorKind`] |
+//!
+//! A path is a string (`spec.replicas`, `steps[0].uses`,
+//! `jobs.*.runs-on`), keys as they are (`["metadata", "labels"]`), or a
+//! [`Path`].
+//!
+//! # Features
+//!
+//! | Feature | Default | Adds |
+//! |---|---|---|
+//! | `serde` | off | `from_str`, `from_str_all`, `from_slice`, `from_document`, `from_value`, `to_string` and `to_elem`; `Serialize` for documents, streams, values and the tree, and `Deserialize` for the tree |
+//!
+//! No other dependencies, no `unsafe`. Passes all 402 cases of the
+//! official yaml-test-suite. Examples, compliance details, benchmarks and
+//! comparisons with other crates are in the
 //! [README](https://github.com/forgo/forgo-rust/tree/HEAD/crates/forgo_lib_yaml#readme).
 
 #![forbid(unsafe_code)]
@@ -70,7 +90,7 @@ pub use serde_impl::{
 pub use stream::Stream;
 pub use syntax::{BlockHeader, Chomping};
 pub use typed::FromValue;
-pub use view::{Map, MapIter, Seq, Value};
+pub use view::{Map, MapIter, Seq, SeqIter, Value};
 
 // Every type can be sent to and shared between threads: a document is
 // read from many threads at once without locks.
@@ -82,6 +102,8 @@ const _: () = {
     send_sync::<Value<'static>>();
     send_sync::<Map<'static>>();
     send_sync::<Seq<'static>>();
+    send_sync::<MapIter<'static>>();
+    send_sync::<SeqIter<'static>>();
     send_sync::<Error>();
     send_sync::<Path<'static>>();
     send_sync::<Select<'static>>();

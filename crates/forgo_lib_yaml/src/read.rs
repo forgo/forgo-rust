@@ -4,7 +4,7 @@
 //! [`Document::get_mut`] and [`Document::select_mut`], which hand out the
 //! elements as written, to change.
 
-use crate::ast::{Document, Elem, MapKey, Node};
+use crate::ast::{Document, Elem, MapKey, Node, Scalar};
 use crate::error::{Error, ErrorKind, Result};
 use crate::path::{IntoPath, Path, Seg};
 use crate::typed::{FromValue, a};
@@ -92,23 +92,7 @@ impl Document {
     ///
     /// Every error has the path ([`Error::path`]).
     pub fn get_as<'a, 'p, T: FromValue<'a>>(&'a self, path: impl IntoPath<'p>) -> Result<T> {
-        let read = || {
-            let path = path.into_path()?;
-            match self.lookup(&path)? {
-                Some(v) => {
-                    if T::COPIES
-                        && self.may_alias()
-                        && matches!(v.node(), Node::Map(_) | Node::Seq(_))
-                    {
-                        crate::view::check_expansion(v).map_err(|e| e.within(&path))?;
-                    }
-                    T::from_value(v).map_err(|e| e.within(&path))
-                }
-                None => T::from_missing()
-                    .ok_or_else(|| Error::at_path(ErrorKind::NotFound, &path, "not set")),
-            }
-        };
-        read().map_err(|e| self.tag(e))
+        self.root().get_as(path)
     }
 
     /// Whether anything is at `path`.
@@ -137,13 +121,7 @@ impl Document {
     /// # Ok::<(), forgo_lib_yaml::Error>(())
     /// ```
     pub fn select<'p>(&self, path: impl IntoPath<'p>) -> Select<'_> {
-        let mut out = Vec::new();
-        if let Ok(path) = path.into_path() {
-            collect(self.value(), path.segments(), &mut Path::root(), &mut out);
-        }
-        Select {
-            matches: out.into_iter(),
-        }
+        self.root().select(path)
     }
 
     /// Every element a path matches, as written, to change in place, with
@@ -184,7 +162,7 @@ impl Document {
     /// error when a step meets a value that isn't a mapping or sequence.
     /// With a wildcard, the first match.
     pub(crate) fn lookup(&self, path: &Path<'_>) -> Result<Option<Value<'_>>> {
-        walk(self.value(), path.segments())
+        walk(self.root(), path.segments())
     }
 
     /// The element at `path` as written (no aliases followed, no merge keys
@@ -197,6 +175,8 @@ impl Document {
                 (Seg::Key(k), Node::Map(entries)) => entries.get(k),
                 (Seg::Index(n), Node::Seq(items)) => items.get(*n),
                 (Seg::Wildcard, _) => unreachable!("wildcards are expanded first"),
+                // A null (`key:` with nothing after it) holds nothing.
+                (_, Node::Scalar(Scalar::Null)) => None,
                 (_, other) => return Err(step_error(segs, i, other)),
             };
             match next {
@@ -205,6 +185,112 @@ impl Document {
             }
         }
         Ok(Some(e))
+    }
+}
+
+/// Reading under a value, as [`Document`] reads under its root. Paths are
+/// relative to the value, and so are the paths in errors.
+impl<'a> Value<'a> {
+    /// The value at `path` from here, as [`Document::get`] finds it.
+    ///
+    /// ```
+    /// use forgo_lib_yaml::Document;
+    ///
+    /// let doc = Document::parse("jobs:\n  test:\n    steps: [{run: make}]\n")?;
+    /// let test = doc.get("jobs.test").unwrap();
+    /// assert_eq!(test.get("steps[0].run").and_then(|v| v.as_str()), Some("make"));
+    /// # Ok::<(), forgo_lib_yaml::Error>(())
+    /// ```
+    #[inline]
+    pub fn get<'p>(&self, path: impl IntoPath<'p>) -> Option<Value<'a>> {
+        let path = path.into_path().ok()?;
+        walk(*self, path.segments()).ok().flatten()
+    }
+
+    /// The value at `path` from here, read as `T`, as
+    /// [`Document::get_as`] reads it.
+    ///
+    /// ```
+    /// use forgo_lib_yaml::Document;
+    ///
+    /// let doc = Document::parse("\
+    /// steps:
+    ///   - name: Test
+    ///     run: cargo test
+    ///   - uses: actions/checkout@v7
+    /// ")?;
+    /// for (_, step) in doc.select("steps[*]") {
+    ///     let name: Option<&str> = step.get_as("name")?;
+    ///     println!("{}", name.unwrap_or("(unnamed)"));
+    /// }
+    /// let err = doc.get("steps[1]").unwrap().get_as::<&str>("run").unwrap_err();
+    /// assert_eq!(err.to_string(), "`run`: not set");
+    /// # Ok::<(), forgo_lib_yaml::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::get_as`].
+    pub fn get_as<'p, T: FromValue<'a>>(&self, path: impl IntoPath<'p>) -> Result<T> {
+        let read = || {
+            let path = path.into_path()?;
+            match walk(*self, path.segments())? {
+                Some(v) => {
+                    if T::COPIES
+                        && self.doc().may_alias()
+                        && matches!(v.node(), Node::Map(_) | Node::Seq(_))
+                    {
+                        crate::view::check_expansion(v).map_err(|e| e.within(&path))?;
+                    }
+                    T::from_value(v).map_err(|e| e.within(&path))
+                }
+                None => T::from_missing().ok_or_else(|| not_set(*self, &path)),
+            }
+        };
+        read().map_err(|e| self.locate(e))
+    }
+
+    /// `e`, an error about the value at its path from here, with where
+    /// that value is written and the document's file.
+    #[cold]
+    pub(crate) fn locate(&self, e: Error) -> Error {
+        let doc = self.doc();
+        let src = doc.origin.source.as_deref();
+        let offset = match (e.offset(), e.path(), src) {
+            (None, Some(path), Some(_)) => walk(*self, path.segments())
+                .ok()
+                .flatten()
+                .and_then(|v| v.span())
+                .map(|r| r.start),
+            _ => None,
+        };
+        let e = match (offset, src) {
+            (Some(offset), Some(src)) => e.or_at(src, offset),
+            _ => e,
+        };
+        doc.tag_file(e)
+    }
+
+    /// Every value `path` matches from here, with its path (from here), as
+    /// [`Document::select`] finds them.
+    ///
+    /// ```
+    /// use forgo_lib_yaml::Document;
+    ///
+    /// let doc = Document::parse("jobs:\n  test:\n    steps: [{run: make}, {run: make check}]\n")?;
+    /// let test = doc.get("jobs.test").unwrap();
+    /// let runs: Vec<String> = test.select("steps[*].run").map(|(path, v)| format!("{path}: {v}")).collect();
+    /// assert_eq!(runs, ["steps[0].run: make", "steps[1].run: make check"]);
+    /// # Ok::<(), forgo_lib_yaml::Error>(())
+    /// ```
+    pub fn select<'p>(&self, path: impl IntoPath<'p>) -> Select<'a> {
+        let mut out = Vec::new();
+        if let Ok(path) = path.into_path() {
+            collect(*self, path.segments(), &mut Path::root(), &mut out);
+        }
+        Select {
+            matches: out.into_iter(),
+        }
     }
 }
 
@@ -224,6 +310,39 @@ fn step_error(segs: &[Seg<'_>], i: usize, found: &Node) -> Error {
     )
 }
 
+/// "not set", with a hint when `path` names a key with dots without
+/// quoting it (`metadata.labels.app.kubernetes.io/name` for the key
+/// `app.kubernetes.io/name`).
+#[cold]
+fn not_set(from: Value<'_>, path: &Path<'_>) -> Error {
+    let segs = path.segments();
+    for i in 0..segs.len().saturating_sub(1) {
+        let Some(keys) = segs[i..]
+            .iter()
+            .map(|s| match s {
+                Seg::Key(k) => Some(k.as_ref()),
+                _ => None,
+            })
+            .collect::<Option<Vec<&str>>>()
+        else {
+            continue;
+        };
+        let key = keys.join(".");
+        let parent: Path<'_> = segs[..i].iter().cloned().collect();
+        if let Ok(Some(v)) = walk(from, parent.segments())
+            && v.as_map().is_some_and(|m| m.contains_key(&key))
+        {
+            let quoted = parent.join(Seg::key(key.clone()));
+            return Error::at_path(
+                ErrorKind::NotFound,
+                path,
+                format!("not set (for the key `{key}`, quote it: `{quoted}`)"),
+            );
+        }
+    }
+    Error::at_path(ErrorKind::NotFound, path, "not set")
+}
+
 /// Follow `segs` from `from`, through aliases and merge keys: the value
 /// there (with a wildcard, the first match), `Ok(None)` when a key or
 /// index is missing.
@@ -231,12 +350,15 @@ pub(crate) fn walk<'a>(from: Value<'a>, segs: &[Seg<'_>]) -> Result<Option<Value
     let mut v = from;
     for (i, seg) in segs.iter().enumerate() {
         let next = match seg {
+            // A null (`key:` with nothing after it) holds nothing.
             Seg::Key(k) => match v.as_map() {
                 Some(m) => m.get(k),
+                None if v.is_null() => None,
                 None => return Err(step_error(segs, i, v.node())),
             },
             Seg::Index(n) => match v.as_seq() {
                 Some(s) => s.get(*n),
+                None if v.is_null() => None,
                 None => return Err(step_error(segs, i, v.node())),
             },
             Seg::Wildcard => {

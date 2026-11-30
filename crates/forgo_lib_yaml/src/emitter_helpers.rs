@@ -82,6 +82,81 @@ fn resolves_non_string(s: &str) -> bool {
     }
 }
 
+/// Would a YAML 1.1 reader (PyYAML, or the parser behind kubectl) read
+/// `s`, written plain, as something other than a string? Its booleans
+/// (`yes`, `no`, `on`, `off`, `y`, `n`, in their three cases), numbers in
+/// base 60 (`12:30`), with underscores (`1_000`) or in binary (`0b101`),
+/// and dates (`2026-11-29`). YAML 1.2 reads all of these as strings; new
+/// strings are quoted anyway, so they stay strings for every reader.
+#[inline(never)]
+pub(crate) fn yaml11_non_string(s: &str) -> bool {
+    if matches!(
+        s,
+        "y" | "Y"
+            | "yes"
+            | "Yes"
+            | "YES"
+            | "n"
+            | "N"
+            | "no"
+            | "No"
+            | "NO"
+            | "on"
+            | "On"
+            | "ON"
+            | "off"
+            | "Off"
+            | "OFF"
+    ) {
+        return true;
+    }
+    let b = s.as_bytes();
+    if !matches!(b.first(), Some(b'0'..=b'9' | b'+' | b'-' | b'.')) {
+        return false;
+    }
+    // Dates and times: `2026-11-29`, `2026-11-29T09:30:00Z`.
+    if b.len() >= 8 && b[..4].iter().all(u8::is_ascii_digit) && b[4] == b'-' {
+        let rest = &b[5..];
+        let month = rest.iter().take_while(|c| c.is_ascii_digit()).count();
+        if (1..=2).contains(&month) && rest.get(month) == Some(&b'-') {
+            let rest = &rest[month + 1..];
+            let day = rest.iter().take_while(|c| c.is_ascii_digit()).count();
+            return (1..=2).contains(&day)
+                && matches!(rest.get(day), None | Some(b'T' | b't' | b' ' | b'\t'));
+        }
+    }
+    let digits = |t: &[u8]| t.iter().all(|c| c.is_ascii_digit() || *c == b'_');
+    let unsigned = s.strip_prefix(['+', '-']).unwrap_or(s).as_bytes();
+    // Binary: `0b1010`.
+    if let Some(bits) = unsigned.strip_prefix(b"0b") {
+        return !bits.is_empty() && bits.iter().all(|c| matches!(c, b'0' | b'1' | b'_'));
+    }
+    // Base 60: `[0-9][0-9_]*(:[0-5]?[0-9])+(\.[0-9_]*)?`.
+    if unsigned.contains(&b':') {
+        let (whole, fraction) = match unsigned.iter().position(|&c| c == b'.') {
+            Some(i) => (&unsigned[..i], &unsigned[i + 1..]),
+            None => (unsigned, &b""[..]),
+        };
+        let mut parts = whole.split(|&c| c == b':');
+        let first = parts.next().unwrap_or_default();
+        let sixties = parts.all(|p| match p {
+            [d] => d.is_ascii_digit(),
+            [t, d] => (b'0'..=b'5').contains(t) && d.is_ascii_digit(),
+            _ => false,
+        });
+        return first.first().is_some_and(u8::is_ascii_digit)
+            && digits(first)
+            && sixties
+            && digits(fraction);
+    }
+    // Underscores between digits: `1_000`, `0x_FF`, `1_000.5`.
+    if s.contains('_') {
+        let t = s.replace('_', "");
+        return schema::is_int(&t) || schema::is_float(&t);
+    }
+    false
+}
+
 /// Can `line` be one line of a plain scalar? For an implicit key, the
 /// text is followed by `: `, so a trailing `:` (or a lone `-`, `?`, `:`)
 /// still reads back. At the start of a line, text beginning with a
@@ -260,7 +335,9 @@ pub(crate) fn scalar_repr<'a>(scalar: &'a Scalar, meta: &'a Meta, ctx: Ctx) -> R
                 }
             }
             None => {
-                if plain_ok(s, ctx) {
+                // A new string: plain where every YAML reader reads it as
+                // one.
+                if plain_ok(s, ctx) && !yaml11_non_string(s) {
                     Repr::Plain(s)
                 } else if ctx.block_ok
                     && s.contains('\n')
@@ -563,6 +640,75 @@ mod tests {
         assert!(!plain_ok("[x", FLOW));
         assert!(!plain_ok("a,b", FLOW));
         assert!(plain_ok("a b", FLOW));
+    }
+
+    #[test]
+    fn yaml_1_1_scalars_that_are_not_strings() {
+        for other in [
+            "y",
+            "N",
+            "yes",
+            "Yes",
+            "NO",
+            "on",
+            "OFF",
+            "12:30",
+            "1:20:30",
+            "-1:30",
+            "190:20:30.15",
+            "1_000",
+            "+1_000",
+            "1_000.5",
+            "0x_FF",
+            "0b1010",
+            "-0b1",
+            "2026-11-29",
+            "2026-1-2",
+            "2026-11-29T09:30:00Z",
+            "2026-11-29 09:30:00",
+        ] {
+            assert!(
+                yaml11_non_string(other),
+                "{other:?} is not a string in YAML 1.1"
+            );
+        }
+        for string in [
+            "yess",
+            "o",
+            "nO",
+            "1.2.3",
+            "12:60",
+            "1:2:345",
+            "a_b",
+            "_",
+            "0b",
+            "0b2",
+            "2026-11",
+            "2026-111-29",
+            "20261129",
+            "12:30pm",
+            "v1.0",
+            "1.10",
+            "a:b",
+            "-",
+            "+",
+        ] {
+            assert!(
+                !yaml11_non_string(string),
+                "{string:?} is a string in YAML 1.1"
+            );
+        }
+    }
+
+    #[test]
+    fn new_strings_are_quoted_for_yaml_1_1_readers() {
+        let meta = Meta::default();
+        let mut plain = Meta::default();
+        plain.set_style(Some(Style::Plain));
+        let s = Scalar::Str("no".into());
+        assert!(matches!(scalar_repr(&s, &meta, BLOCK), Repr::Double));
+        // A string written plain stays as it was written.
+        assert!(matches!(scalar_repr(&s, &plain, BLOCK), Repr::Plain("no")));
     }
 
     #[test]

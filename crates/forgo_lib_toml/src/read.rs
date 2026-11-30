@@ -1,7 +1,7 @@
 //! Reading a [`Document`] by path: [`Document::get`],
 //! [`Document::get_as`], [`Document::contains`] and [`Document::select`].
 
-use crate::doc::{Document, Value};
+use crate::doc::{Document, Node, Value};
 use crate::error::{Error, ErrorKind, Result};
 use crate::path::{IntoPath, Path, Seg};
 use crate::typed::{FromValue, a};
@@ -55,15 +55,7 @@ impl Document {
     ///
     /// Every error has the path ([`Error::path`]).
     pub fn get_as<'a, 'p, T: FromValue<'a>>(&'a self, path: impl IntoPath<'p>) -> Result<T> {
-        let read = || {
-            let path = path.into_path()?;
-            match self.lookup(&path)? {
-                Some(v) => T::from_value(v).map_err(|e| e.within(&path)),
-                None => T::from_missing()
-                    .ok_or_else(|| Error::at_path(ErrorKind::NotFound, &path, "not set")),
-            }
-        };
-        read().map_err(|e| self.tag(e))
+        Value::Table(self.root()).get_as(path)
     }
 
     /// Whether anything is at `path`.
@@ -105,63 +97,183 @@ impl Document {
     /// # Ok::<(), forgo_lib_toml::Error>(())
     /// ```
     pub fn select<'p>(&self, path: impl IntoPath<'p>) -> Select<'_> {
-        let mut out = Vec::new();
-        if let Ok(path) = path.into_path() {
-            collect(
-                Value::Table(self.root()),
-                path.segments(),
-                &mut Path::root(),
-                &mut out,
-            );
-        }
-        Select {
-            matches: out.into_iter(),
-        }
+        Value::Table(self.root()).select(path)
     }
 
     /// The value at `path`: `Ok(None)` when a key or index is missing; an
     /// error when a step meets a value that isn't a table or array. With a
     /// wildcard, the first match.
     pub(crate) fn lookup(&self, path: &Path<'_>) -> Result<Option<Value<'_>>> {
-        if path.has_wildcard() {
-            return Ok(self.select(path).next().map(|(_, v)| v));
-        }
-        let mut v = Value::Table(self.root());
-        for (i, seg) in path.segments().iter().enumerate() {
-            let next = match (seg, v) {
-                (Seg::Key(k), Value::Table(t)) => t.get(k),
-                (Seg::Index(n), Value::Array(arr)) => arr.get(*n),
-                (Seg::Key(k), other) => {
-                    let at: Path<'_> = path.segments()[..i].iter().cloned().collect();
-                    return Err(Error::at_path(
-                        ErrorKind::Type,
-                        &at,
-                        format!(
-                            "expected a table (for the key `{k}`), found {}",
-                            a(other.type_name())
-                        ),
-                    ));
-                }
-                (Seg::Index(n), other) => {
-                    let at: Path<'_> = path.segments()[..i].iter().cloned().collect();
-                    return Err(Error::at_path(
-                        ErrorKind::Type,
-                        &at,
-                        format!(
-                            "expected an array (for index {n}), found {}",
-                            a(other.type_name())
-                        ),
-                    ));
-                }
-                (Seg::Wildcard, _) => unreachable!("handled above"),
-            };
-            match next {
-                Some(n) => v = n,
-                None => return Ok(None),
-            }
-        }
-        Ok(Some(v))
+        walk(Value::Table(self.root()), path)
     }
+}
+
+/// Reading under a value, as [`Document`] reads under its root. Paths are
+/// relative to the value, and so are the paths in errors.
+impl<'a> Value<'a> {
+    /// The value at `path` from here, as [`Document::get`] finds it.
+    ///
+    /// ```
+    /// use forgo_lib_toml::Document;
+    ///
+    /// let doc = Document::parse("[[bin]]\nname = \"a\"\npath = \"src/a.rs\"\n")?;
+    /// let bin = doc.get("bin[0]").unwrap();
+    /// assert_eq!(bin.get("path").and_then(|v| v.as_str()), Some("src/a.rs"));
+    /// # Ok::<(), forgo_lib_toml::Error>(())
+    /// ```
+    #[inline]
+    pub fn get<'p>(&self, path: impl IntoPath<'p>) -> Option<Value<'a>> {
+        let path = path.into_path().ok()?;
+        walk(*self, &path).ok().flatten()
+    }
+
+    /// The value at `path` from here, read as `T`, as
+    /// [`Document::get_as`] reads it.
+    ///
+    /// ```
+    /// use forgo_lib_toml::Document;
+    ///
+    /// let doc = Document::parse("\
+    /// [[bin]]
+    /// name = \"server\"
+    /// test = false
+    ///
+    /// [[bin]]
+    /// name = \"client\"
+    /// ")?;
+    /// for (_, bin) in doc.select("bin[*]") {
+    ///     let name: &str = bin.get_as("name")?;
+    ///     let test: Option<bool> = bin.get_as("test")?;
+    ///     println!("{name}: tested {}", test.unwrap_or(true));
+    /// }
+    /// let err = doc.get("bin[1]").unwrap().get_as::<bool>("test").unwrap_err();
+    /// assert_eq!(err.to_string(), "`test`: not set");
+    /// # Ok::<(), forgo_lib_toml::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::get_as`].
+    pub fn get_as<'p, T: FromValue<'a>>(&self, path: impl IntoPath<'p>) -> Result<T> {
+        let read = || {
+            let path = path.into_path()?;
+            match walk(*self, &path)? {
+                Some(v) => T::from_value(v).map_err(|e| e.within(&path)),
+                None => T::from_missing().ok_or_else(|| not_set(*self, &path)),
+            }
+        };
+        read().map_err(|e| self.locate(e))
+    }
+
+    /// Every value `path` matches from here, with its path (from here), as
+    /// [`Document::select`] finds them.
+    ///
+    /// ```
+    /// use forgo_lib_toml::Document;
+    ///
+    /// let doc = Document::parse("[dependencies]\nserde = \"1\"\nanyhow = \"1\"\n")?;
+    /// let deps = doc.get("dependencies").unwrap();
+    /// let names: Vec<String> = deps.select("*").map(|(path, _)| path.to_string()).collect();
+    /// assert_eq!(names, ["serde", "anyhow"]);
+    /// # Ok::<(), forgo_lib_toml::Error>(())
+    /// ```
+    pub fn select<'p>(&self, path: impl IntoPath<'p>) -> Select<'a> {
+        let mut out = Vec::new();
+        if let Ok(path) = path.into_path() {
+            collect(*self, path.segments(), &mut Path::root(), &mut out);
+        }
+        Select {
+            matches: out.into_iter(),
+        }
+    }
+
+    /// `e`, an error about the value at its path from here, with where
+    /// that value is written and the document's file. (Only tables and
+    /// arrays know their document.)
+    pub(crate) fn locate(&self, e: Error) -> Error {
+        let (doc, node) = match self {
+            Value::Table(t) => (t.doc, Node::Table(t.id)),
+            Value::Array(a) => (a.doc, Node::Array(a.id)),
+            _ => return e,
+        };
+        doc.tag_from(node, e)
+    }
+}
+
+/// "not set", with a hint when `path` names a key with dots without
+/// quoting it (`dependencies.my.crate` for the key `my.crate`).
+#[cold]
+fn not_set(from: Value<'_>, path: &Path<'_>) -> Error {
+    let segs = path.segments();
+    for i in 0..segs.len().saturating_sub(1) {
+        let Some(keys) = segs[i..]
+            .iter()
+            .map(|s| match s {
+                Seg::Key(k) => Some(k.as_ref()),
+                _ => None,
+            })
+            .collect::<Option<Vec<&str>>>()
+        else {
+            continue;
+        };
+        let key = keys.join(".");
+        let parent: Path<'_> = segs[..i].iter().cloned().collect();
+        if let Ok(Some(Value::Table(t))) = walk(from, &parent)
+            && t.contains_key(&key)
+        {
+            let quoted = parent.join(Seg::key(key.clone()));
+            return Error::at_path(
+                ErrorKind::NotFound,
+                path,
+                format!("not set (for the key `{key}`, quote it: `{quoted}`)"),
+            );
+        }
+    }
+    Error::at_path(ErrorKind::NotFound, path, "not set")
+}
+
+/// Follow `path` from `from`: the value there (with a wildcard, the first
+/// match), `Ok(None)` when a key or index is missing, an error when a step
+/// meets a value that isn't a table or array.
+fn walk<'a>(from: Value<'a>, path: &Path<'_>) -> Result<Option<Value<'a>>> {
+    if path.has_wildcard() {
+        return Ok(from.select(path).next().map(|(_, v)| v));
+    }
+    let mut v = from;
+    for (i, seg) in path.segments().iter().enumerate() {
+        let next = match (seg, v) {
+            (Seg::Key(k), Value::Table(t)) => t.get(k),
+            (Seg::Index(n), Value::Array(arr)) => arr.get(*n),
+            (Seg::Key(k), other) => {
+                let at: Path<'_> = path.segments()[..i].iter().cloned().collect();
+                return Err(Error::at_path(
+                    ErrorKind::Type,
+                    &at,
+                    format!(
+                        "expected a table (for the key `{k}`), found {}",
+                        a(other.type_name())
+                    ),
+                ));
+            }
+            (Seg::Index(n), other) => {
+                let at: Path<'_> = path.segments()[..i].iter().cloned().collect();
+                return Err(Error::at_path(
+                    ErrorKind::Type,
+                    &at,
+                    format!(
+                        "expected an array (for index {n}), found {}",
+                        a(other.type_name())
+                    ),
+                ));
+            }
+            (Seg::Wildcard, _) => unreachable!("handled above"),
+        };
+        match next {
+            Some(n) => v = n,
+            None => return Ok(None),
+        }
+    }
+    Ok(Some(v))
 }
 
 /// Every match of `segs` under `v` (at `at`), in document order.

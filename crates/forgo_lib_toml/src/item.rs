@@ -53,12 +53,24 @@ pub enum Item {
 }
 
 impl Item {
-    /// A table from key/value pairs.
+    /// A table from key/value pairs; the values are items
+    /// (`Item::from("1")`, or `"1".into()` where the type is known).
+    ///
+    /// ```
+    /// use forgo_lib_toml::Item;
+    ///
+    /// let clap = Item::table([
+    ///     ("version", "4".into()),
+    ///     ("default-features", false.into()),
+    ///     ("features", Item::from(vec!["derive"])),
+    /// ]);
+    /// assert_eq!(clap.to_string(), r#"{ version = "4", default-features = false, features = ["derive"] }"#);
+    /// ```
     pub fn table<K: Into<String>>(entries: impl IntoIterator<Item = (K, Item)>) -> Item {
         Item::Table(entries.into_iter().map(|(k, v)| (k.into(), v)).collect())
     }
 
-    /// An array.
+    /// An array of items.
     pub fn array(items: impl IntoIterator<Item = Item>) -> Item {
         Item::Array(items.into_iter().collect())
     }

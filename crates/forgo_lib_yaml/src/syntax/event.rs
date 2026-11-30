@@ -2,7 +2,9 @@
 
 use std::borrow::Cow;
 
-/// A position in the input.
+/// A position in the input. Lines and columns count from zero here, as
+/// offsets do; [`Error::line`](crate::Error::line) and
+/// [`Error::column`](crate::Error::column) count from one, as editors do.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Mark {
     /// Byte offset into the input.

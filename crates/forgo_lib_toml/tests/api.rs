@@ -44,7 +44,7 @@ fn errors_say_what_and_where() {
     }
     assert_eq!(
         err("a = 1\na = 2\n").to_string(),
-        "the key `a` is already defined at line 2, column 1"
+        "the key `a` is defined twice (first on line 1) at line 2, column 1"
     );
     let bad = Document::from_slice(b"a = \"\xff\"").unwrap_err();
     assert_eq!(bad.kind(), ErrorKind::Encoding);

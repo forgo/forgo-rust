@@ -363,6 +363,21 @@ impl<'de> Source<'de> {
         }
     }
 
+    /// Whether the document just begun has no content (an empty document,
+    /// or one of only comments): if so, it is skipped, through its end.
+    pub(super) fn skip_if_empty(&mut self) -> Result<bool> {
+        let empty = matches!(
+            self.peek()?.0,
+            Event::Scalar { value, style: ScalarStyle::Plain, anchor: None, tag: None, .. }
+                if value.is_empty()
+        );
+        if empty {
+            self.next()?;
+            self.end_document()?;
+        }
+        Ok(empty)
+    }
+
     /// The end of a document, before another one or the end of the stream.
     pub(super) fn end_document(&mut self) -> Result<()> {
         let (ev, span) = self.live()?;
@@ -395,7 +410,7 @@ impl<'de> Source<'de> {
         let err = if another {
             Error::new(
                 ErrorKind::MultipleDocuments,
-                "the text holds more than one document: read them with `Stream` and `from_document`",
+                "the text holds more than one document: read them all with `from_str_all`",
             )
         } else {
             Error::new(ErrorKind::Syntax, "expected the end of the document")
@@ -833,6 +848,15 @@ fn entries_of<'de>(
 }
 
 impl<'de> MapDe<'_, 'de> {
+    /// A key the type refuses (an unknown field) is an error about it: the
+    /// path has the key (allocated only for an error).
+    fn about_key<T>(&self, r: Result<T>) -> Result<T> {
+        match &self.key {
+            Some(k) => r.map_err(|e| e.within(&Path::from(vec![Seg::key(k.as_ref())]))),
+            None => r,
+        }
+    }
+
     /// A merge key is next: buffer the rest of the mapping, then give the
     /// merged entries (where the merge key is) and the rest.
     fn merge(&mut self) -> Result<()> {
@@ -920,7 +944,8 @@ impl<'de> MapAccess<'de> for &mut MapDe<'_, 'de> {
             self.key = rec_text(&k);
             self.value = Some(v);
             self.src.frames.push(Frame { recs: k, next: 0 });
-            return seed.deserialize(&mut *self.src).map(Some);
+            let r = seed.deserialize(&mut *self.src).map(Some);
+            return self.about_key(r);
         }
         let (ev, _) = self.src.peek()?;
         if matches!(ev, Event::MappingEnd) {
@@ -937,7 +962,8 @@ impl<'de> MapAccess<'de> for &mut MapDe<'_, 'de> {
         if let Some(k) = &self.key {
             self.src.keys.push(k.clone());
         }
-        seed.deserialize(&mut *self.src).map(Some)
+        let r = seed.deserialize(&mut *self.src).map(Some);
+        self.about_key(r)
     }
 
     fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value> {

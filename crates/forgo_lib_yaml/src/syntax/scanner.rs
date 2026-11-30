@@ -126,6 +126,8 @@ pub(crate) struct Scanner<'a> {
     stale_levels: VecDeque<usize>,
     exempt_levels: VecDeque<usize>,
     flows: Vec<FlowKind>,
+    /// Where each open flow collection starts (its `[` or `{`).
+    flow_starts: Vec<Mark>,
     /// Kind and end of the last token produced (for separation checks).
     last_kind: LastToken,
     last_end: usize,
@@ -170,6 +172,7 @@ impl<'a> Scanner<'a> {
             stale_levels: VecDeque::new(),
             exempt_levels: VecDeque::new(),
             flows: Vec::new(),
+            flow_starts: Vec::new(),
             last_kind: LastToken::Boundary,
             last_end: 0,
             doc_end_line: None,
@@ -430,8 +433,65 @@ impl<'a> Scanner<'a> {
         Error::at_mark(crate::ErrorKind::Syntax, mark, msg)
     }
 
+    /// The input.
+    pub(crate) fn src(&self) -> &'a str {
+        self.src
+    }
+
+    /// Where the innermost open flow collection starts.
+    pub(crate) fn open_flow(&self) -> Option<Mark> {
+        self.flow_starts.last().copied()
+    }
+
     fn err_here(&self, msg: impl Into<String>) -> Error {
         self.err(self.mark, msg)
+    }
+
+    /// `e`, raised at the current mark inside the quoted scalar that starts
+    /// at `start`: with where that is, since most often its closing quote
+    /// is missing.
+    fn in_quoted(&self, e: Error, start: Mark, quote: char) -> Error {
+        self.err_here(format!(
+            "{} (inside the string quoted at line {}, column {}: is its closing `{quote}` missing?)",
+            e.message(),
+            start.line + 1,
+            start.col + 1,
+        ))
+    }
+
+    /// A line inside the innermost flow collection that isn't indented
+    /// enough: most often, the collection isn't closed.
+    fn err_flow_indent(&self, tabs: bool) -> Error {
+        let (open, close) = match self.flows.last() {
+            Some(FlowKind::Mapping) => ('{', '}'),
+            _ => ('[', ']'),
+        };
+        let at = self.flow_starts.last().copied().unwrap_or(self.mark);
+        self.err_here(format!(
+            "a line inside the `{open}` at line {}, column {} must be indented more than the block around it{} (is its closing `{close}` missing?)",
+            at.line + 1,
+            at.col + 1,
+            if tabs { ", and tabs don't count" } else { "" },
+        ))
+    }
+
+    /// A tab before `what` at `mark`: as indentation, when only white
+    /// space comes before it on its line.
+    fn err_tab(&self, mark: Mark, what: &str) -> Error {
+        if self.first_on_line(mark.index) {
+            let start = self.src[..mark.index].rfind('\n').map_or(0, |i| i + 1);
+            let line_start = Mark {
+                index: start,
+                line: mark.line,
+                col: 0,
+            };
+            self.err(line_start, "tabs can't indent YAML: use spaces")
+        } else {
+            self.err(
+                mark,
+                format!("a tab can't separate {what} from what precedes it"),
+            )
+        }
     }
 
     // ------------------------------------------------------------------
@@ -636,9 +696,7 @@ impl<'a> Scanner<'a> {
                 )
                 && (spaces as i64) <= self.indent
             {
-                return Err(self.err_here(
-                    "flow content must be indented more than the enclosing block (tabs don't count)",
-                ));
+                return Err(self.err_flow_indent(spaces < self.mark.col));
             }
             if self.byte_at(0) == Some(b'#') {
                 self.scan_comment()?;
@@ -866,6 +924,7 @@ impl<'a> Scanner<'a> {
         self.save_simple_key()?;
         self.simple_keys.push(SimpleKey::NONE);
         self.flows.push(kind);
+        self.flow_starts.push(self.mark);
         self.simple_key_allowed = true;
         let start = self.mark;
         self.advance();
@@ -891,6 +950,7 @@ impl<'a> Scanner<'a> {
         self.remove_simple_key()?;
         self.simple_keys.pop();
         self.flows.pop();
+        self.flow_starts.pop();
         self.simple_key_allowed = false;
         let start = self.mark;
         self.advance();
@@ -922,9 +982,7 @@ impl<'a> Scanner<'a> {
             return Err(self.err_here("block sequence entries are not allowed here"));
         }
         if self.tab_before(self.mark.index) {
-            return Err(
-                self.err_here("a tab can't separate a block sequence entry from what precedes it")
-            );
+            return Err(self.err_tab(self.mark, "a block sequence entry"));
         }
         let m = self.mark;
         self.roll_indent(m.col, None, TokenKind::BlockSequenceStart, m);
@@ -942,9 +1000,7 @@ impl<'a> Scanner<'a> {
                 return Err(self.err_here("mapping keys are not allowed here"));
             }
             if self.tab_before(self.mark.index) {
-                return Err(
-                    self.err_here("a tab can't separate an explicit key from what precedes it")
-                );
+                return Err(self.err_tab(self.mark, "an explicit key"));
             }
             let m = self.mark;
             self.roll_indent(m.col, None, TokenKind::BlockMappingStart, m);
@@ -961,10 +1017,7 @@ impl<'a> Scanner<'a> {
         let k = *self.simple_keys.last().unwrap();
         if k.possible {
             if self.flows.is_empty() && k.after_tab {
-                return Err(self.err(
-                    k.mark,
-                    "a tab can't separate an implicit key from what precedes it",
-                ));
+                return Err(self.err_tab(k.mark, "an implicit key"));
             }
             self.insert(k.token_number - self.tokens_parsed, TokenKind::Key, k.mark);
             self.roll_indent(
@@ -1550,10 +1603,14 @@ impl<'a> Scanner<'a> {
 
         loop {
             if self.at_document_indicator() {
-                return Err(self.err_here("a document marker can't appear inside a quoted scalar"));
+                let e = self.err_here("a document marker can't appear inside a quoted scalar");
+                return Err(self.in_quoted(e, start, quote));
             }
             if self.is_z() {
-                return Err(self.err(start, "unterminated quoted scalar"));
+                return Err(self.err(
+                    start,
+                    format!("this quoted string has no closing `{quote}`"),
+                ));
             }
             let mut leading_blanks = false;
             while let Some(c) = self.ch() {
@@ -1614,14 +1671,18 @@ impl<'a> Scanner<'a> {
                         // Escaped line break: joins lines without a space.
                         self.advance();
                         self.skip_break();
-                        self.check_continuation_line()?;
+                        self.check_continuation_line()
+                            .map_err(|e| self.in_quoted(e, start, quote))?;
                         leading_blanks = true;
                         break;
                     }
                     let esc_mark = self.mark;
                     self.advance();
                     let Some(e) = self.ch() else {
-                        return Err(self.err(start, "unterminated quoted scalar"));
+                        return Err(self.err(
+                            start,
+                            format!("this quoted string has no closing `{quote}`"),
+                        ));
                     };
                     let simple = match e {
                         '0' => Some('\0'),
@@ -1731,7 +1792,8 @@ impl<'a> Scanner<'a> {
                         trailing_breaks += 1;
                     }
                     self.skip_break();
-                    self.check_continuation_line()?;
+                    self.check_continuation_line()
+                        .map_err(|e| self.in_quoted(e, start, quote))?;
                 } else {
                     break;
                 }
@@ -1873,9 +1935,12 @@ impl<'a> Scanner<'a> {
                             None | Some(b'#' | b'\n' | b'\r' | b']' | b'}')
                         )
                     {
-                        return Err(self.err_here(
-                            "flow content must be indented more than the enclosing block (tabs don't count)",
-                        ));
+                        let tabs = self.bytes[..self.mark.index]
+                            .iter()
+                            .rev()
+                            .take_while(|&&b| b != b'\n' && b != b'\r')
+                            .any(|&b| b == b'\t');
+                        return Err(self.err_flow_indent(tabs));
                     }
                 } else if (spaces as i64) < min_indent {
                     break;

@@ -274,14 +274,27 @@ impl<'de> MapAccess<'de> for MapDe<'de> {
             return Ok(None);
         };
         self.pending = Some((key, value));
-        match key {
+        let r = match key {
             MapKey::Str(s) => seed.deserialize(de::value::BorrowedStrDeserializer::new(s)),
             MapKey::Complex(e) => seed.deserialize(Deser {
                 value: Value::new(value.doc(), e),
                 untag: false,
             }),
-        }
-        .map(Some)
+        };
+        // A key the type refuses (an unknown field) is an error about it,
+        // where the key is (a plain key keeps no span: it's before its
+        // value).
+        r.map(Some).map_err(|e| {
+            let Some(k) = key.as_str() else { return e };
+            let e = under(Seg::key(k))(e);
+            match (value.doc().source(), value.span()) {
+                (Some(src), Some(v)) => {
+                    let at = crate::ast::key_before(src, k, v.start).unwrap_or(v.start);
+                    e.or_at(src, at)
+                }
+                _ => e,
+            }
+        })
     }
 
     fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value> {

@@ -157,12 +157,15 @@ fn errors_say_where() {
     assert_eq!(e.path().unwrap().to_string(), "package.version");
     assert_eq!(
         e.to_string(),
-        "`package.version`: invalid type: integer `1`, expected a string"
+        "`package.version`: invalid type: integer `1`, expected a string at line 3, column 11"
     );
 
     let e = from_str::<Manifest>("[package]\nname = \"demo\"\n").unwrap_err();
     assert_eq!(e.kind(), ErrorKind::NotFound);
-    assert_eq!(e.to_string(), "`package`: missing field `version`");
+    assert_eq!(
+        e.to_string(),
+        "`package`: missing field `version` at line 1, column 2"
+    );
 
     #[derive(Debug, Deserialize)]
     struct Small {
@@ -171,6 +174,19 @@ fn errors_say_where() {
     }
     let e = from_str::<Small>("n = [1, 300]\n").unwrap_err();
     assert_eq!(e.path().unwrap().to_string(), "n[1]");
+
+    // A key the type doesn't know is an error about it, where it is.
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct Strict {
+        name: String,
+    }
+    let e = from_str::<Strict>("name = \"a\"\n\"nmae\" = \"b\"\n").unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "`nmae`: unknown field `nmae`, expected `name` at line 2, column 1"
+    );
 
     // A parse error keeps its position.
     let e = from_str::<Small>("n = [1,\n").unwrap_err();

@@ -452,7 +452,7 @@ fn data() -> Option<String> {
 fn npm_matches_node_semver() {
     let Some(text) = data() else { return };
     let doc = Document::parse(&text).expect("calls.json is JSON");
-    let root = J::of(doc.root());
+    let root = J::of(doc.root().elem());
 
     // 1. Every recorded call.
     let J::Arr(calls) = root.get("calls").expect("calls") else {

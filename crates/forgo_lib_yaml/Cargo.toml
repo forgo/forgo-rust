@@ -32,3 +32,36 @@ rustdoc-args = ["--cfg", "docsrs"]
 [[test]]
 name = "serde"
 required-features = ["serde"]
+
+# The examples check their own results, so `cargo test` runs them (all but
+# `events` and `reformat`, which read a file or standard input).
+[[example]]
+name = "basic_usage"
+test = true
+harness = false
+
+[[example]]
+name = "ci_config_editor"
+test = true
+harness = false
+
+[[example]]
+name = "fluent_builders"
+test = true
+harness = false
+
+[[example]]
+name = "kubernetes_stream"
+test = true
+harness = false
+
+[[example]]
+name = "serde_manifests"
+required-features = ["serde"]
+test = true
+harness = false
+
+[[example]]
+name = "parallel_stream"
+test = true
+harness = false

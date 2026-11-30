@@ -90,7 +90,7 @@ fn check(input: &str) -> Option<String> {
     if let Some(d) = edited
         .iter_mut()
         .rev()
-        .find(|d| has_quotable_scalar(d.root()))
+        .find(|d| has_quotable_scalar(d.root().elem()))
     {
         edit_last_scalar(d.root_mut());
         let out = edited.to_string();

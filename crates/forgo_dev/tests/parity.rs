@@ -138,24 +138,31 @@ fn typed_reads_give_the_same_values_and_errors() {
     ] {
         let te = t.get_as::<u8>(path).unwrap_err();
         let ye = y.get_as::<u8>(path).unwrap_err();
-        assert_eq!(
-            format!("{:?}", te.kind()),
-            format!("{:?}", ye.kind()),
-            "{path}"
-        );
-        assert_eq!(yaml_words(&te.to_string()), ye.to_string(), "{path}");
-        assert_eq!(
-            te.path().map(ToString::to_string),
-            ye.path().map(ToString::to_string),
-            "{path}"
-        );
+        same_error(&te, &ye, path);
     }
     let te = t.get_as::<Vec<u8>>("keywords").unwrap_err();
     let ye = y.get_as::<Vec<u8>>("keywords").unwrap_err();
-    assert_eq!(te.to_string(), ye.to_string());
+    same_error(&te, &ye, "keywords");
     let te = t.get_as::<u8>("ports[1]").unwrap_err();
     let ye = y.get_as::<u8>("ports[1]").unwrap_err();
-    assert_eq!(te.to_string(), ye.to_string());
+    same_error(&te, &ye, "ports[1]");
+}
+
+/// The same kind, message and path; a position in both or neither (the
+/// columns differ with the syntax).
+fn same_error(te: &forgo_lib_toml::Error, ye: &forgo_lib_yaml::Error, what: &str) {
+    assert_eq!(
+        format!("{:?}", te.kind()),
+        format!("{:?}", ye.kind()),
+        "{what}"
+    );
+    assert_eq!(yaml_words(te.message()), ye.message(), "{what}");
+    assert_eq!(
+        te.path().map(ToString::to_string),
+        ye.path().map(ToString::to_string),
+        "{what}"
+    );
+    assert_eq!(te.line().is_some(), ye.line().is_some(), "{what}");
 }
 
 #[test]
@@ -207,8 +214,7 @@ fn the_same_edits_change_the_same_values() {
     );
     let te = t.set("name.first", 1).unwrap_err();
     let ye = y.set("name.first", 1).unwrap_err();
-    assert_eq!(format!("{:?}", te.kind()), format!("{:?}", ye.kind()));
-    assert_eq!(yaml_words(&te.to_string()), ye.to_string());
+    same_error(&te, &ye, "name.first");
     for path in [
         "deps.*.version",
         "deps.serde.optional",

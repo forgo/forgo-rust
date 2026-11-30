@@ -206,7 +206,7 @@ fn get_as_errors_name_the_path() {
     assert_eq!(e.path().unwrap().to_string(), "package.name");
     assert_eq!(
         e.to_string(),
-        "`package.name`: expected an integer, found a string"
+        "`package.name`: expected an integer, found a string at line 2, column 8"
     );
 
     let e = d.get_as::<String>("package.edition").unwrap_err();
@@ -226,7 +226,7 @@ fn get_as_errors_name_the_path() {
     assert_eq!(e.kind(), ErrorKind::Type);
     assert_eq!(
         e.to_string(),
-        "`package.name`: expected a table (for the key `inner`), found a string"
+        "`package.name`: expected a table (for the key `inner`), found a string at line 2, column 8"
     );
 
     let e = d.get_as::<String>("bin.name").unwrap_err();
@@ -239,7 +239,137 @@ fn get_as_errors_name_the_path() {
     let e = n.get_as::<u8>("big").unwrap_err();
     assert_eq!(
         e.to_string(),
-        "`big`: 300 is out of range for u8 (from 0 to 255)"
+        "`big`: 300 is out of range for u8 (from 0 to 255) at line 1, column 7"
+    );
+}
+
+#[test]
+fn typed_read_errors_say_where_the_value_is() {
+    let doc = Document::parse(
+        r#"top = "x"
+"quoted key" = "y"
+a.b.c = "z"
+inline = { n = "1", list = [1, "two"] }
+long = """
+text"""
+"esc\u0061ped" = "w"
+
+[table]
+items = [
+  "one",
+  2,
+]
+"#,
+    )
+    .unwrap();
+    let at = |path: &str| {
+        let e = doc.get_as::<bool>(path).unwrap_err();
+        (e.line(), e.column())
+    };
+    // The value, after the `=`.
+    assert_eq!(at("top"), (Some(1), Some(7)));
+    assert_eq!(at(r#""quoted key""#), (Some(2), Some(16)));
+    assert_eq!(at("a.b.c"), (Some(3), Some(9)));
+    assert_eq!(at("inline.n"), (Some(4), Some(16)));
+    assert_eq!(at("long"), (Some(5), Some(8)));
+    // A string item where its quote is; another item where its array is.
+    assert_eq!(at("inline.list[1]"), (Some(4), Some(32)));
+    assert_eq!(at("table.items[0]"), (Some(11), Some(3)));
+    assert_eq!(at("table.items[1]"), (Some(10), Some(9)));
+    // A table where its key is: in a header, or dotted.
+    assert_eq!(at("table"), (Some(9), Some(2)));
+    assert_eq!(at("a.b"), (Some(3), Some(3)));
+    // Nothing to point at: a key with escapes, or a value that's missing.
+    assert_eq!(at("escaped"), (None, None));
+    assert_eq!(at("missing"), (None, None));
+    // From a value, the path is relative and the position the same.
+    let e = doc.get("inline").unwrap().get_as::<u8>("n").unwrap_err();
+    assert_eq!(
+        e.to_string(),
+        "`n`: expected an integer, found a string at line 4, column 16"
+    );
+}
+
+#[test]
+fn views_iterate_and_paths_name_their_keys() {
+    let doc = Document::parse(
+        "[dependencies]\nserde = \"1\"\nlog = \"0.4\"\n[package]\nkeywords = [\"a\", \"b\"]\n",
+    )
+    .unwrap();
+    let deps = doc.get("dependencies").and_then(|v| v.as_table()).unwrap();
+    let mut names = Vec::new();
+    for (name, version) in deps {
+        names.push(format!("{name} {}", version.as_str().unwrap()));
+    }
+    assert_eq!(names, ["serde 1", "log 0.4"]);
+    let keywords = doc
+        .get("package.keywords")
+        .and_then(|v| v.as_array())
+        .unwrap();
+    let words: Vec<&str> = keywords
+        .into_iter()
+        .rev()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert_eq!(words, ["b", "a"]);
+    // The key each match of a wildcard stands for.
+    let names: Vec<String> = doc
+        .select("dependencies.*")
+        .filter_map(|(path, _)| path.last_key().map(str::to_string))
+        .collect();
+    assert_eq!(names, ["serde", "log"]);
+    assert_eq!(Path::parse("bin[0]").unwrap().last_key(), None);
+    // A path can be an owned `String`.
+    let name = String::from("serde");
+    assert!(doc.get(format!("dependencies.{name}")).is_some());
+}
+
+#[test]
+fn errors_say_what_to_fix() {
+    let msg = |text: &str| Document::parse(text).unwrap_err().to_string();
+    // A second definition says where the first is.
+    assert_eq!(
+        msg("[server]\nport = 1\nport = 2\n"),
+        "the key `port` is defined twice (first on line 2) at line 3, column 1"
+    );
+    assert_eq!(
+        msg("[a]\nx = 1\n[a]\n"),
+        "the table `a` is defined twice (first on line 1) at line 3, column 1"
+    );
+    // What isn't closed, where it opens; what was meant to be a string.
+    assert_eq!(
+        msg("deps = [\"a\",\nname = \"x\"\n"),
+        "this `[` is never closed (no `]` after it) at line 1, column 8"
+    );
+    assert_eq!(
+        msg("t = { a = 1"),
+        "this `{` is never closed (no `}` after it) at line 1, column 5"
+    );
+    assert_eq!(
+        msg("[package]\nname = demo\n"),
+        "expected a value, found `demo` (a string is quoted: `\"demo\"`) at line 2, column 8"
+    );
+    assert_eq!(
+        msg("version = 0.1.0\n"),
+        "malformed float (a string is quoted: `\"0.1.0\"`) at line 1, column 11"
+    );
+    assert_eq!(
+        msg("a\n"),
+        "expected `=` after the key, found the end of the line at line 1, column 2"
+    );
+    // Keys that need quotes in a path.
+    let d = Document::parse("[dependencies]\n\"my.crate\" = \"1\"\n").unwrap();
+    assert_eq!(
+        d.get_as::<&str>("dependencies.my.crate")
+            .unwrap_err()
+            .to_string(),
+        "`dependencies.my.crate`: not set (for the key `my.crate`, quote it: `dependencies.\"my.crate\"`)"
+    );
+    assert_eq!(
+        d.get_as::<&str>("dependencies.my crate")
+            .unwrap_err()
+            .to_string(),
+        "`dependencies.my crate` isn't a path: a space can only be in a quoted key, as in `\"a b\"` at column 17"
     );
 }
 
@@ -381,7 +511,9 @@ fn edit_errors_have_kinds_and_paths() {
     assert_eq!(e.kind(), ErrorKind::Path);
     let e = d.edit_array("package.name", |_| {}).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Type);
-    let e = d.edit_array("bin", |_| {}).unwrap_err();
+    // An array of tables only grows at the end.
+    assert!(!d.edit_array("bin", |_| {}).unwrap());
+    let e = d.edit_array("bin", |b| b.clear()).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Unsupported);
     let e = d.set("a..b", 1).unwrap_err();
     assert_eq!(e.kind(), ErrorKind::Path);
@@ -448,7 +580,7 @@ fn read_remembers_the_file_for_errors() {
     assert_eq!(
         e.to_string(),
         format!(
-            "{}: `package.version`: expected a string, found an integer",
+            "{}:2:11: `package.version`: expected a string, found an integer",
             path.display()
         )
     );
@@ -458,7 +590,10 @@ fn read_remembers_the_file_for_errors() {
     assert_eq!(e.kind(), ErrorKind::Duplicate);
     assert_eq!(
         e.to_string(),
-        format!("{}:2:1: the key `a` is already defined", path.display())
+        format!(
+            "{}:2:1: the key `a` is defined twice (first on line 1)",
+            path.display()
+        )
     );
 
     let e = Document::read(dir.join("missing.toml")).unwrap_err();
@@ -508,6 +643,30 @@ fn edit_file_in_place_replaces_the_file_atomically() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert_eq!(names, ["Cargo.toml"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn edit_file_in_place_follows_a_symbolic_link() {
+    let dir = scratch("symlink");
+    std::fs::create_dir_all(dir.join("real")).unwrap();
+    let target = dir.join("real/Cargo.toml");
+    let link = dir.join("Cargo.toml");
+    std::fs::write(&target, MANIFEST).unwrap();
+    std::os::unix::fs::symlink("real/Cargo.toml", &link).unwrap();
+    assert!(edit_file_in_place(&link, |doc| doc.set("package.version", "0.3.0")).unwrap());
+    // The file it points to is edited, and the link stays a link.
+    assert_eq!(
+        std::fs::read_to_string(&target).unwrap(),
+        MANIFEST.replace("0.1.0", "0.3.0")
+    );
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 

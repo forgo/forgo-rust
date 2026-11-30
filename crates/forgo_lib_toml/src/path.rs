@@ -247,6 +247,25 @@ impl<'a> Path<'a> {
         self
     }
 
+    /// The last step's key, if it is a key: in a
+    /// [`select`](crate::Document::select) over the values of a table,
+    /// the name of each one.
+    ///
+    /// ```
+    /// let doc = forgo_lib_toml::Document::parse("[dependencies]\nserde = \"1\"\nlog = \"0.4\"\n")?;
+    /// let names: Vec<String> = doc.select("dependencies.*")
+    ///     .filter_map(|(path, _)| path.last_key().map(str::to_string))
+    ///     .collect();
+    /// assert_eq!(names, ["serde", "log"]);
+    /// # Ok::<(), forgo_lib_toml::Error>(())
+    /// ```
+    pub fn last_key(&self) -> Option<&str> {
+        match self.segs.as_slice().last()? {
+            Seg::Key(k) => Some(k),
+            _ => None,
+        }
+    }
+
     /// The path without its last step (`None` for the root).
     pub fn parent(&self) -> Option<Path<'a>> {
         let (_, rest) = self.segs.as_slice().split_last()?;
@@ -333,7 +352,7 @@ impl fmt::Display for Path<'_> {
 
 /// Anything a method can take as a path:
 ///
-/// - a string, read in the [`Path`] syntax: `"package.version"`,
+/// - a string (`&str` or `String`), read in the [`Path`] syntax: `"package.version"`,
 ///   `"bin[0].name"`, `"target.*.dependencies"`;
 /// - keys as they are, with no syntax: `["package", "version"]`, a slice
 ///   or a `Vec` of `&str` or `String` (so a key may contain dots);
@@ -357,6 +376,12 @@ impl<'a> IntoPath<'a> for &'a str {
 impl<'a> IntoPath<'a> for &'a String {
     fn into_path(self) -> Result<Path<'a>, Error> {
         Path::parse(self)
+    }
+}
+
+impl<'a> IntoPath<'a> for String {
+    fn into_path(self) -> Result<Path<'a>, Error> {
+        Path::parse(&self).map(Path::into_owned)
     }
 }
 
@@ -503,8 +528,26 @@ impl<'a> Parser<'a> {
             match self.peek() {
                 None => return Ok(Path { segs }),
                 Some(b'.') => self.at += 1,
-                Some(_) => return Err(self.fail("expected `.`, `[` or the end")),
+                Some(_) => return Err(self.unexpected("expected `.`, `[` or the end")),
             }
+        }
+    }
+
+    /// The error for an unexpected character: a key with it must be
+    /// quoted, when quotes would allow it.
+    fn unexpected(&self, what: &str) -> Error {
+        let after_space = self.text[..self.at].ends_with([' ', '\t']);
+        match self.text[self.at..].chars().next() {
+            Some(c) if !matches!(c, '.' | '[' | ']' | '*' | '"' | '\'') && !c.is_control() => {
+                if after_space {
+                    self.fail("a space can only be in a quoted key, as in `\"a b\"`")
+                } else {
+                    self.fail(&format!(
+                        "`{c}` can only be in a quoted key, as in `\"a{c}b\"`"
+                    ))
+                }
+            }
+            _ => self.fail(what),
         }
     }
 
@@ -532,7 +575,7 @@ impl<'a> Parser<'a> {
                 }
                 Ok(Cow::Borrowed(&self.text[start..self.at]))
             }
-            _ => Err(self.fail("expected a key")),
+            _ => Err(self.unexpected("expected a key")),
         }
     }
 

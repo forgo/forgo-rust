@@ -285,7 +285,7 @@ fn run_valid(dir: &Path, version: &str) -> (usize, Vec<String>) {
         match Document::from_slice_with(&bytes, &opts) {
             Err(e) => failures.push(format!("{case}: rejected: {e}")),
             Ok(doc) => {
-                if let Err(why) = compare("", Value::Table(doc.root()), expected.root()) {
+                if let Err(why) = compare("", Value::Table(doc.root()), expected.root().elem()) {
                     failures.push(format!("{case}: {why}"));
                 }
             }
@@ -352,7 +352,7 @@ fn run_encoder(dir: &Path, version: &str) -> (usize, Vec<String>) {
     for case in &valid {
         let json = std::fs::read_to_string(dir.join(case.replace(".toml", ".json"))).unwrap();
         let expected = forgo_lib_yaml::Document::parse(&json).unwrap();
-        let item = match to_item(expected.root()) {
+        let item = match to_item(expected.root().elem()) {
             Ok(i) => i,
             Err(e) => {
                 failures.push(format!("{case}: {e}"));
@@ -372,7 +372,7 @@ fn run_encoder(dir: &Path, version: &str) -> (usize, Vec<String>) {
 {text}"
             )),
             Ok(doc) => {
-                if let Err(why) = compare("", Value::Table(doc.root()), expected.root()) {
+                if let Err(why) = compare("", Value::Table(doc.root()), expected.root().elem()) {
                     failures.push(format!(
                         "{case}: {why}
 {text}"

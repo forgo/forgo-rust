@@ -670,24 +670,92 @@ fn edits_that_cant_keep_the_layout_fail_and_change_nothing() {
 }
 
 #[test]
+fn new_tables_under_the_root_are_sections_at_the_end() {
+    check(
+        "[package]\nname = \"demo\"\n",
+        |d| {
+            d.set(
+                "lints",
+                Item::table([
+                    ("rust", Item::table([("unsafe_code", Item::from("forbid"))])),
+                    ("x", Item::from(1)),
+                ]),
+            )
+        },
+        "[package]\nname = \"demo\"\n\n[lints]\nrust = { unsafe_code = \"forbid\" }\nx = 1\n",
+    );
+    check(
+        "[package]\nname = \"demo\"\n",
+        |d| {
+            d.set(
+                "test",
+                Item::array([
+                    Item::table([("name", Item::from("a"))]),
+                    Item::table([("name", Item::from("b"))]),
+                ]),
+            )
+        },
+        "[package]\nname = \"demo\"\n\n[[test]]\nname = \"a\"\n\n[[test]]\nname = \"b\"\n",
+    );
+    // Keys and other values still go in the root's own lines.
+    check(
+        "a = 1\n[t]\n",
+        |d| d.set("b", Item::array([Item::from(1)])),
+        "a = 1\nb = [1]\n[t]\n",
+    );
+}
+
+#[test]
+fn arrays_of_tables_grow_at_the_end() {
+    let src = "[[bin]]\nname = \"a\"\n\n[[bin]]\nname = \"b\"\n[bin.sub]\nx = 1\n\n[dependencies]\nlog = \"0.4\"\n";
+    check(
+        src,
+        |d| {
+            d.edit_array("bin", |b| b.push(Item::table([("name", Item::from("c"))])))
+                .map(drop)
+        },
+        "[[bin]]\nname = \"a\"\n\n[[bin]]\nname = \"b\"\n[bin.sub]\nx = 1\n\n[[bin]]\nname = \"c\"\n\n[dependencies]\nlog = \"0.4\"\n",
+    );
+    check(
+        "[[x]]\na = 1",
+        |d| {
+            d.edit_array("x", |x| x.push(Item::table([("a", Item::from(2))])))
+                .map(drop)
+        },
+        "[[x]]\na = 1\n\n[[x]]\na = 2",
+    );
+    let err = fails(src, |d| d.edit_array("bin", |b| b.truncate(1)).map(drop));
+    assert_eq!(err.kind(), ErrorKind::Unsupported);
+}
+
+#[test]
 fn paths_that_lead_nowhere() {
     let err = fails(MANIFEST, |d| d.set(["package", "name", "x"], 1));
     assert_eq!(err.kind(), ErrorKind::Type);
     assert_eq!(
         err.to_string(),
-        "`package.name`: expected a table (for the key `x`), found a string"
+        "`package.name`: expected a table (for the key `x`), found a string at line 2, column 8"
     );
     let err = fails("a = [1]\n", |d| d.set([Seg::key("a"), Seg::Index(3)], 1));
     assert_eq!(err.kind(), ErrorKind::NotFound);
-    assert_eq!(err.to_string(), "`a`: no item 3");
+    assert_eq!(
+        err.to_string(),
+        "`a`: no item 3 (it has 1) at line 1, column 5"
+    );
+    let err = fails("[a]\n", |d| d.set("a.b[0]", 1));
+    assert_eq!(err.kind(), ErrorKind::NotFound);
+    assert_eq!(err.to_string(), "`a.b`: not set, so there is no item 0");
     let err = fails("a = 1\n", |d| d.edit_array(["a"], |_| {}).map(drop));
     assert_eq!(err.kind(), ErrorKind::Type);
-    assert_eq!(err.to_string(), "`a`: expected an array, found an integer");
+    assert_eq!(
+        err.to_string(),
+        "`a`: expected an array, found an integer at line 1, column 5"
+    );
     let err = fails("a = [1]\n", |d| d.edit_string_set(["a"], |_| {}).map(drop));
     assert_eq!(err.kind(), ErrorKind::Type);
     assert_eq!(
         err.to_string(),
-        "`a`: expected an array of strings, found other items"
+        "`a[0]`: expected a string, found an integer at line 1, column 5"
     );
 }
 

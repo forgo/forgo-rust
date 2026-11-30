@@ -140,7 +140,7 @@ pub fn load(s: &str) -> Result<Vec<Data>, String> {
     let docs = Stream::parse(s).map_err(|e| e.to_string())?;
     docs.iter()
         .filter(|d| !d.is_placeholder())
-        .map(|d| elem(d.root(), &mut HashMap::new()))
+        .map(|d| elem(d.root().elem(), &mut HashMap::new()))
         .collect()
 }
 

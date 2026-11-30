@@ -729,5 +729,5 @@ fn ch_7_7_5_02_duplicate_keys_different_quotes() {
 fn ch_7_7_5_03_duplicate_keys_nested() {
     let d = Document::parse("{outer: {a: 1, a: 2}}\n").unwrap();
     let err = d.check_unique_keys().unwrap_err().to_string();
-    assert!(err.contains("`outer`"), "{err}");
+    assert!(err.contains("`outer.a`"), "{err}");
 }

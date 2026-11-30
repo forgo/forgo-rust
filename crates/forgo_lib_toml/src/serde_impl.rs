@@ -34,7 +34,9 @@ const DATETIME_KEY: &str = "$__forgo_lib_toml_datetime";
 // Entry points
 // ---------------------------------------------------------------------
 
-/// Parse TOML text and deserialize it as `T`.
+/// Parse TOML text and deserialize it as `T`, a type that owns its data
+/// (`String`, not `&str`). To borrow strings, parse a [`Document`] and
+/// use [`from_document`].
 ///
 /// ```
 /// use serde::Deserialize;
@@ -98,7 +100,7 @@ pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 /// The first value that doesn't fit `T`, with its path, and the document's
 /// file if it was read from one.
 pub fn from_document<'de, T: Deserialize<'de>>(doc: &'de Document) -> Result<T> {
-    T::deserialize(Deser::new(Value::Table(doc.root()))).map_err(|e| doc.tag(e))
+    from_value(Value::Table(doc.root()))
 }
 
 /// Deserialize one value of a document as `T`.
@@ -107,7 +109,7 @@ pub fn from_document<'de, T: Deserialize<'de>>(doc: &'de Document) -> Result<T> 
 ///
 /// The first value that doesn't fit `T`, with its path from `value`.
 pub fn from_value<'de, T: Deserialize<'de>>(value: Value<'de>) -> Result<T> {
-    T::deserialize(Deser::new(value))
+    T::deserialize(Deser::new(value)).map_err(|e| value.locate(e))
 }
 
 /// Serialize `value` as a TOML document (it must serialize as a table).
@@ -240,7 +242,7 @@ impl<'de> Deserializer<'de> for Deser<'de> {
                 typed: self.typed,
             }),
             Value::Table(t) => visitor.visit_map(Map {
-                iter: t.entries(),
+                iter: t.iter(),
                 pending: None,
                 typed: self.typed,
             }),
@@ -340,12 +342,22 @@ impl<'de> MapAccess<'de> for Map<'de> {
     type Error = Error;
 
     fn next_key_seed<K: DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>> {
+        let at = self.iter.key_offset();
         let Some((key, value)) = self.iter.next() else {
             return Ok(None);
         };
         self.pending = Some((key, value));
+        // A key the type refuses (an unknown field) is an error about it,
+        // where the key is.
         seed.deserialize(de::value::BorrowedStrDeserializer::new(key))
             .map(Some)
+            .map_err(|e| {
+                let e = under(Seg::key(key))(e);
+                match at {
+                    Some(at) => e.or_at(self.iter.source(), at),
+                    None => e,
+                }
+            })
     }
 
     fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value> {

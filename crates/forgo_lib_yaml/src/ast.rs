@@ -687,10 +687,10 @@ impl From<Mapping> for Elem {
     }
 }
 
-impl From<Vec<Elem>> for Elem {
-    /// A sequence of the items.
-    fn from(items: Vec<Elem>) -> Elem {
-        Elem::new(Node::Seq(items))
+impl<T: Into<Elem>> From<Vec<T>> for Elem {
+    /// A sequence of the items: `doc.set("args", vec!["--port", "80"])`.
+    fn from(items: Vec<T>) -> Elem {
+        Elem::new(Node::Seq(items.into_iter().map(Into::into).collect()))
     }
 }
 
@@ -1755,9 +1755,48 @@ impl Document {
         self.file.as_deref()
     }
 
-    /// An error from this document: with its file, if it has one.
+    /// The text the document was parsed from, which spans
+    /// ([`Value::span`](crate::Value::span), [`Elem::span`]) and error
+    /// offsets index: for a document of a [`Stream`](crate::Stream), the
+    /// whole stream's. `None` for a document built in code. Edits don't
+    /// change it; `to_string` writes the edited document.
+    ///
+    /// ```
+    /// use forgo_lib_yaml::Document;
+    ///
+    /// let doc = Document::parse("name: web\nreplicas: 3\n")?;
+    /// let span = doc.get("replicas").unwrap().span().unwrap();
+    /// assert_eq!(&doc.source().unwrap()[span], "3");
+    /// # Ok::<(), forgo_lib_yaml::Error>(())
+    /// ```
     #[inline]
+    pub fn source(&self) -> Option<&str> {
+        self.origin.source.as_deref()
+    }
+
+    /// An error from this document (from an edit): with where the element
+    /// at its path is written, as written (an alias where the alias is),
+    /// and the document's file.
     pub(crate) fn tag(&self, e: Error) -> Error {
+        let src = self.origin.source.as_deref();
+        let offset = match (e.offset(), e.path(), src) {
+            (None, Some(path), Some(_)) if !path.has_wildcard() => self
+                .lookup_raw(path)
+                .ok()
+                .flatten()
+                .and_then(Elem::span)
+                .map(|r| r.start),
+            _ => None,
+        };
+        let e = match (offset, src) {
+            (Some(offset), Some(src)) => e.or_at(src, offset),
+            _ => e,
+        };
+        self.tag_file(e)
+    }
+
+    /// `e` with the document's file, if it has one.
+    pub(crate) fn tag_file(&self, e: Error) -> Error {
         match &self.file {
             Some(f) if e.file().is_none() => e.with_file(f.to_path_buf()),
             _ => e,
@@ -1854,10 +1893,18 @@ impl Document {
     }
 
     fn emit_body_with(&self, out: &mut String, header_written: bool) {
+        // A document that had only comments, and now has content: the
+        // comments were above where the content goes.
+        let header = self.no_content && !self.is_placeholder();
+        if header {
+            for c in &self.footer_comments {
+                push_comment_line(c, out);
+            }
+        }
         if !self.is_placeholder() {
             Emitter::default().emit_root(
                 &self.root,
-                !self.footer_comments.is_empty(),
+                !header && !self.footer_comments.is_empty(),
                 header_written,
                 out,
             );
@@ -1865,7 +1912,7 @@ impl Document {
                 out.push('\n');
             }
         }
-        if !self.footer_on_end_line() {
+        if !header && !self.footer_on_end_line() {
             for c in &self.footer_comments {
                 push_comment_line(c, out);
             }
@@ -1994,38 +2041,57 @@ impl Document {
             source: Option<&'a str>,
         }
         impl<'a> Walk<'a> {
+            /// Where key `k` (with value `v`) is written: a plain key keeps
+            /// no span, so look for it before its value.
+            fn key_at(&self, k: &MapKey, v: &Elem) -> Option<usize> {
+                match k {
+                    MapKey::Complex(ke) => ke.meta.span.range().map(|r| r.start),
+                    MapKey::Str(name) => v.meta.span.range().map(|r| {
+                        self.source
+                            .and_then(|src| key_before(src, name, r.start))
+                            .unwrap_or(r.start)
+                    }),
+                }
+            }
+
             fn node(&mut self, e: &'a Elem) -> Result<(), Error> {
                 if let Some(a) = e.meta.anchor() {
                     self.anchors.insert(a, e);
                 }
                 match &e.node {
                     Node::Map(entries) => {
-                        let mut seen = std::collections::HashSet::new();
-                        for (k, v) in entries {
+                        // Each key's canonical form, and its first entry.
+                        let mut seen = std::collections::HashMap::new();
+                        for (i, (k, v)) in entries.iter().enumerate() {
                             if let MapKey::Complex(ke) = k {
                                 self.node(ke)?;
                             }
-                            if !seen.insert(k.canonical(&self.anchors)) {
+                            let canonical = k.canonical(&self.anchors);
+                            if let Some(&first) = seen.get(&canonical) {
+                                let (fk, fv) = &entries[first];
+                                let on = match (self.source, self.key_at(fk, fv)) {
+                                    (Some(src), Some(at)) => format!(
+                                        " (first on line {})",
+                                        1 + src.as_bytes()[..at]
+                                            .iter()
+                                            .filter(|&&b| b == b'\n')
+                                            .count()
+                                    ),
+                                    _ => String::new(),
+                                };
+                                let mut path = self.path.clone();
+                                path.push(crate::Seg::key(k.to_string()));
                                 let mut err = Error::at_path(
                                     ErrorKind::Duplicate,
-                                    &self.path,
-                                    format!("duplicate key `{k}`"),
+                                    &path,
+                                    format!("this key is defined twice{on}"),
                                 );
-                                // Where the key is: a plain key keeps no
-                                // span, so look for it before its value.
-                                let at = match k {
-                                    MapKey::Complex(ke) => ke.meta.span.range().map(|r| r.start),
-                                    MapKey::Str(name) => v.meta.span.range().map(|r| {
-                                        self.source
-                                            .and_then(|src| key_before(src, name, r.start))
-                                            .unwrap_or(r.start)
-                                    }),
-                                };
-                                if let (Some(src), Some(at)) = (self.source, at) {
+                                if let (Some(src), Some(at)) = (self.source, self.key_at(k, v)) {
                                     err = err.at_offset_of(src, at);
                                 }
                                 return Err(err);
                             }
+                            seen.insert(canonical, i);
                             self.path.push(crate::Seg::key(k.to_string()));
                             self.node(v)?;
                             self.path.pop();
@@ -2052,13 +2118,9 @@ impl Document {
         .map_err(|e| self.tag(e))
     }
 
-    /// The root node.
-    #[inline]
-    pub fn root(&self) -> &Elem {
-        &self.root
-    }
-
-    /// The root node, for editing.
+    /// The root element as written, to change in place (as
+    /// [`Document::get_mut`] hands out elements). [`Document::root`] reads
+    /// it.
     #[inline]
     pub fn root_mut(&mut self) -> &mut Elem {
         self.origin.touched = true;
@@ -2072,7 +2134,7 @@ impl Document {
 /// Where the plain key `key` of a value starting at `value` is: the
 /// nearest `key:` before it, on its line or the two lines above, that
 /// starts a line's content or follows a flow indicator.
-fn key_before(src: &str, key: &str, value: usize) -> Option<usize> {
+pub(crate) fn key_before(src: &str, key: &str, value: usize) -> Option<usize> {
     let mut from = src[..value].rfind('\n').map_or(0, |i| i + 1);
     for _ in 0..2 {
         from = src[..from.saturating_sub(1)]
