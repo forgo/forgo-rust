@@ -176,6 +176,14 @@ impl SourceSpan {
         }
     }
 
+    /// The same span `by` bytes earlier (from the start of a document's own
+    /// text instead of its stream's).
+    pub(crate) fn shift_back(&mut self, by: u32) {
+        if let Some((s, e)) = self.0 {
+            self.0 = s.checked_sub(by).zip(e.checked_sub(by));
+        }
+    }
+
     /// The node's byte range in the source, if it was parsed.
     #[inline]
     pub(crate) fn range(&self) -> Option<std::ops::Range<usize>> {
@@ -196,6 +204,10 @@ pub(crate) struct Origin {
     /// A mutable borrow of the tree was handed out, so it may differ from
     /// the source.
     pub(crate) touched: bool,
+    /// The document as parsed, kept when the tree is first handed out to
+    /// change (its spans from the start of the document's own text), so
+    /// writing it back needn't parse the source again.
+    pub(crate) original: Option<Box<Document>>,
     pub(crate) yaml_version: Option<(u8, u8)>,
     pub(crate) tag_handles: Vec<(String, String)>,
     pub(crate) explicit_start: bool,
@@ -1543,6 +1555,7 @@ impl Document {
                 source: Some(source),
                 range,
                 touched: false,
+                original: None,
                 yaml_version,
                 tag_handles: tag_handles.clone(),
                 explicit_start,
@@ -2123,11 +2136,62 @@ impl Document {
     /// it.
     #[inline]
     pub fn root_mut(&mut self) -> &mut Elem {
-        self.origin.touched = true;
+        if !self.origin.touched {
+            self.keep_original();
+            self.origin.touched = true;
+        }
         // The tree may change: aliases may move, and new ones appear.
         self.anchors = crate::view::Anchors::default();
         self.may_alias = true;
         &mut self.root
+    }
+
+    /// Keep the document as parsed, for writing it back after edits: its
+    /// tree and document-level fields, with spans from the start of its
+    /// own text (as parsing that text alone gives them).
+    #[cold]
+    #[inline(never)]
+    fn keep_original(&mut self) {
+        if self.origin.source.is_none() || self.origin.original.is_some() {
+            return;
+        }
+        let Ok(base) = u32::try_from(self.origin.range.0) else {
+            return;
+        };
+        let mut original = Document {
+            root: self.root.clone(),
+            had_leading_blank: self.had_leading_blank,
+            saw_carriage_return: self.saw_carriage_return,
+            yaml_version: self.yaml_version,
+            tag_handles: self.tag_handles.clone(),
+            explicit_start: self.explicit_start,
+            explicit_end: self.explicit_end,
+            footer_comments: self.footer_comments.clone(),
+            no_content: self.no_content,
+            origin: Origin::default(),
+            file: None,
+            anchors: crate::view::Anchors::default(),
+            may_alias: self.may_alias,
+        };
+        if base > 0 {
+            let mut work: Vec<&mut Elem> = vec![&mut original.root];
+            while let Some(e) = work.pop() {
+                e.meta.span.shift_back(base);
+                match &mut e.node {
+                    Node::Seq(items) => work.extend(items.iter_mut()),
+                    Node::Map(entries) => {
+                        for (k, v) in entries.iter_mut() {
+                            if let MapKey::Complex(ke) = k {
+                                work.push(ke);
+                            }
+                            work.push(v);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        self.origin.original = Some(Box::new(original));
     }
 }
 

@@ -40,6 +40,13 @@ The first release (not yet published).
   `remove`, `edit_array` and `edit_string_set`; with a wildcard, every
   match is edited, or none; a failed edit changes nothing. Comments,
   blank lines, indentation and quoting stay where nothing changed.
+- Writing an edited document back costs about a third of a parse after
+  values changed in place, and about one parse after other edits (both
+  cost two before): the document as parsed is kept when it is first
+  changed, a value replaced in place is checked on its own, and in a
+  stream only the changed documents are read again (editing one
+  document of an 800-document manifest and writing it takes half the
+  time it did).
 - `edit_file_in_place` and `edit_stream_in_place` replace a file
   atomically (a temporary file with the file's permissions, flushed to
   disk, renamed over it, through a symbolic link to the file it points

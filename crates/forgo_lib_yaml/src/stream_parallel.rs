@@ -132,6 +132,16 @@ fn cuts(b: &[u8], pieces: usize) -> Vec<usize> {
     out
 }
 
+/// Whether the line at `at` starts with a document marker that can only
+/// start a document (`---` and then a space, a tab, a line break or the
+/// end), and the text can be cut before it: what comes before can't
+/// change how what comes after reads.
+pub(crate) fn cut_before(b: &[u8], at: usize) -> bool {
+    b[at..].starts_with(b"---")
+        && matches!(b.get(at + 3), None | Some(b' ' | b'\t' | b'\n' | b'\r'))
+        && cuttable(b, at)
+}
+
 /// The first line at or after `from` that starts with a document marker
 /// the text can be cut before.
 fn marker_from(b: &[u8], from: usize) -> Option<usize> {
@@ -140,10 +150,7 @@ fn marker_from(b: &[u8], from: usize) -> Option<usize> {
         i += b[i..].iter().position(|&c| c == b'\n')? + 1;
     }
     while i < b.len() {
-        if b[i..].starts_with(b"---")
-            && matches!(b.get(i + 3), None | Some(b' ' | b'\t' | b'\n' | b'\r'))
-            && cuttable(b, i)
-        {
+        if cut_before(b, i) {
             return Some(i);
         }
         i += b[i..].iter().position(|&c| c == b'\n')? + 1;
@@ -156,7 +163,7 @@ fn marker_from(b: &[u8], from: usize) -> Option<usize> {
 /// document end (`...`, after which the lines up to the marker would
 /// belong to the next document), and no lone carriage return is in
 /// between.
-fn cuttable(b: &[u8], at: usize) -> bool {
+pub(crate) fn cuttable(b: &[u8], at: usize) -> bool {
     let mut end = at;
     loop {
         // Nothing above: nothing to cut.

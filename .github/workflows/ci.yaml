@@ -98,6 +98,14 @@ jobs:
           YAML_TEST_SUITE_REQUIRED: "1"
           SEMVER_NODE_REQUIRED: "1"
           TOML_TEST_SUITE_REQUIRED: "1"
+      # Release builds check a value replaced in place on its own; debug
+      # builds always parse the result again. These tests check what is
+      # written, so they cover the release path too.
+      - name: Run the editing tests in release
+        if: matrix.project == 'forgo_lib_yaml'
+        run: cargo test --release -p forgo_lib_yaml --all-features --test yaml_editing --test yaml_robustness --test paths --test parallel_stream
+        env:
+          YAML_TEST_SUITE_REQUIRED: "1"
 
   test-windows:
     # forgo_dev edits files in place and runs cargo and git: check it on
