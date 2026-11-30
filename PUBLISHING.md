@@ -11,16 +11,24 @@ forgo_lib_semver, and before each release after that.
 | Version | 0.0.0 | 0.0.0 | 0.0.0 |
 | `publish` | `true` | `false` | `false` |
 | In the Release workflow's choices | yes | no | no |
-| README, COMPLIANCE.md, tests/README.md | yes | yes | yes |
-| RESULTS.md (bench crate) | yes | yes | yes |
+| Name free on crates.io (November 29, 2026) | yes | yes | not checked |
+| README, COMPLIANCE.md, tests/README.md, CHANGELOG.md | yes | yes | yes |
+| Crate docs: a where-to-start table, features, examples that `cargo test` runs | yes | yes | no |
+| LICENSE in the package | yes | yes | no |
+| Quoted test material credited | yes (the YAML 1.2.2 examples) | nothing quoted | in `tests/spec.rs`; not in COMPLIANCE.md |
+| README links to other crates absolute | yes | yes | no |
+| `cargo publish --dry-run` (with and without `serde`) | passes | passes as `cargo package` (`publish = false`) | not run |
+| RESULTS.md (bench crate) from 3 strict runs | no: needs a quiet machine | no: needs a quiet machine | no |
+| Every scoreboard tie and loss has a reason | yes | yes | not checked |
 | CHANGELOG.md | "Unreleased" | "Unreleased" | "Unreleased" |
-| Minimum Rust version (checked in CI) | 1.88 | 1.88 | 1.88 |
-| Package size (`cargo package --list`, uncompressed) | about 1 MB | about 0.3 MB | about 1 MB |
+| Minimum Rust version (checked in CI, with every feature) | 1.88 | 1.88 | 1.88 |
+| Package (`cargo package`) | 132 files, 1.1 MiB (258 KiB compressed) | 33 files, 0.4 MiB (107 KiB compressed) | about 1 MB |
 
 All three already have a description, `license = "MIT"`, the repository,
 the README, keywords and categories in their manifests. Every public item
 is documented, and `cargo doc` passes with warnings denied, as docs.rs
-will build it.
+will build it (forgo_lib_yaml and forgo_lib_toml with `--all-features`
+and `--cfg docsrs` too).
 
 ## Before the first release
 
@@ -28,24 +36,25 @@ will build it.
    (`cargo search <name>`).
 2. **The license text.** The root `LICENSE` isn't inside any crate's
    directory, so it isn't in the package. Copy it into the crate, or set
-   `license-file`.
+   `license-file`. (Done for forgo_lib_yaml and forgo_lib_toml.)
 3. **Attributions.** Each package ships its tests. Credit what they
    quote:
    - forgo_lib_semver: the specification's examples and semver.org's
      lists of valid and invalid versions (CC BY 3.0). The credit is in
      `tests/spec.rs`; add it to COMPLIANCE.md too.
    - forgo_lib_yaml: `tests/spec/` quotes the YAML 1.2.2 specification's
-     examples. The files link to the specification but don't credit it:
-     confirm the specification's terms, and add the credit.
+     examples. The specification "may be freely copied, provided it is
+     not modified"; the examples are quoted as written, and credited in
+     `tests/yaml_spec_1_2_2.rs`, tests/README.md and COMPLIANCE.md.
    - The official suites (yaml-test-suite and toml-test, both MIT) and
      node-semver's tests (ISC) are fetched by scripts and git-ignored, so
      they aren't in the packages. `cargo package --list` confirms it.
 4. **README links.** Links from a README to files outside its crate work
    on GitHub but not on crates.io. Make them absolute
    (`https://github.com/forgo/forgo-rust/blob/main/crates/...`):
-   - forgo_lib_yaml: `../forgo_lib_yaml_bench` and
-     `../forgo_lib_yaml_bench/RESULTS.md`;
-   - forgo_lib_toml: `../forgo_lib_toml_bench/RESULTS.md`;
+   - forgo_lib_yaml (done): `../forgo_lib_yaml_bench` and
+     `../forgo_lib_yaml_bench/RESULTS.md`, in the README and COMPLIANCE.md;
+   - forgo_lib_toml (done): `../forgo_lib_toml_bench/RESULTS.md`;
    - forgo_lib_semver: `../forgo_lib_semver_bench/RESULTS.md`.
 5. **Dependencies between the libraries.** forgo_lib_toml's tests read
    JSON with forgo_lib_yaml (a path dev-dependency). Cargo drops path

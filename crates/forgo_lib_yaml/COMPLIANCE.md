@@ -32,8 +32,8 @@ empty.
 ## Other libraries
 
 The same suite run through every Rust YAML library in use, with default
-options, by [forgo_lib_yaml_bench](../forgo_lib_yaml_bench) on November
-23, 2026 ([full results](../forgo_lib_yaml_bench/RESULTS.md)).
+options, by [forgo_lib_yaml_bench](https://github.com/forgo/forgo-rust/tree/main/crates/forgo_lib_yaml_bench) on November
+23, 2026 ([full results](https://github.com/forgo/forgo-rust/blob/main/crates/forgo_lib_yaml_bench/RESULTS.md)).
 
 Loaders, out of 308 valid cases, 94 invalid cases and 279 with
 expected JSON:
@@ -128,6 +128,16 @@ Each choice is pinned by a test in `tests/yaml_spec_gaps.rs`.
   parser has no depth limit and runs in time linear in the depth.
 - **Surrogate escapes.** `"\uD83D\uDE00"`, a JSON-style surrogate pair,
   decodes to one character (😀). A lone surrogate escape is an error.
+
+## Credits
+
+- The [yaml-test-suite](https://github.com/yaml/yaml-test-suite) (MIT)
+  is fetched by `scripts/fetch-yaml-test-suite.sh` and isn't part of the
+  package.
+- `tests/spec/` quotes the examples of [YAML 1.2.2](https://yaml.org/spec/1.2.2/),
+  copyright the YAML Language Development Team (2001–2009: Oren
+  Ben-Kiki, Clark Evans and Ingy döt Net), which "may be freely copied,
+  provided it is not modified". The examples are quoted as written.
 
 ## History
 

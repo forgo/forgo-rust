@@ -180,8 +180,65 @@ const SCORED: &[Scored] = &[
     },
 ];
 
-/// Why forgo_lib_toml ties or loses, where it does.
-const REASONS: &[Reason] = &[];
+/// Why forgo_lib_toml ties or loses, where it does. A reason with no input
+/// covers every input of its metric.
+const REASONS: &[Reason] = &[
+    Reason {
+        metric: "Parse and read every value, MB/s",
+        input: "",
+        why: "toml-spanner uses `unsafe` (a bump arena, unchecked indexing) and values that borrow the input; forgo_lib_toml stays safe, copies the text into the document and indexes it for editing (stable ids and spans)",
+    },
+    Reason {
+        metric: "Latency, p99 µs",
+        input: "",
+        why: "as for parsing: a document also costs a copy of its text and the index an editable document keeps",
+    },
+    Reason {
+        metric: "Allocations",
+        input: "",
+        why: "a document is a few growable arrays (nodes, tables, entries, items, text), each allocated on its own; toml-spanner puts everything in one `unsafe` bump arena. In return, the arrays hold less at their peak on most inputs",
+    },
+    Reason {
+        metric: "Peak heap",
+        input: "",
+        why: "the document holds a copy of its text (19 KB for ruff's pyproject.toml) beside its index, for editing; toml-spanner borrows the text",
+    },
+    Reason {
+        metric: "Heap kept by the result",
+        input: "",
+        why: "the document holds a copy of its text (19 KB for ruff's pyproject.toml) beside its index, for editing; toml-spanner borrows the text",
+    },
+    Reason {
+        metric: "Threads, separate documents: MB/s in total",
+        input: "",
+        why: "each thread parses its own document, so the parsing gap to toml-spanner holds thread for thread; nothing is shared, and both scale alike",
+    },
+    Reason {
+        metric: "Threads, one shared document: reads/s",
+        input: "",
+        why: "a read walks the document's index (nodes, entry lists, text ranges) through checked, safe slicing; basic-toml and toml (Table) walk a plain tree of owned values",
+    },
+    Reason {
+        metric: "Typed load (serde, or the crate's own), MB/s",
+        input: "",
+        why: "`from_str` parses a document first (a copy of the text and its index) and deserializes from it; toml-spanner deserializes from its borrowed, `unsafe` parse. Borrowed types read from a parsed document (`forgo_lib_toml (borrowed)`) are the fastest measured",
+    },
+    Reason {
+        metric: "Typed load, peak heap",
+        input: "",
+        why: "the parsed document (text and index) is alive while the values are built; basic-toml and toml-spanner build them from a lighter tree or a borrowed parse",
+    },
+    Reason {
+        metric: "Clean release build, s",
+        input: "",
+        why: "forgo_lib_toml has an editor, an encoder, paths and typed reads besides its parser; boml only parses",
+    },
+    Reason {
+        metric: "Binary size (fat LTO, stripped)",
+        input: "",
+        why: "forgo_lib_toml has an editor, an encoder, paths and typed reads besides its parser; boml only parses",
+    },
+];
 
 // ---------------------------------------------------------------------------
 // Measuring

@@ -461,8 +461,8 @@ the `source()` of an `ErrorKind::Io` error.
 ## How it compares
 
 Every Rust YAML library in use on crates.io, measured on November 23,
-2026 by [forgo_lib_yaml_bench](../forgo_lib_yaml_bench). The full tables
-are in [RESULTS.md](../forgo_lib_yaml_bench/RESULTS.md).
+2026 by [forgo_lib_yaml_bench](https://github.com/forgo/forgo-rust/tree/main/crates/forgo_lib_yaml_bench). The full tables
+are in [RESULTS.md](https://github.com/forgo/forgo-rust/blob/main/crates/forgo_lib_yaml_bench/RESULTS.md).
 
 ### Compliance
 
