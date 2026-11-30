@@ -363,10 +363,7 @@ fn is_merge_key(k: &MapKey) -> bool {
         MapKey::Str(s) => s == "<<",
         MapKey::Complex(e) => {
             e.as_str() == Some("<<")
-                && matches!(
-                    e.meta.tag(),
-                    Some("!!merge" | "!<tag:yaml.org,2002:merge>")
-                )
+                && matches!(e.meta.tag(), Some("!!merge" | "!<tag:yaml.org,2002:merge>"))
         }
     }
 }
