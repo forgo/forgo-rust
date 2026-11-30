@@ -101,8 +101,10 @@ impl Document {
     ///   that exists, except under the root, where a new `[section]` is
     ///   added at the end of the document.
     ///
-    /// New values are written in TOML 1.0's syntax, tables inline. With a
-    /// wildcard, every match is set, or none (see
+    /// New values are written in TOML 1.0's syntax, tables inline, except
+    /// a new table under the root, which becomes a `[section]` at the end
+    /// of the document, and a new array of tables, one `[[section]]` per
+    /// table. With a wildcard, every match is set, or none (see
     /// [Wildcards](Document#wildcards)).
     ///
     /// ```
@@ -224,8 +226,11 @@ impl Document {
     /// (indentation, trailing comma). Returns whether anything changed.
     ///
     /// When the array is missing and `f` adds items, it is created as by
-    /// [`set`](Document::set). With a wildcard, `f` is called for each
-    /// match.
+    /// [`set`](Document::set). An array of tables (`[[…]]` sections) can
+    /// have tables added at the end, each a section after the last one's;
+    /// edit or remove its tables by index (`bin[0].name`). With a wildcard,
+    /// `f` is called for each match, so it is an `FnMut`: build new items
+    /// inside it, or clone them.
     ///
     /// ```
     /// use forgo_lib_toml::{Document, Item};
@@ -252,8 +257,8 @@ impl Document {
     /// # Errors
     ///
     /// As [`Document::set`]; [`ErrorKind::Type`] when the value isn't an
-    /// array, and [`ErrorKind::Unsupported`] for an array of tables
-    /// (`[[…]]` sections, edited one table at a time).
+    /// array, and [`ErrorKind::Unsupported`] for an array of tables whose
+    /// edit does more than add tables at the end.
     pub fn edit_array<'p>(
         &mut self,
         path: impl IntoPath<'p>,
@@ -303,26 +308,30 @@ impl Document {
     ) -> Result<bool> {
         let r = path.into_path().and_then(|path| {
             self.each(&path, |doc, steps| {
-                let mut not_strings = false;
+                // The first item that isn't a string: its index and type.
+                let mut other = None;
                 let changed = doc.edit_array_steps(steps, &mut |items: &mut Vec<Item>| {
-                    let Some(mut strings) = items
-                        .iter()
-                        .map(|i| i.as_str().map(str::to_string))
-                        .collect::<Option<Vec<String>>>()
-                    else {
-                        not_strings = true;
+                    if let Some((i, item)) =
+                        items.iter().enumerate().find(|(_, i)| i.as_str().is_none())
+                    {
+                        other = Some((i, item.type_name()));
                         return;
-                    };
+                    }
+                    let mut strings: Vec<String> = items
+                        .iter()
+                        .filter_map(|i| i.as_str().map(str::to_string))
+                        .collect();
                     f(&mut strings);
                     strings.sort();
                     strings.dedup();
                     *items = strings.into_iter().map(Item::String).collect();
                 })?;
-                if not_strings {
-                    return Err(at(
+                if let Some((i, found)) = other {
+                    let item: Path<'_> = to_path(steps).join(i);
+                    return Err(Error::at_path(
                         ErrorKind::Type,
-                        steps,
-                        "expected an array of strings, found other items",
+                        &item,
+                        format!("expected a string, found {}", crate::typed::a(found)),
                     ));
                 }
                 Ok(changed)
@@ -422,11 +431,7 @@ impl Document {
             ));
         };
         if self.arrays[a as usize].is_tables() {
-            return Err(at(
-                ErrorKind::Unsupported,
-                path,
-                "an array of tables (`[[…]]` sections): edit its tables one by one",
-            ));
+            return self.add_tables(path, a, f);
         }
         let old: Vec<Item> = self
             .array_items(a)
@@ -466,6 +471,88 @@ impl Document {
             expect: Some(Item::Array(items.clone())),
         };
         self.apply(change, path, Expect::Items(&items))?;
+        Ok(true)
+    }
+
+    /// `f`'s edit to an array of tables (`[[…]]` sections), when it only
+    /// adds tables at the end: each one is a section after the last
+    /// table's (and the sections under it).
+    fn add_tables(
+        &mut self,
+        path: &[Step],
+        a: u32,
+        f: &mut dyn FnMut(&mut Vec<Item>),
+    ) -> Result<bool> {
+        let tables = self.array_items(a).to_vec();
+        let old: Vec<Item> = tables.iter().map(|&n| self.value(n).to_item()).collect();
+        let mut items = old.clone();
+        f(&mut items);
+        let kept = items.len() >= old.len() && items.iter().zip(&old).all(|(x, y)| item_eq(x, y));
+        if !kept
+            || !items[old.len()..]
+                .iter()
+                .all(|i| matches!(i, Item::Table(_)))
+        {
+            return Err(at(
+                ErrorKind::Unsupported,
+                path,
+                "an array of tables (`[[…]]` sections) can only have tables added at the end; \
+                 edit or remove the others by index",
+            ));
+        }
+        if items.len() == old.len() {
+            return Ok(false);
+        }
+        let Some(&last) = tables.last() else {
+            return Err(at(ErrorKind::Unsupported, path, "an empty array of tables"));
+        };
+        let spans = self.spans.as_deref().expect("spans");
+        // The end of the last table's section, and of the sections under it.
+        let mut end = 0;
+        let mut work = vec![last];
+        while let Some(n) = work.pop() {
+            match self.nodes[n as usize] {
+                Node::Table(t) => {
+                    end = end.max(spans.table[t as usize].end as usize);
+                    work.extend(self.entry_ids(t).map(|e| self.entries[e as usize].node));
+                }
+                Node::Array(x) => work.extend(self.array_items(x).iter().copied()),
+                _ => {}
+            }
+        }
+        let header = dotted(path.iter().filter_map(|s| match s {
+            Step::Key(k) => Some(*k),
+            Step::Index(_) => None,
+        }));
+        let nl = Ed::new(self).nl;
+        let blocks: Vec<String> = items[old.len()..]
+            .iter()
+            .map(|t| match t {
+                Item::Table(entries) => section_text(&format!("[[{header}]]"), entries, nl),
+                _ => unreachable!("checked above"),
+            })
+            .collect();
+        let before = &self.src[..end];
+        let lead = if before.ends_with("\n\n") || before.ends_with("\n\r\n") {
+            String::new()
+        } else if before.ends_with('\n') {
+            nl.to_string()
+        } else {
+            format!("{nl}{nl}")
+        };
+        let mut text = format!("{lead}{}", blocks.join(&format!("{nl}{nl}")));
+        if end < self.src.len() || before.ends_with('\n') {
+            text.push_str(nl);
+        }
+        self.commit(
+            vec![Splice {
+                start: end,
+                end,
+                text,
+            }],
+            path,
+            Expect::Items(&items),
+        )?;
         Ok(true)
     }
 
@@ -759,19 +846,23 @@ impl fmt::Display for Document {
 /// Read a TOML file, let `f` edit it, and write it back if it changed.
 /// Returns whether the file changed.
 ///
-/// The file is replaced atomically: the new text goes to a temporary file
-/// next to it (with the file's permissions), which is flushed to disk and
-/// renamed over the file. A failed edit, or an edit that changes nothing,
-/// leaves the file untouched. The document is parsed for editing
-/// ([`ParseOptions::for_editing`]), and remembers the file, so errors name
-/// it.
+/// `f` can end with an edit (`|doc| doc.set(...)`): what its `Ok` holds is
+/// dropped. The file is replaced atomically: the new text goes to a
+/// temporary file next to it (with the file's permissions), which is
+/// flushed to disk and renamed over the file. A symbolic link is followed:
+/// the file it points to is replaced, and the link stays. A failed edit,
+/// or an edit that changes nothing, leaves the file untouched. The
+/// document is parsed for editing ([`ParseOptions::for_editing`]), and
+/// remembers the file, so errors name it.
 ///
 /// ```no_run
 /// use forgo_lib_toml::edit_file_in_place;
 ///
-/// let changed = edit_file_in_place("Cargo.toml", |doc| {
+/// let changed = edit_file_in_place("Cargo.toml", |doc| doc.set("package.version", "0.2.0"))?;
+///
+/// edit_file_in_place("Cargo.toml", |doc| {
 ///     doc.edit_string_set("workspace.members", |m| m.push("crates/new".into()))?;
-///     Ok(())
+///     doc.insert("workspace.package.edition", "2024")
 /// })?;
 /// # Ok::<(), forgo_lib_toml::Error>(())
 /// ```
@@ -781,9 +872,9 @@ impl fmt::Display for Document {
 /// [`ErrorKind::Io`] when the file can't be read or written (with the I/O
 /// error as the source), a parse error, or `f`'s error; each with the
 /// file ([`Error::file`]).
-pub fn edit_file_in_place(
-    path: impl AsRef<FilePath>,
-    f: impl FnOnce(&mut Document) -> Result<()>,
+pub fn edit_file_in_place<T>(
+    path: impl AsRef<std::path::Path>,
+    f: impl FnOnce(&mut Document) -> Result<T>,
 ) -> Result<bool> {
     let path = path.as_ref();
     let mut doc = Document::read_with(path, &ParseOptions::default().for_editing())?;
@@ -798,11 +889,14 @@ pub fn edit_file_in_place(
 
 /// Write `bytes` over `path` atomically: to a temporary file in the same
 /// directory (with `path`'s permissions), flushed to disk, then renamed
-/// over `path`, and the directory flushed where that's possible.
+/// over `path`, and the directory flushed where that's possible. A
+/// symbolic link is followed: the file it points to is replaced, and the
+/// link stays.
 pub(crate) fn write_atomically(path: &FilePath, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let path = &std::fs::canonicalize(path)?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -1280,6 +1374,30 @@ fn render(v: &Item) -> String {
     s
 }
 
+/// Whether `value`, new under the root, is written as sections: a table,
+/// or a non-empty array of tables (`[[…]]`).
+fn sections(value: &Item) -> bool {
+    match value {
+        Item::Table(_) => true,
+        Item::Array(items) => {
+            !items.is_empty() && items.iter().all(|i| matches!(i, Item::Table(_)))
+        }
+        _ => false,
+    }
+}
+
+/// A section: `header`, then a `key = value` line per entry.
+fn section_text(header: &str, entries: &[(String, Item)], nl: &str) -> String {
+    let mut s = String::from(header);
+    for (k, v) in entries {
+        s.push_str(nl);
+        s.push_str(&dotted([k.as_str()]));
+        s.push_str(" = ");
+        item::inline(&mut s, v);
+    }
+    s
+}
+
 fn dotted<'k>(keys: impl IntoIterator<Item = &'k str>) -> String {
     let mut s = String::new();
     for (i, k) in keys.into_iter().enumerate() {
@@ -1372,7 +1490,13 @@ impl<'d> Ed<'d> {
             match seg {
                 Step::Key(k) => keys.push(*k),
                 Step::Index(i) => {
-                    return Err(at(ErrorKind::NotFound, &path[..n], format!("no item {i}")));
+                    let message = match self.doc.nodes[w.node() as usize] {
+                        Node::Array(a) if n == found => {
+                            format!("no item {i} (it has {})", self.doc.array_items(a).len())
+                        }
+                        _ => format!("not set, so there is no item {i}"),
+                    };
+                    return Err(at(ErrorKind::NotFound, &path[..n], message));
                 }
             }
         }
@@ -1393,11 +1517,7 @@ impl<'d> Ed<'d> {
         };
         Ok(match self.kind(t) {
             Kind::Inline => self.append_pair(w, found, &keys, value, pair(&[]), path)?,
-            Kind::Root if keys.len() > 1 => {
-                let (last, tables) = keys.split_last().expect("keys");
-                let pair = format!("{} = {}", dotted([*last]), render(value));
-                self.append_section(&format!("[{}]", dotted(tables.iter().copied())), &pair)
-            }
+            Kind::Root if keys.len() > 1 || sections(value) => self.append_sections(&keys, value),
             Kind::Root | Kind::Header | Kind::Element => self.section_insert(t, &pair(&[])),
             Kind::Dotted(s) => {
                 // The section's table is on the path; the keys after it
@@ -1492,7 +1612,51 @@ impl<'d> Ed<'d> {
     }
 
     /// A new section at the end of the text, after a blank line.
+    /// New keys `keys` under the root, holding `value`, as sections at the
+    /// end of the document: a table as `[keys]` with its entries, an array
+    /// of tables as one `[[keys]]` per table, anything else as
+    /// `last = value` in a `[keys before it]` section.
+    fn append_sections(&self, keys: &[&str], value: &Item) -> Change {
+        let nl = self.nl;
+        let header = dotted(keys.iter().copied());
+        match value {
+            Item::Table(entries) => {
+                self.append_block(&section_text(&format!("[{header}]"), entries, nl))
+            }
+            Item::Array(items) if sections(value) => {
+                let blocks: Vec<String> = items
+                    .iter()
+                    .map(|t| match t {
+                        Item::Table(entries) => section_text(&format!("[[{header}]]"), entries, nl),
+                        _ => unreachable!("an array of tables holds tables"),
+                    })
+                    .collect();
+                // An array of tables is only whole once the whole text is
+                // parsed.
+                match self.append_block(&blocks.join(&format!("{nl}{nl}"))) {
+                    Change::Lines { at, text, .. } => Change::Reparse(vec![Splice {
+                        start: at,
+                        end: at,
+                        text,
+                    }]),
+                    other => other,
+                }
+            }
+            _ => {
+                let (last, tables) = keys.split_last().expect("keys");
+                let pair = format!("{} = {}", dotted([*last]), render(value));
+                self.append_section(&format!("[{}]", dotted(tables.iter().copied())), &pair)
+            }
+        }
+    }
+
     fn append_section(&self, header: &str, line: &str) -> Change {
+        self.append_block(&format!("{header}{}{line}", self.nl))
+    }
+
+    /// Lines that start with a section header, at the end of the document,
+    /// after a blank line.
+    fn append_block(&self, block: &str) -> Change {
         let (src, nl) = (self.src, self.nl);
         let body = src.trim_end_matches(['\n', '\r', ' ', '\t']);
         let breaks = src[body.len()..].matches('\n').count();
@@ -1510,7 +1674,7 @@ impl<'d> Ed<'d> {
         };
         Change::Lines {
             at: src.len(),
-            text: format!("{lead}{header}{nl}{line}{end}"),
+            text: format!("{lead}{block}{end}"),
             section: 0,
         }
     }

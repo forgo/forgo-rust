@@ -47,7 +47,7 @@ use std::hash::BuildHasher;
 /// assert_eq!((version, labels["app"].as_str(), ports), ("1.10", "web", vec![80, 443]));
 ///
 /// let err = doc.get_as::<u16>("name").unwrap_err();
-/// assert_eq!(err.to_string(), "`name`: expected an integer, found a string");
+/// assert_eq!(err.to_string(), "`name`: expected an integer, found a string at line 1, column 7");
 /// # Ok::<(), forgo_lib_yaml::Error>(())
 /// ```
 pub trait FromValue<'a>: Sized {

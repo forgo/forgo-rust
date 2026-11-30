@@ -171,11 +171,11 @@ fn a_repeated_key_reads_as_its_last_entry() {
     assert_eq!(err.kind(), ErrorKind::Duplicate);
     assert_eq!(
         err.to_string(),
-        "the root: duplicate key `a` at line 3, column 1"
+        "`a`: this key is defined twice (first on line 1) at line 3, column 1"
     );
     let d = Document::parse("x:\n  - {k: 1, k: 2}\n").unwrap();
     let err = d.check_unique_keys().unwrap_err();
-    assert_eq!(err.path().map(Path::to_string).as_deref(), Some("x[0]"));
+    assert_eq!(err.path().map(Path::to_string).as_deref(), Some("x[0].k"));
 }
 
 #[test]
@@ -236,13 +236,13 @@ fn get_as_errors_name_the_path() {
     assert_eq!(err.kind(), ErrorKind::Type);
     assert_eq!(
         err.to_string(),
-        "`name`: expected an integer, found a string"
+        "`name`: expected an integer, found a string at line 2, column 7"
     );
     assert_eq!(d.get_as::<u8>("jobs.test.timeout-minutes").unwrap(), 30);
     let err = d.get_as::<i8>("env.200").unwrap_err();
     assert_eq!(
         err.to_string(),
-        "`env.200`: expected an integer, found a string"
+        "`env.200`: expected an integer, found a string at line 9, column 8"
     );
     let err = d.get_as::<String>("jobs.deploy.runs-on").unwrap_err();
     assert_eq!(err.kind(), ErrorKind::NotFound);
@@ -251,17 +251,17 @@ fn get_as_errors_name_the_path() {
     assert_eq!(err.kind(), ErrorKind::Type);
     assert_eq!(
         err.to_string(),
-        "`name`: expected a mapping (for the key `first`), found a string"
+        "`name`: expected a mapping (for the key `first`), found a string at line 2, column 7"
     );
     let err = d.get_as::<String>("jobs.test.steps.first").unwrap_err();
     assert_eq!(
         err.to_string(),
-        "`jobs.test.steps`: expected a mapping (for the key `first`), found a sequence"
+        "`jobs.test.steps`: expected a mapping (for the key `first`), found a sequence at line 15, column 7"
     );
     let err = d.get_as::<String>("jobs[0]").unwrap_err();
     assert_eq!(
         err.to_string(),
-        "`jobs`: expected a sequence (for index 0), found a mapping"
+        "`jobs`: expected a sequence (for index 0), found a mapping at line 11, column 3"
     );
     let err = d.get_as::<String>("jobs..test").unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Path);
@@ -272,7 +272,7 @@ fn get_as_errors_name_the_path() {
         .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "`ports[1]`: expected an integer, found a string"
+        "`ports[1]`: expected an integer, found a string at line 1, column 13"
     );
     let err = Document::parse("n: 300\n")
         .unwrap()
@@ -280,13 +280,149 @@ fn get_as_errors_name_the_path() {
         .unwrap_err();
     assert_eq!(
         err.to_string(),
-        "`n`: 300 is out of range for u8 (from 0 to 255)"
+        "`n`: 300 is out of range for u8 (from 0 to 255) at line 1, column 4"
     );
     let err = Document::parse("n: ~\n")
         .unwrap()
         .get_as::<String>("n")
         .unwrap_err();
-    assert_eq!(err.to_string(), "`n`: expected a string, found a null");
+    assert_eq!(
+        err.to_string(),
+        "`n`: expected a string, found a null at line 1, column 4"
+    );
+}
+
+#[test]
+fn views_iterate_and_paths_name_their_keys() {
+    let d = doc();
+    let mut jobs = Vec::new();
+    for (name, job) in d.get("jobs").and_then(|v| v.as_map()).unwrap() {
+        jobs.push(format!("{name} on {}", job.get("runs-on").unwrap()));
+    }
+    assert_eq!(jobs, ["test on ubuntu-24.04", "lint on macos-15"]);
+    let steps = d.get("jobs.test.steps").and_then(|v| v.as_seq()).unwrap();
+    let uses: Vec<&str> = steps
+        .into_iter()
+        .filter_map(|s| s.get("uses")?.as_str())
+        .collect();
+    assert_eq!(uses, ["actions/checkout@v4"]);
+    // The key each match of a wildcard stands for.
+    let names: Vec<String> = d
+        .select("jobs.*")
+        .filter_map(|(path, _)| path.last_key().map(str::to_string))
+        .collect();
+    assert_eq!(names, ["test", "lint"]);
+    // A path can be an owned `String`.
+    let job = String::from("lint");
+    assert!(d.get(format!("jobs.{job}.runs-on")).is_some());
+    // The root reads as a value; its element is the tree as written.
+    assert_eq!(d.root().as_map().map(|m| m.len()), Some(4));
+    assert_eq!(d.root().elem().span(), Some(5..WORKFLOW.len() - 1));
+    assert_eq!(d.source(), Some(WORKFLOW));
+}
+
+#[test]
+fn a_null_holds_nothing() {
+    // `env:` with nothing after it is a null: reading below it finds
+    // nothing, and setting below it makes the mapping.
+    let mut d = Document::parse("name: web\nenv:\n").unwrap();
+    assert!(d.get("env.LOG").is_none());
+    assert_eq!(d.get_as::<Option<&str>>("env.LOG").unwrap(), None);
+    assert_eq!(
+        d.get_as::<&str>("env.LOG").unwrap_err().kind(),
+        ErrorKind::NotFound
+    );
+    assert_eq!(d.get_as::<Option<u8>>("env[0]").unwrap(), None);
+    assert!(!d.remove("env.LOG").unwrap());
+    d.set("env.LOG", "info").unwrap();
+    assert_eq!(d.to_string(), "name: web\nenv:\n  LOG: info\n");
+    // So does an empty document of a stream.
+    let s = Stream::parse("kind: Service\n---\n# nothing here\n---\n").unwrap();
+    let kinds: Vec<Option<&str>> = s
+        .iter()
+        .map(|d| d.get("kind").and_then(|v| v.as_str()))
+        .collect();
+    assert_eq!(kinds, [Some("Service"), None, None]);
+    // A scalar on the way is still an error.
+    assert_eq!(
+        d.get_as::<&str>("name.first").unwrap_err().kind(),
+        ErrorKind::Type
+    );
+}
+
+#[test]
+fn errors_say_what_to_fix() {
+    let msg = |text: &str| Document::parse(text).unwrap_err().to_string();
+    // What isn't closed, and where it opens.
+    assert_eq!(
+        msg("image: \"nginx:1.27\nreplicas: 3\n"),
+        "continuation line is not indented enough (inside the string quoted at line 1, column 8: is its closing `\"` missing?) at line 2, column 1"
+    );
+    assert_eq!(
+        msg("image: 'nginx"),
+        "this quoted string has no closing `'` at line 1, column 8"
+    );
+    assert_eq!(
+        msg("labels: {app: web\nimage: x\n"),
+        "a line inside the `{` at line 1, column 9 must be indented more than the block around it (is its closing `}` missing?) at line 2, column 1"
+    );
+    assert_eq!(
+        msg("args: [a, b\n"),
+        "this `[` is never closed (no `]` after it) at line 1, column 7"
+    );
+    // Tabs as indentation.
+    assert_eq!(
+        msg("spec:\n\treplicas: 3\n"),
+        "tabs can't indent YAML: use spaces at line 2, column 1"
+    );
+    // The slip behind an error, when it's a common one.
+    for (text, hint) in [
+        (
+            "spec:\n  replicas:3\n  image: nginx\n",
+            "(is a space missing after the `:` in `replicas:3`?)",
+        ),
+        (
+            "steps:\n  -run: a\n  - run: b\n",
+            "(is a space missing after the `-` in `-run: a`?)",
+        ),
+        (
+            "spec:\n  replicas: 3\n   image: nginx\n",
+            "(is this line indented more than the one above it?)",
+        ),
+        (
+            "a:\n  - x\n - y\n",
+            "(is this line indented like the ones above it?)",
+        ),
+        (
+            "key: value: other\n",
+            "(a value with `: ` in it must be quoted)",
+        ),
+        (
+            "a: 'it's'\n",
+            "(a `'` inside a single-quoted string is written `''`)",
+        ),
+    ] {
+        assert!(msg(text).contains(hint), "{text:?}: {}", msg(text));
+    }
+    // Keys that need quotes in a path.
+    let d = Document::parse("labels:\n  app.kubernetes.io/name: web\n  team.name: core\n").unwrap();
+    assert_eq!(
+        d.get_as::<&str>("labels.app.kubernetes.io/name")
+            .unwrap_err()
+            .to_string(),
+        "`labels.app.kubernetes.io/name` isn't a path: `/` can only be in a quoted key, as in `\"a/b\"` at column 25"
+    );
+    assert_eq!(
+        d.get_as::<&str>("labels.team.name")
+            .unwrap_err()
+            .to_string(),
+        "`labels.team.name`: not set (for the key `team.name`, quote it: `labels.\"team.name\"`)"
+    );
+    assert_eq!(
+        d.get_as::<&str>(r#"labels."app.kubernetes.io/name""#)
+            .unwrap(),
+        "web"
+    );
 }
 
 #[test]
@@ -478,7 +614,10 @@ fn failed_edits_change_nothing() {
     let err = d.remove("").unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Path);
     let err = d.set("jobs.test.steps[9].run", 1).unwrap_err();
-    assert_eq!(err.to_string(), "`jobs.test.steps`: no item 9 (it has 2)");
+    assert_eq!(
+        err.to_string(),
+        "`jobs.test.steps`: no item 9 (it has 2) at line 15, column 7"
+    );
     let err = d.set("jobs.deploy.steps[0]", 1).unwrap_err();
     assert_eq!(
         err.to_string(),
@@ -517,7 +656,7 @@ fn wildcard_writes_are_all_or_nothing() {
     assert_eq!(err.kind(), ErrorKind::Type);
     assert_eq!(
         err.to_string(),
-        "`a.y`: expected a mapping (for the key `k`), found an integer"
+        "`a.y`: expected a mapping (for the key `k`), found an integer at line 3, column 6"
     );
     assert_eq!(d.to_string(), text);
     let err = d.edit_array("a.*", |items| items.clear()).unwrap_err();
@@ -544,7 +683,7 @@ fn edit_array_changes_a_sequence_as_a_list() {
     let err = d.edit_array("args[0]", |a| a.clear()).unwrap_err();
     assert_eq!(
         err.to_string(),
-        "`args[0]`: expected a sequence, found a string"
+        "`args[0]`: expected a sequence, found a string at line 2, column 5"
     );
 }
 
@@ -563,7 +702,7 @@ fn edit_string_set_sorts_dedups_and_keeps_comments() {
     assert_eq!(err.kind(), ErrorKind::Type);
     assert_eq!(
         err.to_string(),
-        "`n[1]`: expected a string, found an integer"
+        "`n[1]`: expected a string, found an integer at line 5, column 8"
     );
     assert!(d.to_string().ends_with("n: [x, 1]\n"));
 }
@@ -666,17 +805,19 @@ fn read_remembers_the_file_for_errors() {
     assert_eq!(
         err.to_string(),
         format!(
-            "{}: `port`: expected an integer, found a string",
+            "{}:2:7: `port`: expected an integer, found a string",
             path.display()
         )
     );
     std::fs::write(&path, "a: [1\n").unwrap();
     let err = Document::read(&path).unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Syntax);
-    assert!(
-        err.to_string()
-            .starts_with(&format!("{}:2:1: ", path.display())),
-        "{err}"
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "{}:1:4: this `[` is never closed (no `]` after it)",
+            path.display()
+        )
     );
     let missing = dir.join("paths_missing.yaml");
     let err = Stream::read(&missing).unwrap_err();
@@ -781,12 +922,12 @@ fn equality_ignores_where_a_node_was() {
     let a = Document::parse("k: v\n").unwrap();
     let b = Document::parse("\n\nk: v\n").unwrap();
     assert_ne!(a.get("k").unwrap().span(), b.get("k").unwrap().span());
-    assert_eq!(a.root(), b.root());
+    assert_eq!(a.root().elem(), b.root().elem());
     assert_eq!(a.get("k").unwrap().span(), Some(3..4));
     assert_eq!(Elem::from("v").span(), None);
     // Presentation counts: a quoted string isn't a plain one.
     let c = Document::parse("k: 'v'\n").unwrap();
-    assert_ne!(a.root(), c.root());
+    assert_ne!(a.root().elem(), c.root().elem());
     assert_eq!(a.get("k").unwrap().node(), c.get("k").unwrap().node());
 }
 
@@ -815,7 +956,11 @@ m:
     assert_eq!(Node::null().to_string(), "null");
     assert_eq!(Scalar::Bool(false).to_string(), "false");
     assert_eq!(Elem::from(Mapping::new()).to_string(), "{}");
-    assert_eq!(Elem::from(Vec::new()).to_string(), "[]");
+    assert_eq!(Elem::from(Vec::<Elem>::new()).to_string(), "[]");
+    assert_eq!(
+        Elem::from(vec!["--port", "80"]).to_string(),
+        "[--port, \"80\"]"
+    );
 }
 
 #[test]

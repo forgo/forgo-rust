@@ -29,7 +29,7 @@ fn anchor_and_comment_on_block_header() {
 
     // --- dump parsed structure for key "a"
     {
-        let root = d.root();
+        let root = d.root().elem();
         eprintln!(
             "PARSED root meta: anchor={:?} style={:?} trailing={:?} leading={:?}",
             root.meta().anchor(),

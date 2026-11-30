@@ -250,6 +250,135 @@ impl<'s> Parser<'s> {
         Err(Error::at(self.src, at, kind, msg))
     }
 
+    /// What is at the current position, for errors: `x`, a tab, the end of
+    /// the line or the end of the text.
+    #[cold]
+    #[inline(never)]
+    fn found_here(&self) -> String {
+        match self.src[self.i..].chars().next() {
+            None => "the end of the text".into(),
+            Some('\n' | '\r') => "the end of the line".into(),
+            Some('\t') => "a tab".into(),
+            Some(c) => format!("`{c}`"),
+        }
+    }
+
+    /// The error where a value was expected and isn't: a bare word is
+    /// most often a string without its quotes.
+    #[cold]
+    #[inline(never)]
+    fn no_value(&self) -> Error {
+        let rest = &self.src[self.i..];
+        let word = &rest[..rest
+            .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/')))
+            .unwrap_or(rest.len())];
+        let message = if word.starts_with(char::is_alphabetic) {
+            format!("expected a value, found `{word}` (a string is quoted: `\"{word}\"`)")
+        } else {
+            format!("expected a value, found {}", self.found_here())
+        };
+        Error::at(self.src, self.i, ErrorKind::Syntax, message)
+    }
+
+    /// The error for `tok`, at `at`, which isn't a number (`why`): a
+    /// version (`0.1.0`) or a word is most often a string without its
+    /// quotes.
+    #[cold]
+    #[inline(never)]
+    fn not_a_number(&self, at: usize, tok: &str, why: String) -> Error {
+        let stringy = tok.matches('.').count() > 1
+            || tok
+                .chars()
+                .any(|c| c.is_ascii_alphabetic() && !"eExXoObB_".contains(c));
+        let why = if stringy {
+            format!("{why} (a string is quoted: `\"{tok}\"`)")
+        } else {
+            why
+        };
+        Error::at(self.src, at, ErrorKind::Number, why)
+    }
+
+    /// `e`, from a value of the array that opens at `open`: at the end of
+    /// the text, or where a `key = value` line starts, the array isn't
+    /// closed.
+    #[cold]
+    #[inline(never)]
+    fn in_array(&self, open: usize, e: Error) -> Error {
+        match e.offset() {
+            Some(at)
+                if e.kind() != ErrorKind::Depth
+                    && (at >= self.src.len() || self.unclosed(open, at)) =>
+            {
+                Error::at(
+                    self.src,
+                    open,
+                    ErrorKind::Syntax,
+                    "this `[` is never closed (no `]` after it)",
+                )
+            }
+            _ => e,
+        }
+    }
+
+    /// Whether the error at `at`, inside the collection that opens at
+    /// `open`, is a `key = value` line after it: the collection isn't
+    /// closed.
+    #[cold]
+    #[inline(never)]
+    fn unclosed(&self, open: usize, at: usize) -> bool {
+        let line_start = self.src[..at].rfind('\n').map_or(0, |i| i + 1);
+        // `at` starts its line's content...
+        let indent = &self.src[line_start..at];
+        if !self.src[open..at].contains('\n') || !indent.bytes().all(|b| matches!(b, b' ' | b'\t'))
+        {
+            return false;
+        }
+        // ...which is `key =`.
+        let rest = &self.src[at..];
+        let after_key = rest.trim_start_matches(|c: char| {
+            c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '"' | '\'')
+        });
+        after_key.len() < rest.len() && after_key.trim_start_matches([' ', '\t']).starts_with('=')
+    }
+
+    /// The line where `key` of table `t` is written first, for an error
+    /// about writing it again (none when the key had escapes).
+    #[cold]
+    #[inline(never)]
+    fn first_line(&self, t: u32, key: Text) -> Option<usize> {
+        let e = self
+            .doc
+            .find_entry(self.src, t, self.doc.key_bytes(self.src, key))?;
+        let k = self.doc.entries[e as usize].key;
+        let before = self
+            .src
+            .as_bytes()
+            .get(..k.start as usize)
+            .filter(|_| !k.side)?;
+        Some(1 + before.iter().filter(|&&b| b == b'\n').count())
+    }
+
+    /// The error for the key `keys` (its last part in table `t`), at `at`,
+    /// defined again.
+    #[cold]
+    #[inline(never)]
+    fn duplicate(&self, t: u32, keys: &[Text], at: usize) -> Error {
+        let path = self.key_path(keys);
+        let last = *keys.last().expect("a key");
+        let message = self.twice("the key", &path, self.first_line(t, last));
+        Error::at(self.src, at, ErrorKind::Duplicate, message)
+    }
+
+    /// "the key `a` is defined twice (first on line 2)".
+    #[cold]
+    #[inline(never)]
+    fn twice(&self, what: &str, path: &str, first: Option<usize>) -> String {
+        match first {
+            Some(line) => format!("{what} `{path}` is defined twice (first on line {line})"),
+            None => format!("{what} `{path}` is defined twice"),
+        }
+    }
+
     fn peek(&self) -> Option<u8> {
         self.b.get(self.i).copied()
     }
@@ -317,11 +446,11 @@ impl<'s> Parser<'s> {
         if self.peek().is_none() || self.newline()? {
             return Ok(());
         }
-        let c = self.src[self.i..].chars().next().unwrap_or('\0');
+        let found = self.found_here();
         self.err(
             self.i,
             ErrorKind::Syntax,
-            format!("expected the end of the line, found {c:?}"),
+            format!("expected the end of the line, found {found}"),
         )
     }
 
@@ -462,14 +591,11 @@ impl<'s> Parser<'s> {
                     side: false,
                 })
             }
-            Some(_) => {
-                let c = self.src[self.i..].chars().next().unwrap_or('\0');
-                self.err(
-                    self.i,
-                    ErrorKind::Syntax,
-                    format!("expected a key, found {c:?}"),
-                )
-            }
+            Some(_) => self.err(
+                self.i,
+                ErrorKind::Syntax,
+                format!("expected a key, found {}", self.found_here()),
+            ),
             None => self.err(
                 self.i,
                 ErrorKind::Syntax,
@@ -612,10 +738,13 @@ impl<'s> Parser<'s> {
                     }
                     _ => {
                         let path = self.key_path(&self.keys[mark..]);
+                        let on = self
+                            .first_line(t, last)
+                            .map_or(String::new(), |l| format!(" on line {l}"));
                         self.err(
                             at,
                             ErrorKind::Table,
-                            format!("`{path}` is already defined, not as an array of tables"),
+                            format!("`{path}` is already defined{on}, not as an array of tables"),
                         )
                     }
                 },
@@ -635,11 +764,8 @@ impl<'s> Parser<'s> {
                 }
                 _ => {
                     let path = self.key_path(&self.keys[mark..]);
-                    self.err(
-                        at,
-                        ErrorKind::Table,
-                        format!("the table `{path}` is already defined"),
-                    )
+                    let message = self.twice("the table", &path, self.first_line(t, last));
+                    self.err(at, ErrorKind::Table, message)
                 }
             },
         }
@@ -687,12 +813,7 @@ impl<'s> Parser<'s> {
         self.equals()?;
         let value = self.value(depth)?;
         if self.doc.find_key(self.src, t, first).is_some() {
-            let path = self.key_path(&[first]);
-            return self.err(
-                start,
-                ErrorKind::Duplicate,
-                format!("the key `{path}` is already defined"),
-            );
+            return Err(self.duplicate(t, &[first], start));
         }
         self.doc.insert_entry(self.src, t, first, value);
         Ok(())
@@ -711,14 +832,11 @@ impl<'s> Parser<'s> {
                 ErrorKind::Syntax,
                 "expected `=` after the key, found the end of input",
             ),
-            Some(_) => {
-                let c = self.src[self.i..].chars().next().unwrap_or('\0');
-                self.err(
-                    self.i,
-                    ErrorKind::Syntax,
-                    format!("expected `=` after the key, found {c:?}"),
-                )
-            }
+            Some(_) => self.err(
+                self.i,
+                ErrorKind::Syntax,
+                format!("expected `=` after the key, found {}", self.found_here()),
+            ),
         }
     }
 
@@ -761,12 +879,7 @@ impl<'s> Parser<'s> {
         }
         let last = self.keys[end];
         if self.doc.find_key(self.src, t, last).is_some() {
-            let path = self.key_path(&self.keys[mark..]);
-            return self.err(
-                at,
-                ErrorKind::Duplicate,
-                format!("the key `{path}` is already defined"),
-            );
+            return Err(self.duplicate(t, &self.keys[mark..], at));
         }
         self.doc.insert_entry(self.src, t, last, value);
         Ok(())
@@ -830,14 +943,7 @@ impl<'s> Parser<'s> {
                     "expected a value, found the end of input",
                 );
             }
-            Some(_) => {
-                let c = self.src[self.i..].chars().next().unwrap_or('\0');
-                return self.err(
-                    self.i,
-                    ErrorKind::Syntax,
-                    format!("expected a value, found {c:?}"),
-                );
-            }
+            Some(_) => return Err(self.no_value()),
         };
         Ok(self.doc.push_node(node))
     }
@@ -851,7 +957,7 @@ impl<'s> Parser<'s> {
                 self.err(
                     self.i,
                     ErrorKind::Syntax,
-                    format!("unexpected {c:?} after the value"),
+                    format!("unexpected `{c}` after the value"),
                 )
             }
         }
@@ -865,6 +971,7 @@ impl<'s> Parser<'s> {
                 format!("nested deeper than {} levels", self.max_depth),
             );
         }
+        let open = self.i;
         self.i += 1;
         let mark = self.scratch.len();
         loop {
@@ -873,7 +980,7 @@ impl<'s> Parser<'s> {
                 self.i += 1;
                 break;
             }
-            let v = self.value(depth)?;
+            let v = self.value(depth).map_err(|e| self.in_array(open, e))?;
             self.scratch.push(v);
             self.blank()?;
             match self.peek() {
@@ -882,14 +989,26 @@ impl<'s> Parser<'s> {
                     self.i += 1;
                     break;
                 }
-                None => return self.err(self.i, ErrorKind::Syntax, "unclosed array: expected `]`"),
-                Some(_) => {
-                    let c = self.src[self.i..].chars().next().unwrap_or('\0');
+                None => {
                     return self.err(
-                        self.i,
+                        open,
                         ErrorKind::Syntax,
-                        format!("expected `,` or `]` in the array, found {c:?}"),
+                        "this `[` is never closed (no `]` after it)",
                     );
+                }
+                Some(_) if self.unclosed(open, self.i) => {
+                    return self.err(
+                        open,
+                        ErrorKind::Syntax,
+                        "this `[` is never closed (no `]` after it)",
+                    );
+                }
+                Some(_) => {
+                    let message = format!(
+                        "expected `,` or `]` in the array, found {}",
+                        self.found_here()
+                    );
+                    return self.err(self.i, ErrorKind::Syntax, message);
                 }
             }
         }
@@ -948,7 +1067,7 @@ impl<'s> Parser<'s> {
                 return self.err(
                     open,
                     ErrorKind::Syntax,
-                    "unclosed inline table: expected `}`",
+                    "this `{` is never closed (no `}` after it)",
                 );
             }
             self.keyval(id, id, depth)?;
@@ -970,16 +1089,15 @@ impl<'s> Parser<'s> {
                     return self.err(
                         open,
                         ErrorKind::Syntax,
-                        "unclosed inline table: expected `}`",
+                        "this `{` is never closed (no `}` after it)",
                     );
                 }
                 Some(_) => {
-                    let c = self.src[self.i..].chars().next().unwrap_or('\0');
-                    return self.err(
-                        self.i,
-                        ErrorKind::Syntax,
-                        format!("expected `,` or `}}` in the inline table, found {c:?}"),
+                    let message = format!(
+                        "expected `,` or `}}` in the inline table, found {}",
+                        self.found_here()
                     );
+                    return self.err(self.i, ErrorKind::Syntax, message);
                 }
             }
         }
@@ -1374,7 +1492,7 @@ impl<'s> Parser<'s> {
         }
         let tok = &self.src[s..end];
         self.i = end;
-        let node = number(tok).map_err(|why| Error::at(self.src, s, ErrorKind::Number, why))?;
+        let node = number(tok).map_err(|why| self.not_a_number(s, tok, why))?;
         self.after_scalar()?;
         Ok(node)
     }

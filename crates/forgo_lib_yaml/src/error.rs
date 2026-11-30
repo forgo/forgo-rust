@@ -1,10 +1,8 @@
 //! [`Error`]: what went wrong, and where: in the text, at a path, in a file.
-//!
-//! The same shape as forgo_lib_toml's `Error`.
 
 use crate::path::Path;
 use std::fmt;
-use std::path::{Path as FilePath, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// `Result` with this crate's [`Error`].
@@ -15,25 +13,27 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// can't be read or written.
 ///
 /// Every error has a [kind](Error::kind) and a [message](Error::message).
-/// Errors in a document's text also have a position ([`Error::line`],
-/// [`Error::column`], [`Error::offset`]); errors about a value have its
-/// [path](Error::path); errors from files have the [file](Error::file),
-/// and an I/O error as their [source](std::error::Error::source).
+/// Errors in a document's text have a position ([`Error::line`],
+/// [`Error::column`], [`Error::offset`]). Errors about a value have its
+/// [path](Error::path), and the position where it is written. Errors from
+/// files have the [file](Error::file), and an I/O error as their
+/// [source](std::error::Error::source).
 ///
 /// ```
 /// use forgo_lib_yaml::{Document, ErrorKind};
 ///
 /// let err = Document::parse("a: 1\nb: [2\n").unwrap_err();
 /// assert_eq!(err.kind(), ErrorKind::Syntax);
-/// assert_eq!(err.line(), Some(3));
+/// assert_eq!((err.line(), err.column()), (Some(2), Some(4)));
+/// assert_eq!(err.to_string(), "this `[` is never closed (no `]` after it) at line 2, column 4");
 ///
 /// let err = err.with_file("ci.yaml");
-/// assert!(err.to_string().starts_with("ci.yaml:3:"));
+/// assert_eq!(err.to_string(), "ci.yaml:2:4: this `[` is never closed (no `]` after it)");
 ///
 /// let doc = Document::parse("replicas: three\n")?;
 /// let err = doc.get_as::<u32>("replicas").unwrap_err();
 /// assert_eq!(err.kind(), ErrorKind::Type);
-/// assert_eq!(err.to_string(), "`replicas`: expected an integer, found a string");
+/// assert_eq!(err.to_string(), "`replicas`: expected an integer, found a string at line 1, column 11");
 /// # Ok::<(), forgo_lib_yaml::Error>(())
 /// ```
 #[derive(Clone)]
@@ -183,7 +183,6 @@ impl Error {
 
     /// The same error at byte `offset` of `src`, unless it already says
     /// where it is.
-    #[cfg_attr(not(feature = "serde"), allow(dead_code))]
     pub(crate) fn or_at(self, src: &str, offset: usize) -> Error {
         if self.0.position.is_some() {
             self
@@ -247,11 +246,13 @@ impl Error {
     }
 
     /// The file, for errors from reading or editing one.
-    pub fn file(&self) -> Option<&FilePath> {
+    pub fn file(&self) -> Option<&std::path::Path> {
         self.0.file.as_deref()
     }
 }
 
+/// An I/O error, as an [`ErrorKind::Io`] error with it as its
+/// [source](std::error::Error::source).
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Error {
         let mut err = Error::new(ErrorKind::Io, e.to_string());

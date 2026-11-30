@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 pub fn docs_to_json(docs: &[Document]) -> Result<Vec<Json>, String> {
     docs.iter()
-        .map(|d| elem(d.root(), &mut HashMap::new()))
+        .map(|d| elem(d.root().elem(), &mut HashMap::new()))
         .collect()
 }
 

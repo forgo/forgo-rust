@@ -78,6 +78,9 @@ pub fn from_str<'de, T: Deserialize<'de>>(text: &'de str) -> Result<T> {
 
 /// Parse YAML text of any number of documents (a [`Stream`](crate::Stream)'s
 /// text) and deserialize each as `T`, straight from the parser's events.
+/// Documents with no content (a `---` with nothing after it, or only
+/// comments, as Helm writes) are skipped, as kubectl skips them; an
+/// explicit `null` document is a value.
 ///
 /// ```
 /// use serde::Deserialize;
@@ -100,6 +103,9 @@ pub fn from_str_all<'de, T: Deserialize<'de>>(text: &'de str) -> Result<Vec<T>> 
     let mut src = events::Source::new(text, crate::ParseOptions::default().max_depth);
     let mut out = Vec::new();
     while src.begin()? {
+        if src.skip_if_empty()? {
+            continue;
+        }
         let at = src.here();
         out.push(T::deserialize(&mut src).map_err(|e| src.locate(e, at))?);
         src.end_document()?;
@@ -141,7 +147,7 @@ pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 /// the document's file if it was read from one; [`ErrorKind::Alias`] as
 /// for [`from_str`].
 pub fn from_document<'de, T: Deserialize<'de>>(doc: &'de Document) -> Result<T> {
-    from_value(doc.value()).map_err(|e| doc.tag(e))
+    from_value(doc.root()).map_err(|e| doc.tag(e))
 }
 
 /// Deserialize one value of a document as `T`.

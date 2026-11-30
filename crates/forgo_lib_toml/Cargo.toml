@@ -34,3 +34,30 @@ rustdoc-args = ["--cfg", "docsrs"]
 [[test]]
 name = "serde"
 required-features = ["serde"]
+
+# The examples check their own results, so `cargo test` runs them.
+[[example]]
+name = "read_config"
+test = true
+harness = false
+
+[[example]]
+name = "serde_config"
+required-features = ["serde"]
+test = true
+harness = false
+
+[[example]]
+name = "bump_version"
+test = true
+harness = false
+
+[[example]]
+name = "add_dependency"
+test = true
+harness = false
+
+[[example]]
+name = "edit_lockfile"
+test = true
+harness = false

@@ -222,12 +222,12 @@ jobs:
 ";
     assert_eq!(
         err(edit_ci_matrix(alias, Change::Add("x"))),
-        ".github/workflows/ci.yaml: `jobs.t.strategy.matrix.project[0]`: expected a string, found an alias"
+        ".github/workflows/ci.yaml:8:13: `jobs.t.strategy.matrix.project[0]`: expected a string, found an alias"
     );
     let number = "jobs:\n  t:\n    strategy:\n      matrix:\n        project: [forgo, 3]\n";
     assert_eq!(
         err(edit_ci_matrix(number, Change::Add("x"))),
-        ".github/workflows/ci.yaml: `jobs.t.strategy.matrix.project[1]`: expected a string, found an integer"
+        ".github/workflows/ci.yaml:5:26: `jobs.t.strategy.matrix.project[1]`: expected a string, found an integer"
     );
 }
 
@@ -235,7 +235,10 @@ jobs:
 fn invalid_yaml_is_an_error() {
     let text = "jobs:\n  t: [unclosed\n";
     let e = err(edit_ci_matrix(text, Change::Add("x")));
-    assert!(e.starts_with(".github/workflows/ci.yaml:3:1: "), "{e}");
+    assert_eq!(
+        e,
+        ".github/workflows/ci.yaml:2:6: this `[` is never closed (no `]` after it)"
+    );
 }
 
 const RELEASE: &str = "\

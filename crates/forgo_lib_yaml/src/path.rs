@@ -1,6 +1,5 @@
 //! [`Path`]: where a value is in a document: `spec.replicas`,
-//! `jobs.build.steps[0].uses`, `jobs.*.runs-on`. The same syntax as
-//! forgo_lib_toml's paths.
+//! `jobs.build.steps[0].uses`, `jobs.*.runs-on`.
 
 use crate::error::{Error, ErrorKind};
 use std::borrow::Cow;
@@ -73,11 +72,12 @@ impl From<usize> for Seg<'_> {
 ///
 /// Keys separated by dots, with `[N]` for an index and `*` for every value
 /// of a mapping or item of a sequence: `spec.replicas`,
-/// `jobs.build.steps[0].uses`, `jobs.*.runs-on`. Keys are bare
-/// (`A-Za-z0-9_-`) or quoted, `"double"` (with TOML's escapes) or
-/// `'single'`; spaces around the dots are allowed. A key matches a string
-/// key, or a scalar key by its text (`200`, `true`). The empty path is the
-/// root. (forgo_lib_toml reads the same syntax.)
+/// `jobs.build.steps[0].uses`, `jobs.*.runs-on`. Keys are bare (letters,
+/// digits, `_` and `-`) or quoted: `"double"`, with escapes such as `\"`,
+/// `\\` and `\u00E9`, or `'single'`, as written. A key with dots, spaces or
+/// other punctuation must be quoted (`labels."app.kubernetes.io/name"`).
+/// Spaces around the dots are allowed. A key matches a string key, or a
+/// scalar key by its text (`200`, `true`). The empty path is the root.
 ///
 /// Every method that takes a path takes a string in this syntax, or keys
 /// as they are, with no syntax: `["metadata", "labels"]`, or steps
@@ -248,6 +248,25 @@ impl<'a> Path<'a> {
         self
     }
 
+    /// The last step's key, if it is a key: in a
+    /// [`select`](crate::Document::select) over the values of a mapping,
+    /// the name of each one.
+    ///
+    /// ```
+    /// let doc = forgo_lib_yaml::Document::parse("jobs:\n  test: {}\n  lint: {}\n")?;
+    /// let names: Vec<String> = doc.select("jobs.*")
+    ///     .filter_map(|(path, _)| path.last_key().map(str::to_string))
+    ///     .collect();
+    /// assert_eq!(names, ["test", "lint"]);
+    /// # Ok::<(), forgo_lib_yaml::Error>(())
+    /// ```
+    pub fn last_key(&self) -> Option<&str> {
+        match self.segs.as_slice().last()? {
+            Seg::Key(k) => Some(k),
+            _ => None,
+        }
+    }
+
     /// The path without its last step (`None` for the root).
     pub fn parent(&self) -> Option<Path<'a>> {
         let (_, rest) = self.segs.as_slice().split_last()?;
@@ -334,11 +353,11 @@ impl fmt::Display for Path<'_> {
 
 /// Anything a method can take as a path:
 ///
-/// - a string, read in the [`Path`] syntax: `"spec.replicas"`,
+/// - a string (`&str` or `String`), read in the [`Path`] syntax: `"spec.replicas"`,
 ///   `"steps[0].uses"`, `"jobs.*.runs-on"`;
 /// - keys as they are, with no syntax: `["metadata", "labels"]`, a slice
 ///   or a `Vec` of `&str` or `String` (so a key may contain dots);
-/// - an index (`0`), steps (`[Seg::key("bin"), Seg::Index(0)]`), or a
+/// - an index (`0`), steps (`[Seg::key("containers"), Seg::Index(0)]`), or a
 ///   [`Path`].
 pub trait IntoPath<'a> {
     /// The path.
@@ -358,6 +377,12 @@ impl<'a> IntoPath<'a> for &'a str {
 impl<'a> IntoPath<'a> for &'a String {
     fn into_path(self) -> Result<Path<'a>, Error> {
         Path::parse(self)
+    }
+}
+
+impl<'a> IntoPath<'a> for String {
+    fn into_path(self) -> Result<Path<'a>, Error> {
+        Path::parse(&self).map(Path::into_owned)
     }
 }
 
@@ -504,8 +529,26 @@ impl<'a> Parser<'a> {
             match self.peek() {
                 None => return Ok(Path { segs }),
                 Some(b'.') => self.at += 1,
-                Some(_) => return Err(self.fail("expected `.`, `[` or the end")),
+                Some(_) => return Err(self.unexpected("expected `.`, `[` or the end")),
             }
+        }
+    }
+
+    /// The error for an unexpected character: a key with it must be
+    /// quoted, when quotes would allow it.
+    fn unexpected(&self, what: &str) -> Error {
+        let after_space = self.text[..self.at].ends_with([' ', '\t']);
+        match self.text[self.at..].chars().next() {
+            Some(c) if !matches!(c, '.' | '[' | ']' | '*' | '"' | '\'') && !c.is_control() => {
+                if after_space {
+                    self.fail("a space can only be in a quoted key, as in `\"a b\"`")
+                } else {
+                    self.fail(&format!(
+                        "`{c}` can only be in a quoted key, as in `\"a{c}b\"`"
+                    ))
+                }
+            }
+            _ => self.fail(what),
         }
     }
 
@@ -533,11 +576,11 @@ impl<'a> Parser<'a> {
                 }
                 Ok(Cow::Borrowed(&self.text[start..self.at]))
             }
-            _ => Err(self.fail("expected a key")),
+            _ => Err(self.unexpected("expected a key")),
         }
     }
 
-    /// A `"basic"` key, decoding TOML's escapes.
+    /// A `"double-quoted"` key, decoding its escapes.
     fn basic(&mut self) -> Result<Cow<'a, str>, Error> {
         let start = self.at + 1;
         let mut i = start;
@@ -652,7 +695,7 @@ fn utf8_len(first: u8) -> usize {
     }
 }
 
-/// A key: bare when it can be, else double-quoted with TOML's escapes.
+/// A key: bare when it can be, else double-quoted, with escapes.
 fn key(out: &mut String, k: &str) {
     if !k.is_empty() && k.bytes().all(is_bare) {
         out.push_str(k);

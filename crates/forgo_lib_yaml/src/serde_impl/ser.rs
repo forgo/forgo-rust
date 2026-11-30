@@ -448,9 +448,9 @@ impl Serialize for Seq<'_> {
 }
 
 impl Serialize for Document {
-    /// The document's data, as YAML means it ([`Document::value`]).
+    /// The document's data, as YAML means it ([`Document::root`]).
     fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        self.value().serialize(s)
+        self.root().serialize(s)
     }
 }
 

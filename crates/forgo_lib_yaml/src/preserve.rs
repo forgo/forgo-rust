@@ -35,8 +35,36 @@ pub(crate) fn doc_text(doc: &Document) -> Option<String> {
     if *doc == orig {
         return Some(src.to_string());
     }
+    if orig.is_placeholder() && !doc.is_placeholder() {
+        return content_after_comments(doc, &orig, src);
+    }
     let text = splice_doc(doc, &orig, src, o.range.0)?;
     equivalent_doc(doc, &reparse(&text)?).then_some(text)
+}
+
+/// A document that had only comments (`orig`), now with content: the
+/// comment lines stay as they were, and the content goes below them.
+fn content_after_comments(doc: &Document, orig: &Document, src: &str) -> Option<String> {
+    if doc.footer_comments != orig.footer_comments
+        || doc.yaml_version.is_some()
+        || !doc.tag_handles.is_empty()
+        || doc.explicit_start
+        || doc.explicit_end
+    {
+        return None;
+    }
+    let mut body = String::new();
+    Emitter::default().emit_root(&doc.root, false, false, &mut body);
+    // Comments above it don't change what the content reads as.
+    if !equivalent(&doc.root, &reparse(&body)?.root) {
+        return None;
+    }
+    let mut text = src.to_string();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&body);
+    Some(text)
 }
 
 /// The source text of a parsed document that hasn't been changed (no
@@ -877,7 +905,7 @@ impl Splicer<'_> {
         if one_line_kind(v0) && ve > vs && line_end_after(src, ve) == end {
             let text = match self.patch_flow(v, v0) {
                 Some(t) => t,
-                None => self.em.inline_value(v, col)?,
+                None => self.padded_like(self.em.inline_value(v, col)?, v0),
             };
             out.push_str(&src[body..vs]);
             self.push_fresh(&text, out);
@@ -895,6 +923,33 @@ impl Splicer<'_> {
             return Some(());
         }
         None
+    }
+
+    /// `text`, a flow collection as the emitter writes it (`{a: 1}`), with
+    /// spaces inside its brackets if the source wrote `orig` so
+    /// (`{ a: 1 }`).
+    fn padded_like(&self, text: String, orig: &Elem) -> String {
+        let Some(o) = orig.meta.span.range().and_then(|r| self.src.get(r)) else {
+            return text;
+        };
+        let padded = |s: &str| {
+            (s.starts_with("{ ") && s.ends_with(" }")) || (s.starts_with("[ ") && s.ends_with(" ]"))
+        };
+        let b = text.as_bytes();
+        let bare = b.len() > 2
+            && matches!((b[0], b[b.len() - 1]), (b'{', b'}') | (b'[', b']'))
+            && b[1] != b' '
+            && b[b.len() - 2] != b' ';
+        if padded(o) && bare {
+            let (open, inner, close) = (
+                &text[..1],
+                &text[1..text.len() - 1],
+                &text[text.len() - 1..],
+            );
+            format!("{open} {inner} {close}")
+        } else {
+            text
+        }
     }
 
     /// The text of flow collection `orig` with the changes in `cur` made in

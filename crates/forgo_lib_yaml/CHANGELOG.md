@@ -24,15 +24,17 @@ The first release (not yet published).
   `contains`, and `select`, which gives every match of a path with
   wildcards. `get_mut` and `select_mut` hand out elements to change.
 - Views that read values as YAML means them: `Value`, `Map` and `Seq`
-  (from `Document::get`, `select` and `value`). An alias reads as the
+  (from `Document::get`, `select` and `root`), which read below
+  themselves by path and iterate in `for` loops. An alias reads as the
   node it names, and a `<<` merge key adds its mappings' entries (the
   mapping's own keys win; with a list, an earlier mapping). Reading into
   a Rust type copies at most a million nodes through aliases
   (`ErrorKind::Alias` beyond, and for an alias inside the node it
   names). Edits never go through aliases or merge keys.
-- Paths (`Path`, `Seg`, `IntoPath`): a string in forgo_lib_toml's syntax
-  (`spec.replicas`, `steps[0].uses`, `jobs.*.runs-on`), keys as they are
-  (`["metadata", "labels"]`), or steps built in code.
+- Paths (`Path`, `Seg`, `IntoPath`): a string (`spec.replicas`,
+  `steps[0].uses`, `jobs.*.runs-on`; the same syntax as forgo_lib_toml),
+  keys as they are (`["metadata", "labels"]`), or steps built in code.
+  `Path::last_key` names what a wildcard matched.
 - Editing by path that keeps a file's layout: `set` (keeping the entry's
   comments, anchor and quoting), `insert` (only where there is no value),
   `remove`, `edit_array` and `edit_string_set`; with a wildcard, every
@@ -40,27 +42,35 @@ The first release (not yet published).
   blank lines, indentation and quoting stay where nothing changed.
 - `edit_file_in_place` and `edit_stream_in_place` replace a file
   atomically (a temporary file with the file's permissions, flushed to
-  disk, renamed over it), only when it changed, and refuse an edit that
-  can't keep the file's layout. `Document::to_string_preserving` and
+  disk, renamed over it, through a symbolic link to the file it points
+  to), only when it changed, and refuse an edit that can't keep the
+  file's layout. `Document::to_string_preserving` and
   `Stream::to_string_preserving` likewise return an error rather than
   re-render.
 - One error type, `Error`, for everything: a kind, a message, and where
-  (the line and column in the text, the path of a value, the file), with
-  an I/O error as its source. `Document::read` names the file in every
-  later error.
+  (the line and column in the text; the path of a value, and where it is
+  written; the file), with an I/O error as its source. `Document::read`
+  names the file in every later error. An unclosed quote, `[` or `{`
+  says where it opens, tabs used to indent say so, common slips
+  (`key:value`, `-item`, a line indented unlike its neighbours) get a
+  hint, and a dotted key read without quotes says how to quote it.
+  Reading below a null (`key:` with nothing after it) finds nothing.
 - The tree: `Elem` (a `Node` and its `Meta`: comments, anchor, tag,
   style), `Node`, `Mapping` (entries in order, looked up by key),
   `MapKey` and `Scalar`, with accessors (`as_str`, `as_i64`, `as_u64`,
   `as_f64`, `as_bool`, `as_map`, `as_seq`, `type_name`), `From`
   conversions and builders (`with_trailing_comment`, `with_anchor`,
   `prefer_flow`...). `Node::float` writes the shortest text that reads
-  back as the same float; `Display` writes a value as flow YAML.
+  back as the same float; `Display` writes a value as flow YAML. New
+  strings that YAML 1.1 readers would read as booleans or numbers (`no`,
+  `on`, `12:30`) are quoted.
 - `syntax`: a streaming event parser with source spans; an event
   displays in the yaml-test-suite notation.
 - Every type is `Send` and `Sync` (checked at compile time).
 - serde (the optional `serde` feature, which adds only `serde_core`):
   `from_str` and `from_str_all` deserialize straight from the parser's
-  events (no tree), lending strings without escapes; `from_slice`;
+  events (no tree), lending strings without escapes; `from_str_all`
+  skips documents with no content, as kubectl does; `from_slice`;
   `from_document` and `from_value` read what is parsed, lending its
   strings. Aliases expand (at most a million nodes copied), merge keys
   apply, enums read from strings, one-key mappings or `!Variant` tags,

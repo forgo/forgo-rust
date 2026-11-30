@@ -2,7 +2,7 @@
 
 use crate::path::Path;
 use std::fmt;
-use std::path::{Path as FilePath, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// `Result` with this crate's [`Error`].
@@ -13,10 +13,11 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// file that can't be read or written.
 ///
 /// Every error has a [kind](Error::kind) and a [message](Error::message).
-/// Errors in a document's text also have a position ([`Error::line`],
-/// [`Error::column`], [`Error::offset`]); errors about a value have its
-/// [path](Error::path); errors from files have the [file](Error::file),
-/// and an I/O error as their [source](std::error::Error::source).
+/// Errors in a document's text have a position ([`Error::line`],
+/// [`Error::column`], [`Error::offset`]). Errors about a value have its
+/// [path](Error::path), and the position where it is written. Errors from
+/// files have the [file](Error::file), and an I/O error as their
+/// [source](std::error::Error::source).
 ///
 /// ```
 /// use forgo_lib_toml::{Document, ErrorKind};
@@ -24,17 +25,17 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// let err = Document::parse("a = 1\na = 2\n").unwrap_err();
 /// assert_eq!(err.kind(), ErrorKind::Duplicate);
 /// assert_eq!((err.line(), err.column()), (Some(2), Some(1)));
-/// assert_eq!(err.to_string(), "the key `a` is already defined at line 2, column 1");
+/// assert_eq!(err.to_string(), "the key `a` is defined twice (first on line 1) at line 2, column 1");
 ///
 /// let err = err.with_file("Cargo.toml");
-/// assert_eq!(err.to_string(), "Cargo.toml:2:1: the key `a` is already defined");
+/// assert_eq!(err.to_string(), "Cargo.toml:2:1: the key `a` is defined twice (first on line 1)");
 ///
 /// let doc = Document::parse("[package]\nversion = 1\n")?;
 /// let err = doc.get_as::<&str>("package.version").unwrap_err();
 /// assert_eq!(err.kind(), ErrorKind::Type);
 /// assert_eq!(err.path().map(|p| p.to_string()).as_deref(), Some("package.version"));
 /// assert_eq!(err.message(), "expected a string, found an integer");
-/// assert_eq!(err.to_string(), "`package.version`: expected a string, found an integer");
+/// assert_eq!(err.to_string(), "`package.version`: expected a string, found an integer at line 2, column 11");
 /// # Ok::<(), forgo_lib_toml::Error>(())
 /// ```
 #[derive(Clone)]
@@ -121,6 +122,15 @@ impl Error {
         kind: ErrorKind,
         message: impl Into<String>,
     ) -> Error {
+        Error::new(kind, message).or_at(src, offset)
+    }
+
+    /// The same error at byte `offset` of `src`, unless it has a position.
+    #[cold]
+    pub(crate) fn or_at(mut self, src: &str, offset: usize) -> Error {
+        if self.0.position.is_some() {
+            return self;
+        }
         let offset = offset.min(src.len());
         let before = &src.as_bytes()[..offset];
         let line = 1 + before.iter().filter(|&&b| b == b'\n').count();
@@ -129,13 +139,12 @@ impl Error {
             .rposition(|&b| b == b'\n')
             .map_or(0, |i| i + 1);
         let column = 1 + src[line_start..offset].chars().count();
-        let mut e = Error::new(kind, message);
-        e.0.position = Some(Position {
+        self.0.position = Some(Position {
             offset,
             line,
             column,
         });
-        e
+        self
     }
 
     /// An error about the value at `path`.
@@ -200,11 +209,13 @@ impl Error {
     }
 
     /// The file, for errors from reading or editing one.
-    pub fn file(&self) -> Option<&FilePath> {
+    pub fn file(&self) -> Option<&std::path::Path> {
         self.0.file.as_deref()
     }
 }
 
+/// An I/O error, as an [`ErrorKind::Io`] error with it as its
+/// [source](std::error::Error::source).
 impl From<std::io::Error> for Error {
     fn from(e: std::io::Error) -> Error {
         let mut err = Error::new(ErrorKind::Io, e.to_string());

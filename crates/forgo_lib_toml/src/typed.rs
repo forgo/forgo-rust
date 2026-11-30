@@ -13,8 +13,9 @@ use std::hash::BuildHasher;
 /// A type a value can be read as, with
 /// [`Document::get_as`](crate::Document::get_as).
 ///
-/// Implemented for strings (`&str`, borrowed from the document; `String`;
-/// `Cow<str>`), `bool`, every integer type (range-checked), `f64` and
+/// Implemented for strings (`&str`, borrowed from the document; `String`
+/// and `Cow<str>`, which also read a date-time as its RFC 3339 text, as
+/// serde does), `bool`, every integer type (range-checked), `f64` and
 /// `f32` (an integer reads as a float when it fits exactly), [`Datetime`],
 /// the views ([`Value`], [`Table`], [`Array`]), [`Item`], and `Option`,
 /// `Vec`, `BTreeMap` and `HashMap` of these. `Option<T>` reads a missing
@@ -39,7 +40,7 @@ use std::hash::BuildHasher;
 /// assert_eq!(features["default"], ["std"]);
 ///
 /// let err = doc.get_as::<u32>("package.name").unwrap_err();
-/// assert_eq!(err.to_string(), "`package.name`: expected an integer, found a string");
+/// assert_eq!(err.to_string(), "`package.name`: expected an integer, found a string at line 2, column 8");
 /// # Ok::<(), forgo_lib_toml::Error>(())
 /// ```
 pub trait FromValue<'a>: Sized {
@@ -86,15 +87,24 @@ impl<'a> FromValue<'a> for &'a str {
     }
 }
 
+/// A string, or a date-time's text (RFC 3339, as serde reads it into a
+/// `String`).
 impl<'a> FromValue<'a> for String {
     fn from_value(value: Value<'a>) -> Result<Self> {
-        <&str>::from_value(value).map(str::to_string)
+        match value {
+            Value::Datetime(d) => Ok(d.to_string()),
+            _ => <&str>::from_value(value).map(str::to_string),
+        }
     }
 }
 
+/// A string (borrowed), or a date-time's text (owned).
 impl<'a> FromValue<'a> for Cow<'a, str> {
     fn from_value(value: Value<'a>) -> Result<Self> {
-        <&str>::from_value(value).map(Cow::Borrowed)
+        match value {
+            Value::Datetime(d) => Ok(Cow::Owned(d.to_string())),
+            _ => <&str>::from_value(value).map(Cow::Borrowed),
+        }
     }
 }
 

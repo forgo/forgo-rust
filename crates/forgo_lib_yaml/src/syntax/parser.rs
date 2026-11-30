@@ -50,6 +50,92 @@ fn err(mark: Mark, msg: impl Into<String>) -> Error {
     Error::at_mark(crate::ErrorKind::Syntax, mark, msg)
 }
 
+/// `e`, a syntax error in `src`, with a hint at the slip that most often
+/// causes it, when one fits: a missing space after `:` or `-`, a line
+/// indented unlike its neighbours, `: ` in a plain value, or `'` in a
+/// single-quoted string.
+#[cold]
+fn with_hint(src: &str, e: Error) -> Error {
+    let Some(at) = e.offset().filter(|&at| at <= src.len()) else {
+        return e;
+    };
+    let msg = e.message();
+    let line_start = src[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = src[at..].find('\n').map_or(src.len(), |i| at + i);
+    let line = src[line_start..line_end].trim_end_matches('\r');
+    let prev = line_start.checked_sub(1).map(|end| {
+        let start = src[..end].rfind('\n').map_or(0, |i| i + 1);
+        src[start..end].trim_end_matches('\r')
+    });
+    fn content(l: &str) -> &str {
+        l.trim_start_matches([' ', '\t']).trim_end()
+    }
+    fn indent(l: &str) -> usize {
+        l.len() - l.trim_start_matches([' ', '\t']).len()
+    }
+    // `key:value`: a key without the space after its `:`.
+    fn glued_colon(l: &str) -> bool {
+        let c = content(l);
+        c.find(':').is_some_and(|i| {
+            i > 0
+                && c[i + 1..].starts_with(|ch: char| !ch.is_whitespace())
+                && c[..i]
+                    .chars()
+                    .all(|ch| ch.is_alphanumeric() || "_-./".contains(ch))
+        })
+    }
+    // `-item`: a sequence entry without the space after its `-`.
+    fn glued_dash(l: &str) -> bool {
+        let c = content(l);
+        c.starts_with('-') && c[1..].starts_with(char::is_alphanumeric)
+    }
+    let hint = if msg.starts_with("mapping values are not allowed here") {
+        if let Some(p) = prev.filter(|p| glued_colon(p)) {
+            Some(format!(
+                "is a space missing after the `:` in `{}`?",
+                content(p)
+            ))
+        } else if prev.is_some_and(|p| indent(line) > indent(p)) {
+            Some("is this line indented more than the one above it?".to_string())
+        } else if src[line_start..at].contains(": ") {
+            Some("a value with `: ` in it must be quoted".to_string())
+        } else {
+            None
+        }
+    } else if msg.starts_with("could not find expected `:`") && glued_colon(line) {
+        Some(format!(
+            "is a space missing after the `:` in `{}`?",
+            content(line)
+        ))
+    } else if msg.starts_with("expected a mapping key here")
+        || msg.starts_with("expected `-` for the next block sequence entry")
+    {
+        if glued_dash(line) {
+            Some(format!(
+                "is a space missing after the `-` in `{}`?",
+                content(line)
+            ))
+        } else if let Some(p) = prev.filter(|p| glued_dash(p)) {
+            Some(format!(
+                "is a space missing after the `-` in `{}`?",
+                content(p)
+            ))
+        } else {
+            Some("is this line indented like the ones above it?".to_string())
+        }
+    } else if msg.starts_with("expected white space or an indicator between nodes")
+        && src[..at].ends_with('\'')
+    {
+        Some("a `'` inside a single-quoted string is written `''`".to_string())
+    } else {
+        None
+    };
+    match hint {
+        Some(h) => Error::new(e.kind(), format!("{msg} ({h})")).at_offset_of(src, at),
+        None => e,
+    }
+}
+
 fn empty_scalar<'a>(mark: Mark) -> Ev<'a> {
     (
         Event::Scalar {
@@ -124,7 +210,7 @@ impl<'a> Parser<'a> {
             Ok(ev) => Ok(Some(ev)),
             Err(e) => {
                 self.failed = true;
-                Err(e)
+                Err(with_hint(self.scanner.src(), e))
             }
         }
     }
@@ -629,6 +715,22 @@ impl<'a> Parser<'a> {
     // Flow collections
     // ------------------------------------------------------------------
 
+    /// The error where a flow collection's next entry or end was expected,
+    /// at `at`: at the end of the input, the collection isn't closed, so
+    /// the error is where it opens.
+    fn flow_error(&self, end: bool, at: Mark, open: char, msg: &str) -> Error {
+        match self.scanner.open_flow() {
+            Some(start) if end => {
+                let close = if open == '[' { ']' } else { '}' };
+                err(
+                    start,
+                    format!("this `{open}` is never closed (no `{close}` after it)"),
+                )
+            }
+            _ => err(at, msg),
+        }
+    }
+
     fn parse_flow_sequence_entry(&mut self, first: bool) -> Res<Ev<'a>> {
         if first {
             self.skip()?; // FLOW-SEQUENCE-START
@@ -639,7 +741,13 @@ impl<'a> Parser<'a> {
                 if matches!(tok.kind, TokenKind::FlowEntry) {
                     self.skip()?;
                 } else {
-                    return Err(err(tok.start, "expected `,` or `]` in flow sequence"));
+                    let (end, at) = (matches!(tok.kind, TokenKind::StreamEnd), tok.start);
+                    return Err(self.flow_error(
+                        end,
+                        at,
+                        '[',
+                        "expected `,` or `]` in flow sequence",
+                    ));
                 }
             }
             let tok = self.peek()?;
@@ -723,7 +831,13 @@ impl<'a> Parser<'a> {
                 if matches!(tok.kind, TokenKind::FlowEntry) {
                     self.skip()?;
                 } else {
-                    return Err(err(tok.start, "expected `,` or `}` in flow mapping"));
+                    let (end, at) = (matches!(tok.kind, TokenKind::StreamEnd), tok.start);
+                    return Err(self.flow_error(
+                        end,
+                        at,
+                        '{',
+                        "expected `,` or `}` in flow mapping",
+                    ));
                 }
             }
             let tok = self.peek()?;

@@ -8,6 +8,7 @@
 
 use crate::datetime::Datetime;
 use crate::error::Error;
+use crate::path::Seg;
 use std::fmt;
 use std::sync::OnceLock;
 
@@ -511,6 +512,22 @@ impl Document {
         }
     }
 
+    /// An empty document, to fill with [`Document::set`] (the same as
+    /// parsing `""`).
+    ///
+    /// ```
+    /// use forgo_lib_toml::Document;
+    ///
+    /// let mut doc = Document::new();
+    /// doc.set("package.name", "demo")?;
+    /// doc.set("package.version", "0.1.0")?;
+    /// assert_eq!(doc.to_string(), "[package]\nname = \"demo\"\nversion = \"0.1.0\"\n");
+    /// # Ok::<(), forgo_lib_toml::Error>(())
+    /// ```
+    pub fn new() -> Document {
+        Document::parse("").expect("an empty text is a document")
+    }
+
     /// Parse TOML 1.1 text.
     ///
     /// # Errors
@@ -612,11 +629,91 @@ impl Document {
         self.file.as_deref()
     }
 
-    /// An error from this document: with its file, if it has one.
+    /// An error from this document: with where its value is written (for
+    /// an error about the value at its path), and the document's file.
     pub(crate) fn tag(&self, e: Error) -> Error {
+        self.tag_from(Node::Table(0), e)
+    }
+
+    /// [`Document::tag`], for an error whose path starts at `start` (a
+    /// table or array node).
+    pub(crate) fn tag_from(&self, start: Node, e: Error) -> Error {
+        let e = self.locate(start, e);
         match &self.file {
             Some(f) if e.file().is_none() => e.with_file(f.to_path_buf()),
             _ => e,
+        }
+    }
+
+    /// `e` (about the value at its path from `start`, a table or array
+    /// node) with where that value is written. An error that has a
+    /// position, or whose path doesn't lead to a value, is returned as it
+    /// is.
+    #[cold]
+    fn locate(&self, start: Node, e: Error) -> Error {
+        let Some(path) = e.path().filter(|_| e.offset().is_none()) else {
+            return e;
+        };
+        let src = self.src.as_bytes();
+        let mut node = start;
+        let mut at = None;
+        for seg in path.segments() {
+            node = match (seg, node) {
+                (Seg::Key(k), Node::Table(t)) => {
+                    let Some(i) = self.find_entry(&self.src, t, k.as_bytes()) else {
+                        return e;
+                    };
+                    let entry = self.entries[i as usize];
+                    // A key's text is in the source unless it had escapes.
+                    // Its value is after the `=`; a table's key, in a
+                    // header or dotted, is where the key is.
+                    at = None;
+                    if !entry.key.side {
+                        let (start, end) = (entry.key.start as usize, entry.key.end as usize);
+                        let quote = start > 0 && matches!(src[start - 1], b'"' | b'\'');
+                        let mut v = end + usize::from(quote);
+                        let blank = |v: &mut usize| {
+                            while src.get(*v).is_some_and(|b| matches!(b, b' ' | b'\t')) {
+                                *v += 1;
+                            }
+                        };
+                        blank(&mut v);
+                        at = Some(if src.get(v) == Some(&b'=') {
+                            v += 1;
+                            blank(&mut v);
+                            v
+                        } else {
+                            start - usize::from(quote)
+                        });
+                    }
+                    self.nodes[entry.node as usize]
+                }
+                (Seg::Index(n), Node::Array(a)) => {
+                    let Some(&item) = self.array_items(a).get(*n) else {
+                        return e;
+                    };
+                    let item = self.nodes[item as usize];
+                    // A string item is where its quotes are; other items,
+                    // where the array is.
+                    if let Node::String(t) = item
+                        && !t.side
+                    {
+                        let start = t.start as usize;
+                        let quotes = match src[..start] {
+                            [.., b'"', b'"', b'"'] | [.., b'\'', b'\'', b'\''] => 3,
+                            [.., b'"' | b'\''] => 1,
+                            _ => 0,
+                        };
+                        at = Some(start - quotes);
+                    }
+                    item
+                }
+                _ => return e,
+            };
+        }
+        match at {
+            Some(offset) => e.or_at(&self.src, offset),
+            None => e,
         }
     }
 
@@ -626,7 +723,8 @@ impl Document {
         Table { doc: self, id: 0 }
     }
 
-    /// The source text the document was parsed from.
+    /// The document's text, which error positions index: as parsed, with
+    /// the edits made since (what `to_string` writes).
     #[inline]
     pub fn source(&self) -> &str {
         &self.src
@@ -943,7 +1041,8 @@ impl<'a> Table<'a> {
         self.len() == 0
     }
 
-    /// The value for `key`.
+    /// The value for `key`: one key, as it is (`"my.crate"` is a key with
+    /// a dot). To read below a table by path, use [`Value::get`].
     #[inline]
     pub fn get(&self, key: &str) -> Option<Value<'a>> {
         self.doc
@@ -957,15 +1056,10 @@ impl<'a> Table<'a> {
         self.get(key).is_some()
     }
 
-    /// The keys and values, in the order they were defined.
+    /// The keys and values, in the order they were defined. (`for (key,
+    /// value) in table` does the same.)
     #[inline]
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = (&'a str, Value<'a>)> + 'a {
-        self.entries()
-    }
-
-    /// [`Table::iter`], as a type the crate can name.
-    #[inline]
-    pub(crate) fn entries(&self) -> TableIter<'a> {
+    pub fn iter(&self) -> TableIter<'a> {
         TableIter {
             doc: self.doc,
             next: self.data().first,
@@ -986,10 +1080,43 @@ impl<'a> Table<'a> {
     }
 }
 
-pub(crate) struct TableIter<'a> {
+/// The keys and values of a [`Table`], in the order they were defined:
+/// see [`Table::iter`].
+#[derive(Clone)]
+pub struct TableIter<'a> {
     doc: &'a Document,
     next: u32,
     left: usize,
+}
+
+#[cfg(feature = "serde")]
+impl<'a> TableIter<'a> {
+    /// Where the next entry's key is written in the document's text (at
+    /// its quote, if quoted); `None` at the end, or for a key with escapes.
+    pub(crate) fn key_offset(&self) -> Option<usize> {
+        let key = self.doc.entries.get(self.next as usize)?.key;
+        if key.side {
+            return None;
+        }
+        let start = key.start as usize;
+        let quoted = start > 0 && matches!(self.doc.src.as_bytes()[start - 1], b'"' | b'\'');
+        Some(start - usize::from(quoted))
+    }
+
+    /// The document's text.
+    pub(crate) fn source(&self) -> &'a str {
+        &self.doc.src
+    }
+}
+
+impl<'a> IntoIterator for Table<'a> {
+    type Item = (&'a str, Value<'a>);
+    type IntoIter = TableIter<'a>;
+
+    #[inline]
+    fn into_iter(self) -> TableIter<'a> {
+        self.iter()
+    }
 }
 
 impl<'a> Iterator for TableIter<'a> {
@@ -1030,8 +1157,8 @@ impl fmt::Debug for Table<'_> {
 /// An array in a [`Document`].
 #[derive(Clone, Copy)]
 pub struct Array<'a> {
-    doc: &'a Document,
-    id: u32,
+    pub(crate) doc: &'a Document,
+    pub(crate) id: u32,
 }
 
 impl<'a> Array<'a> {
@@ -1058,17 +1185,66 @@ impl<'a> Array<'a> {
         self.items().get(index).map(|&n| self.doc.value(n))
     }
 
-    /// The items, in order.
+    /// The items, in order. (`for item in array` does the same.)
     #[inline]
-    pub fn iter(&self) -> impl ExactSizeIterator<Item = Value<'a>> + 'a {
-        let doc = self.doc;
-        self.items().iter().map(move |&n| doc.value(n))
+    pub fn iter(&self) -> ArrayIter<'a> {
+        ArrayIter {
+            doc: self.doc,
+            items: self.items().iter(),
+        }
     }
 
     /// Whether this is an array of tables (`[[header]]`).
     #[inline]
     pub fn is_array_of_tables(&self) -> bool {
         self.doc.arrays[self.id as usize].is_tables()
+    }
+}
+
+/// The items of an [`Array`], in order: see [`Array::iter`].
+#[derive(Clone)]
+pub struct ArrayIter<'a> {
+    doc: &'a Document,
+    items: std::slice::Iter<'a, u32>,
+}
+
+impl<'a> Iterator for ArrayIter<'a> {
+    type Item = Value<'a>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Value<'a>> {
+        self.items.next().map(|&n| self.doc.value(n))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.items.size_hint()
+    }
+
+    // The slice's own loop, for `for_each` and the like.
+    #[inline]
+    fn fold<B, F: FnMut(B, Value<'a>) -> B>(self, init: B, mut f: F) -> B {
+        let doc = self.doc;
+        self.items.fold(init, move |acc, &n| f(acc, doc.value(n)))
+    }
+}
+
+impl DoubleEndedIterator for ArrayIter<'_> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.items.next_back().map(|&n| self.doc.value(n))
+    }
+}
+
+impl ExactSizeIterator for ArrayIter<'_> {}
+
+impl<'a> IntoIterator for Array<'a> {
+    type Item = Value<'a>;
+    type IntoIter = ArrayIter<'a>;
+
+    #[inline]
+    fn into_iter(self) -> ArrayIter<'a> {
+        self.iter()
     }
 }
 
@@ -1081,6 +1257,13 @@ impl PartialEq for Array<'_> {
 impl fmt::Debug for Array<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+impl Default for Document {
+    /// [`Document::new`].
+    fn default() -> Document {
+        Document::new()
     }
 }
 

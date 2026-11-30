@@ -345,6 +345,22 @@ fn errors_say_where() {
         err.to_string(),
         "invalid value: integer `300`, expected u8 at line 1, column 1"
     );
+    // A key the type doesn't know is an error about it, where it is.
+    #[derive(Debug, Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct Strict {
+        name: String,
+    }
+    let err = both_err::<Strict>(
+        "name: a
+nmae: b
+",
+    );
+    assert_eq!(
+        err.to_string(),
+        "`nmae`: unknown field `nmae`, expected `name` at line 2, column 1"
+    );
     // Text that isn't one document.
     let err = from_str::<Json>("a: 1\n---\nb: 2\n").unwrap_err();
     assert_eq!(err.kind(), ErrorKind::MultipleDocuments);
@@ -380,10 +396,25 @@ fn every_document_of_a_stream() {
             .unwrap()
             .is_empty()
     );
+    // Documents with no content are skipped (as kubectl skips them); an
+    // explicit null is a value.
     assert_eq!(
-        forgo_lib_yaml::from_str_all::<Option<u8>>("---\n---\n5\n").unwrap(),
-        [None, Some(5)]
+        forgo_lib_yaml::from_str_all::<Option<u8>>(
+            "---\n---\n5\n--- ~\n---\n# Source: x.yaml\n---\n"
+        )
+        .unwrap(),
+        [Some(5), None]
     );
+    #[derive(Debug, Deserialize)]
+    #[allow(dead_code)]
+    struct Kind {
+        kind: String,
+    }
+    let all: Vec<Kind> = forgo_lib_yaml::from_str_all(
+        "---\n# Source: a.yaml\nkind: Service\n---\n# Source: b.yaml\n---\nkind: Deployment\n---\n",
+    )
+    .unwrap();
+    assert_eq!(all.len(), 2);
 }
 
 #[test]

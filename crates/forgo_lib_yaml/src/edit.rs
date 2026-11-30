@@ -103,8 +103,9 @@ impl Document {
         r.map_err(|e| self.tag(e))
     }
 
-    /// Remove the value at `path`: its mapping entry (with the comments
-    /// above it) or its sequence item. Returns whether it was there.
+    /// Remove the value at `path`: its mapping entry or sequence item, with
+    /// its comments (above it, and on its line). Returns whether it was
+    /// there.
     ///
     /// ```
     /// use forgo_lib_yaml::Document;
@@ -138,7 +139,8 @@ impl Document {
     ///
     /// When the sequence is missing (or null) and `f` adds items, it is
     /// made as by [`Document::set`]. With a wildcard, `f` is called for each
-    /// match.
+    /// match, so it is an `FnMut`: build new items inside it, or clone
+    /// them.
     ///
     /// ```
     /// use forgo_lib_yaml::{Document, Elem};
@@ -520,12 +522,16 @@ fn as_sequence<'a>(e: &'a mut Elem, at: &[Seg<'_>], index: usize) -> Result<&'a 
 /// Read a file holding one YAML document, let `f` edit it, and write it
 /// back if it changed. Returns whether the file changed.
 ///
-/// The edit must keep the file's layout: only the edited entries are
-/// rewritten, and an edit that can't keep the rest as it was fails
-/// ([`ErrorKind::Unsupported`]) instead of rewriting the file. The file is
+/// `f` can end with an edit (`|doc| doc.set(...)`): what its `Ok` holds is
+/// dropped. The edit must keep the file's layout: only the edited entries
+/// are rewritten, and an edit that can't keep the rest as it was fails
+/// ([`ErrorKind::Unsupported`]) instead of rewriting the file
+/// ([`Document::reformat`] asks for a rewrite, so it is one). The file is
 /// replaced atomically (a temporary file next to it, with its permissions,
-/// flushed to disk and renamed over it), and written as UTF-8. A failed
-/// edit, or one that changes nothing, leaves it untouched.
+/// flushed to disk and renamed over it), and written as UTF-8. A symbolic
+/// link is followed: the file it points to is replaced, and the link
+/// stays. A failed edit, or one that changes nothing, leaves the file
+/// untouched.
 ///
 /// ```no_run
 /// use forgo_lib_yaml::edit_file_in_place;
@@ -542,9 +548,9 @@ fn as_sequence<'a>(e: &'a mut Elem, at: &[Seg<'_>], index: usize) -> Result<&'a 
 /// [`ErrorKind::MultipleDocuments`] for a file with several documents (use
 /// [`edit_stream_in_place`]), a parse error, `f`'s error, or
 /// [`ErrorKind::Unsupported`]; each with the file ([`Error::file`]).
-pub fn edit_file_in_place(
-    path: impl AsRef<FilePath>,
-    f: impl FnOnce(&mut Document) -> Result<()>,
+pub fn edit_file_in_place<T>(
+    path: impl AsRef<std::path::Path>,
+    f: impl FnOnce(&mut Document) -> Result<T>,
 ) -> Result<bool> {
     let path = path.as_ref();
     let mut doc = Document::read(path)?;
@@ -576,9 +582,9 @@ pub fn edit_file_in_place(
 /// # Errors
 ///
 /// As [`edit_file_in_place`], without [`ErrorKind::MultipleDocuments`].
-pub fn edit_stream_in_place(
-    path: impl AsRef<FilePath>,
-    f: impl FnOnce(&mut Stream) -> Result<()>,
+pub fn edit_stream_in_place<T>(
+    path: impl AsRef<std::path::Path>,
+    f: impl FnOnce(&mut Stream) -> Result<T>,
 ) -> Result<bool> {
     let path = path.as_ref();
     let mut stream = Stream::read(path)?;
@@ -596,11 +602,14 @@ pub fn edit_stream_in_place(
 
 /// Write `bytes` over `path` atomically: to a temporary file in the same
 /// directory (with `path`'s permissions), flushed to disk, then renamed
-/// over `path`, and the directory flushed where that's possible.
+/// over `path`, and the directory flushed where that's possible. A
+/// symbolic link is followed: the file it points to is replaced, and the
+/// link stays.
 fn write_atomically(path: &FilePath, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::sync::atomic::{AtomicUsize, Ordering};
     static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let path = &std::fs::canonicalize(path)?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

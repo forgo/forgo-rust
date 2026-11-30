@@ -4,7 +4,6 @@
 
 use crate::ast::{Document, Elem, MapKey, Mapping, Node};
 use crate::error::{Error, ErrorKind, Result};
-use crate::path::IntoPath;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::OnceLock;
@@ -119,19 +118,25 @@ fn follow<'a>(mut e: &'a Elem, steps: &[Step]) -> Option<&'a Elem> {
 }
 
 impl Document {
-    /// The document's root as a [`Value`]: aliases resolved, merge keys
-    /// applied.
+    /// The document's root, to read: a [`Value`], with aliases resolved
+    /// and merge keys applied. [`Value::elem`] is the element as written,
+    /// with its comments, style and span; [`Document::root_mut`] changes
+    /// it.
     ///
     /// ```
     /// use forgo_lib_yaml::Document;
     ///
-    /// let doc = Document::parse("- a\n- b\n")?;
-    /// let items: Vec<&str> = doc.value().as_seq().unwrap().iter().filter_map(|v| v.as_str()).collect();
-    /// assert_eq!(items, ["a", "b"]);
+    /// let doc = Document::parse("# Jobs\ntest: {runs-on: ubuntu-latest}\nlint: {runs-on: macos-latest}\n")?;
+    /// for (name, job) in doc.root().as_map().unwrap() {
+    ///     println!("{name}: {}", job.get("runs-on").unwrap());
+    /// }
+    /// // The comment above `test` is on its element, as written.
+    /// let test = doc.root().get("test").unwrap();
+    /// assert_eq!(test.elem().meta().leading_comments(), ["Jobs"]);
     /// # Ok::<(), forgo_lib_yaml::Error>(())
     /// ```
     #[inline]
-    pub fn value(&self) -> Value<'_> {
+    pub fn root(&self) -> Value<'_> {
         Value::new(self, &self.root)
     }
 
@@ -166,9 +171,12 @@ impl Document {
 /// mappings they name. What [`Document::get`] and [`Document::select`]
 /// give.
 ///
-/// The scalar accessors are those of [`Elem`] and of forgo_lib_toml's
-/// `Value`; [`Value::as_map`] and [`Value::as_seq`] give the collections.
-/// [`Value::elem`] is the element itself, with its comments and style.
+/// The scalar accessors are those of [`Elem`] (`as_str` is a string's
+/// text, and `None` for a number or boolean; [`Value::get_as`] with
+/// `&str` reads any scalar's text). [`Value::as_map`] and
+/// [`Value::as_seq`] give the collections, and [`Value::get`] reads below
+/// by path. [`Value::elem`] is the element itself, with its comments and
+/// style.
 ///
 /// ```
 /// use forgo_lib_yaml::Document;
@@ -203,7 +211,6 @@ impl<'a> Value<'a> {
         }
     }
 
-    #[cfg_attr(not(feature = "serde"), allow(dead_code))]
     #[inline]
     pub(crate) fn doc(&self) -> &'a Document {
         self.doc
@@ -293,22 +300,6 @@ impl<'a> Value<'a> {
     pub fn type_name(&self) -> &'static str {
         self.elem.node.type_name()
     }
-
-    /// The value at `path` from here, as [`Document::get`] finds it.
-    ///
-    /// ```
-    /// use forgo_lib_yaml::Document;
-    ///
-    /// let doc = Document::parse("jobs:\n  test:\n    steps: [{run: make}]\n")?;
-    /// let test = doc.get("jobs.test").unwrap();
-    /// assert_eq!(test.get("steps[0].run").and_then(|v| v.as_str()), Some("make"));
-    /// # Ok::<(), forgo_lib_yaml::Error>(())
-    /// ```
-    #[inline]
-    pub fn get<'p>(&self, path: impl IntoPath<'p>) -> Option<Value<'a>> {
-        let path = path.into_path().ok()?;
-        crate::read::walk(*self, path.segments()).ok().flatten()
-    }
 }
 
 impl fmt::Display for Value<'_> {
@@ -376,8 +367,10 @@ impl<'a> Map<'a> {
         merge_of(self.doc, self.map, self.depth)
     }
 
-    /// The value of `key`: the mapping's own entry (the last, if the key
-    /// repeats), else the first merged mapping's that has it.
+    /// The value of `key`: one key, as it is (`"app.kubernetes.io/name"`
+    /// is a key with dots). The mapping's own entry (the last, if the key
+    /// repeats), else the first merged mapping's that has it. To read
+    /// below a value by path, use [`Value::get`].
     #[inline]
     pub fn get(&self, key: &str) -> Option<Value<'a>> {
         get_in(self.doc, self.map, key, self.depth, &mut None)
@@ -621,11 +614,13 @@ impl<'a> Seq<'a> {
         self.items.get(index).map(|e| Value::new(self.doc, e))
     }
 
-    /// The items, in order.
+    /// The items, in order. (`for item in seq` does the same.)
     #[inline]
-    pub fn iter(&self) -> impl DoubleEndedIterator<Item = Value<'a>> + ExactSizeIterator + 'a {
-        let doc = self.doc;
-        self.items.iter().map(move |e| Value::new(doc, e))
+    pub fn iter(&self) -> SeqIter<'a> {
+        SeqIter {
+            items: self.items.iter(),
+            doc: self.doc,
+        }
     }
 
     /// How many items.
@@ -644,6 +639,54 @@ impl<'a> Seq<'a> {
     #[inline]
     pub fn items(&self) -> &'a [Elem] {
         self.items
+    }
+}
+
+/// The items of a [`Seq`], in order: see [`Seq::iter`].
+#[derive(Clone)]
+pub struct SeqIter<'a> {
+    items: std::slice::Iter<'a, Elem>,
+    doc: &'a Document,
+}
+
+impl<'a> Iterator for SeqIter<'a> {
+    type Item = Value<'a>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Value<'a>> {
+        self.items.next().map(|e| Value::new(self.doc, e))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.items.size_hint()
+    }
+
+    // The slice's own loop, for `for_each` and the like.
+    #[inline]
+    fn fold<B, F: FnMut(B, Value<'a>) -> B>(self, init: B, mut f: F) -> B {
+        let doc = self.doc;
+        self.items
+            .fold(init, move |acc, e| f(acc, Value::new(doc, e)))
+    }
+}
+
+impl DoubleEndedIterator for SeqIter<'_> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.items.next_back().map(|e| Value::new(self.doc, e))
+    }
+}
+
+impl ExactSizeIterator for SeqIter<'_> {}
+
+impl<'a> IntoIterator for Seq<'a> {
+    type Item = Value<'a>;
+    type IntoIter = SeqIter<'a>;
+
+    #[inline]
+    fn into_iter(self) -> SeqIter<'a> {
+        self.iter()
     }
 }
 
@@ -714,7 +757,7 @@ mod tests {
     #[test]
     fn aliases_name_the_latest_anchor_before_them() {
         let doc = Document::parse("a: &x 1\nb: *x\nc: &x 2\nd: *x\n").unwrap();
-        let v = doc.value();
+        let v = doc.root();
         assert_eq!(v.get("b").and_then(|v| v.as_i64()), Some(1));
         assert_eq!(v.get("d").and_then(|v| v.as_i64()), Some(2));
     }

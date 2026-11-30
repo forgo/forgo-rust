@@ -208,7 +208,7 @@ impl Run<'_> {
 
 /// Give the scalar at `path` a new value: only its text may change.
 fn replace(run: &mut Run, text: &str, d: usize, path: Vec<Step>) {
-    let v = get(run.docs[d].root(), &path);
+    let v = get(run.docs[d].root().elem(), &path);
     let (Node::Scalar(_), Some(r)) = (&v.node(), range(v)) else {
         return;
     };
@@ -244,7 +244,7 @@ fn edit_all(name: &str, text: &str) -> (usize, Vec<String>) {
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
     for d in 0..run.docs.len() {
         // A flow root (a JSON-style document): its scalars, at any depth.
-        let root = run.docs[d].root();
+        let root = run.docs[d].root().elem();
         if !block(root) && !matches!(root.node(), Node::Scalar(_)) {
             let mut targets = Vec::new();
             scalar_paths(root, &mut Vec::new(), &mut targets);
@@ -253,9 +253,9 @@ fn edit_all(name: &str, text: &str) -> (usize, Vec<String>) {
             }
         }
         let mut paths = Vec::new();
-        collections(run.docs[d].root(), &mut Vec::new(), &mut paths);
+        collections(run.docs[d].root().elem(), &mut Vec::new(), &mut paths);
         for cpath in paths {
-            let c = get(run.docs[d].root(), &cpath).clone();
+            let c = get(run.docs[d].root().elem(), &cpath).clone();
             let kids = children(&c);
             let step = |i: usize| match c.node() {
                 Node::Map(_) => Step::Value(i),
@@ -456,11 +456,11 @@ fn emptying_a_nested_collection_keeps_the_layout() {
         };
         for d in 0..docs.len() {
             let mut paths = Vec::new();
-            collections(docs[d].root(), &mut Vec::new(), &mut paths);
+            collections(docs[d].root().elem(), &mut Vec::new(), &mut paths);
             for path in paths.into_iter().filter(|p| !p.is_empty()) {
                 // Keep-chomped block scalars own the lines after them, and
                 // an anchor can't go while aliases may still refer to it.
-                let c = get(docs[d].root(), &path);
+                let c = get(docs[d].root().elem(), &path);
                 if ends_with_keep(c) || has_anchor(c) {
                     continue;
                 }
@@ -650,7 +650,7 @@ fn edit_file_in_place_refuses_a_stream_and_leaves_files_alone_on_errors() {
     assert_eq!(
         err.to_string(),
         format!(
-            "{}: `ports`: expected a mapping (for the key `http`), found a sequence",
+            "{}:2:8: `ports`: expected a mapping (for the key `http`), found a sequence",
             path.display()
         )
     );
@@ -669,6 +669,107 @@ fn edit_file_in_place_refuses_a_stream_and_leaves_files_alone_on_errors() {
         .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
+}
+
+#[test]
+fn flow_collections_keep_their_padding_when_they_grow() {
+    let mut doc =
+        Document::parse("lint: { runs-on: x, timeout: 5 }   # quick\nargs: [ a, b ]\ntight: [a]\n")
+            .unwrap();
+    doc.set("lint.env", "prod").unwrap();
+    doc.edit_array("args", |a| a.push("c".into())).unwrap();
+    doc.edit_array("tight", |a| a.push("b".into())).unwrap();
+    assert_eq!(
+        doc.to_string_preserving().unwrap(),
+        "lint: { runs-on: x, timeout: 5, env: prod }   # quick\nargs: [ a, b, c ]\ntight: [a, b]\n"
+    );
+}
+
+#[test]
+fn a_file_of_comments_keeps_them_above_new_content() {
+    let mut doc =
+        Document::parse("# Settings for the service\n\n# Keep this file sorted.\n").unwrap();
+    assert!(doc.is_placeholder());
+    doc.set("service.name", "web").unwrap();
+    let want = "# Settings for the service\n\n# Keep this file sorted.\nservice:\n  name: web\n";
+    assert_eq!(doc.to_string_preserving().unwrap(), want);
+    assert_eq!(doc.to_string(), want);
+    // In a file too.
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("comments_only.yaml");
+    std::fs::write(&path, "# Settings\n").unwrap();
+    assert!(forgo_lib_yaml::edit_file_in_place(&path, |doc| doc.set("a", 1)).unwrap());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "# Settings\na: 1\n"
+    );
+}
+
+#[test]
+fn new_strings_stay_strings_for_yaml_1_1_readers() {
+    // YAML 1.1 readers (PyYAML, kubectl's parser) read `no`, `on` or
+    // `12:30` written plain as a boolean or a number: new strings like
+    // these are quoted.
+    let mut doc =
+        Document::parse("env:\n  - name: DEBUG\n    value: yes   # as written\n").unwrap();
+    doc.set("env[0].value", "no").unwrap();
+    doc.edit_array("env", |env| {
+        let var: forgo_lib_yaml::Mapping =
+            [("name", "AT"), ("value", "12:30")].into_iter().collect();
+        env.push(var.into());
+    })
+    .unwrap();
+    assert_eq!(
+        doc.to_string(),
+        "env:\n  - name: DEBUG\n    value: \"no\"   # as written\n  - name: AT\n    value: \"12:30\"\n"
+    );
+    // What was written plain stays plain, even when the document is
+    // written again in the emitter's layout.
+    let mut doc = Document::parse("become: yes\nlist: [on,  off]\n").unwrap();
+    doc.reformat();
+    assert_eq!(doc.to_string(), "become: yes\nlist: [on, off]\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn edit_file_in_place_follows_a_symbolic_link() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("symlink");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("real")).unwrap();
+    let target = dir.join("real/deploy.yaml");
+    let link = dir.join("deploy.yaml");
+    std::fs::write(
+        &target,
+        "replicas: 1   # scaled by CI
+---
+kind: Service
+",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink("real/deploy.yaml", &link).unwrap();
+    let wrote =
+        forgo_lib_yaml::edit_stream_in_place(&link, |stream| stream[0].set("replicas", 3)).unwrap();
+    assert!(wrote);
+    // The file it points to is edited, and the link stays a link.
+    assert_eq!(
+        std::fs::read_to_string(&target).unwrap(),
+        "replicas: 3   # scaled by CI\n---\nkind: Service\n"
+    );
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    std::fs::write(&target, "a: 1\n").unwrap();
+    assert!(forgo_lib_yaml::edit_file_in_place(&link, |doc| doc.set("a", 2)).unwrap());
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "a: 2\n");
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[cfg(unix)]

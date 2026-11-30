@@ -40,13 +40,14 @@ fn main() -> Result<(), forgo_lib_yaml::Error> {
     assert_eq!(tier, Some("backend"));
     assert!(doc.contains("labels.team"));
 
-    // A wrong type is an error that says where and what.
+    // A wrong type is an error that says which value, what's wrong, and
+    // where the value is written.
     let err = doc.get_as::<u32>("name").unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Type);
-    println!("error: {err}");
+    println!("rejected: {err}");
     assert_eq!(
         err.to_string(),
-        "`name`: expected an integer, found a string"
+        "`name`: expected an integer, found a string at line 2, column 7"
     );
 
     // Edit by path. Each edit changes only its own entry: the comments,

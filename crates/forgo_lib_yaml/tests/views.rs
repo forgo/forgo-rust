@@ -187,7 +187,7 @@ fn edits_never_go_through_aliases_or_merges() {
     assert_eq!(err.kind(), ErrorKind::Type);
     assert_eq!(
         err.to_string(),
-        "`services.worker.logging`: expected a mapping (for the key `driver`), found an alias"
+        "`services.worker.logging`: expected a mapping (for the key `driver`), found an alias at line 16, column 14"
     );
     assert!(d.get_mut("services.worker.logging.driver").is_none());
     // A merged key: `set` adds the mapping's own entry, which wins.
@@ -240,13 +240,13 @@ fn values_maps_and_seqs_read_like_the_tree() {
         "{<<: [*defaults, *limits], image: app:1.1, ports: [80]}"
     );
     assert!(web.span().is_some());
-    let root = d.value();
+    let root = d.root();
     assert_eq!(root.as_map().map(|m| m.len()), Some(3));
     let map: Map<'_> = d.get_as("services").unwrap();
     assert!(map.contains_key("web") && !map.contains_key("db"));
     let err = d.get_as::<Seq<'_>>("services").unwrap_err();
     assert_eq!(
         err.to_string(),
-        "`services`: expected a sequence, found a mapping"
+        "`services`: expected a sequence, found a mapping at line 10, column 3"
     );
 }

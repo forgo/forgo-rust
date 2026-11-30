@@ -1,21 +1,52 @@
-//! TOML 1.1 and 1.0 for Rust.
-//!
-//! - [`Document`]: parse TOML into a document you can read through
-//!   [`Table`], [`Array`] and [`Value`] views, and edit in place: each
-//!   edit changes only the text it must, and is checked.
-//! - [`Item`]: build TOML in code and encode it.
+//! TOML 1.1 and 1.0 for Rust: read documents by path, edit them in place
+//! keeping their layout, build TOML in code, and, with the `serde` feature,
+//! read it into your own types.
 //!
 //! ```
 //! use forgo_lib_toml::Document;
 //!
-//! let doc = Document::parse("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n")?;
-//! assert_eq!(doc.get(["package", "version"]).unwrap().as_str(), Some("0.1.0"));
+//! let mut doc = Document::parse("[package]\nname = \"demo\"\nversion = \"0.1.0\" # bumped by CI\n")?;
+//! let name: &str = doc.get_as("package.name")?;
+//! assert_eq!(name, "demo");
+//! doc.set("package.version", "0.2.0")?;
+//! assert_eq!(doc.to_string(), "[package]\nname = \"demo\"\nversion = \"0.2.0\" # bumped by CI\n");
 //! # Ok::<(), forgo_lib_toml::Error>(())
 //! ```
 //!
-//! No dependencies, no `unsafe`. Passes all of toml-test, TOML's official
-//! suite, for both versions. Compliance details and comparisons with other
-//! crates are in the
+//! # Where to start
+//!
+//! | To | Use |
+//! |---|---|
+//! | parse text, or a file | [`Document::parse`], [`Document::read`] |
+//! | read a value by path, as a Rust type | [`Document::get`], [`Document::get_as`] |
+//! | find every match of a path | [`Document::select`] |
+//! | look at what you read | [`Value`], [`Table`], [`Array`] |
+//! | edit | [`Document::set`], [`Document::insert`], [`Document::remove`], [`Document::edit_array`] |
+//! | edit a file on disk | [`edit_file_in_place`] |
+//! | build TOML in code | [`Item`] |
+#![cfg_attr(
+    feature = "serde",
+    doc = "| read into your own types, and back | [`from_str`], [`from_document`], [`to_string`] |"
+)]
+#![cfg_attr(
+    not(feature = "serde"),
+    doc = "| read into your own types, and back | `from_str`, `from_document`, `to_string` (feature `serde`) |"
+)]
+//! | handle errors | [`Error`], [`ErrorKind`] |
+//!
+//! A path is a string in TOML's key syntax (`package.version`,
+//! `bin[0].name`, `target.*.dependencies`), keys as they are
+//! (`["package", "version"]`), or a [`Path`].
+//!
+//! # Features
+//!
+//! | Feature | Default | Adds |
+//! |---|---|---|
+//! | `serde` | off | `from_str`, `from_slice`, `from_document`, `from_value`, `to_string` and `to_item`; `Serialize` and `Deserialize` for documents, values, items and date-times |
+//!
+//! No other dependencies, no `unsafe`. Passes all of toml-test, TOML's
+//! official suite, for both versions. Examples, compliance details and
+//! comparisons with other crates are in the
 //! [README](https://github.com/forgo/forgo-rust/tree/HEAD/crates/forgo_lib_toml#readme).
 
 #![forbid(unsafe_code)]
@@ -40,7 +71,7 @@ mod serde_impl;
 mod typed;
 
 pub use datetime::{Date, Datetime, Offset, Time};
-pub use doc::{Array, Document, ParseOptions, Table, TomlVersion, Value};
+pub use doc::{Array, ArrayIter, Document, ParseOptions, Table, TableIter, TomlVersion, Value};
 pub use edit::edit_file_in_place;
 pub use error::{Error, ErrorKind, Result};
 pub use item::Item;
@@ -58,6 +89,8 @@ const _: () = {
     send_sync::<Value<'static>>();
     send_sync::<Table<'static>>();
     send_sync::<Array<'static>>();
+    send_sync::<TableIter<'static>>();
+    send_sync::<ArrayIter<'static>>();
     send_sync::<Item>();
     send_sync::<Error>();
     send_sync::<Path<'static>>();

@@ -17,6 +17,34 @@ into your types. No required dependencies (serde is optional), no
 - **Errors say what and where:** a kind, a message, and a line and
   column, or the path of the value.
 
+## Install
+
+```sh
+cargo add forgo_lib_yaml                    # documents, paths, editing
+cargo add forgo_lib_yaml --features serde   # and Rust types through serde
+```
+
+## Quick start
+
+```rust
+use forgo_lib_yaml::Document;
+
+// Read a value.
+let doc = Document::parse("spec:\n  replicas: 3\n")?;
+let replicas: u32 = doc.get_as("spec.replicas")?;
+assert_eq!(replicas, 3);
+
+// Edit and write: only the edited text changes.
+let mut doc = Document::parse("image: app:1.0   # pinned by CD\n")?;
+doc.set("image", "app:1.1")?;
+assert_eq!(doc.to_string(), "image: app:1.1   # pinned by CD\n");
+# Ok::<(), forgo_lib_yaml::Error>(())
+```
+
+With `serde`, `forgo_lib_yaml::from_str::<YourType>(text)` reads straight
+into your types, and `edit_file_in_place(path, |doc| ...)` edits a file
+on disk ([Edit](#edit), [serde](#serde)).
+
 ## Read
 
 ```rust
@@ -46,12 +74,18 @@ assert_eq!(doc.get_as::<&str>("version")?, "1.10");
 # Ok::<(), forgo_lib_yaml::Error>(())
 ```
 
-- A path is a string (`spec.replicas`, `steps[0].uses`, `jobs.*.runs-on`,
-  `env."my.key"`), keys as they are with no syntax (`["metadata",
-  "labels"]`), or a `Path` built in code. The syntax is
-  forgo_lib_toml's.
+- A path is a string (`spec.replicas`, `steps[0].uses`, `jobs.*.runs-on`),
+  keys as they are with no syntax (`["metadata", "labels"]`), or a
+  [`Path`] built in code. A key with dots, spaces or other punctuation is
+  quoted: `metadata.labels."app.kubernetes.io/name"`.
+- `get` on a document or a value takes a path; a `Map`'s `get` takes one
+  key, as a map does (`labels.get("app.kubernetes.io/name")`).
 - `*` matches every value of a mapping or item of a sequence;
   `select` gives every match with its path.
+- `as_str` is a string's text, and `None` for anything else, `1.10`
+  included. `get_as::<&str>` (or `String`) reads any scalar but a null as
+  its text, and `get_as::<Vec<String>>` a list of them: `[3.9, 3.10]`
+  gives `["3.9", "3.10"]`.
 - Plain scalars are typed by the YAML 1.2 core schema (`0x1F` is an
   integer, `True` a boolean, `~` a null). Quoted and block scalars are
   always strings, and tags such as `!!str` override.
@@ -85,65 +119,35 @@ assert_eq!(keys, ["restart", "image"]);
 # Ok::<(), forgo_lib_yaml::Error>(())
 ```
 
-## Edit
+Mappings and sequences iterate in order. `doc.root()` is the document's
+root as a value; `root().elem()` is the tree as written, with comments,
+styles and spans. A `Value` isn't an enum, since it resolves aliases: its
+`as_*` accessors and `type_name` say what it is, and `node()` gives the
+`Node` enum to `match` on.
 
 ```rust
-use forgo_lib_yaml::{Document, Elem};
+use forgo_lib_yaml::Document;
 
-let mut doc = Document::parse("\
-image: nginx:1.27    # pinned
-replicas: 2
-
-env:
-  - MODE=production
+let doc = Document::parse("\
+jobs:
+  test: {runs-on: ubuntu-latest}
+  lint: {runs-on: macos-latest, timeout-minutes: 5}
 ")?;
-
-doc.set("image", "nginx:1.28")?;
-doc.edit_array("env", |env| env.push(Elem::from("LOG=info")))?;
-doc.set("resources.limits.memory", "512Mi")?;
-
-// Only the changed value and the new lines differ from the input.
-assert_eq!(doc.to_string(), "\
-image: nginx:1.28    # pinned
-replicas: 2
-
-env:
-  - MODE=production
-  - LOG=info
-resources:
-  limits:
-    memory: 512Mi
-");
+for (name, job) in doc.get("jobs").and_then(|v| v.as_map()).unwrap() {
+    let runner: &str = job.get_as("runs-on")?;
+    let timeout: Option<u32> = job.get_as("timeout-minutes")?;
+    println!("{name}: {runner}, {} minutes", timeout.unwrap_or(360));
+}
+// With a wildcard, each match comes with its path.
+let jobs: Vec<String> = doc
+    .select("jobs.*")
+    .filter_map(|(path, _)| path.last_key().map(str::to_string))
+    .collect();
+assert_eq!(jobs, ["test", "lint"]);
 # Ok::<(), forgo_lib_yaml::Error>(())
 ```
 
-- `set` replaces a value (keeping its comments, anchor and quoting) or
-  adds it, making the mappings on the way; `insert` only adds;
-  `remove` takes an entry out with the comments above it.
-- `edit_array` changes a sequence as a list; `edit_string_set` keeps one
-  sorted and without duplicates.
-- With a wildcard, an edit changes every match, or none if one fails:
-  `doc.set("jobs.*.runs-on", "ubuntu-24.04")`.
-- `get_mut` and `select_mut` hand out the elements to change in place.
-- A failed edit changes nothing.
-- Edits never go through an alias (that would change every place using
-  it) or a merge key: `set` on a merged key adds the mapping's own entry.
-
-`edit_file_in_place` reads a file, runs your edits and writes it back
-only if it changed: atomically (a temporary file renamed over it), with
-its permissions. It refuses an edit that can't keep the file's layout
-rather than reformat the file.
-
-```rust,no_run
-use forgo_lib_yaml::edit_file_in_place;
-
-edit_file_in_place(".github/workflows/ci.yaml", |doc| {
-    doc.set("jobs.*.runs-on", "ubuntu-24.04")
-})?;
-# Ok::<(), forgo_lib_yaml::Error>(())
-```
-
-## Streams
+### Streams
 
 A file of several documents (separated by `---`) is a `Stream`.
 `Document::parse` refuses one, so a multi-document file is never read,
@@ -154,7 +158,7 @@ use forgo_lib_yaml::Stream;
 
 let mut stream = Stream::parse("kind: Deployment\nreplicas: 2\n---\nkind: Service\n")?;
 for doc in stream.iter_mut() {
-    if doc.get_as::<&str>("kind")? == "Deployment" {
+    if doc.get("kind").and_then(|v| v.as_str()) == Some("Deployment") {
         doc.set("replicas", 3)?;
     }
 }
@@ -163,14 +167,128 @@ assert_eq!(stream.to_string(), "kind: Deployment\nreplicas: 3\n---\nkind: Servic
 ```
 
 Documents that don't change are written back byte for byte.
-`edit_stream_in_place` edits a multi-document file in place.
+`edit_stream_in_place` edits a multi-document file in place. A document
+with no content (a `---` with nothing after it, or only comments, as Helm
+writes) is a null, and reads below it find nothing; `from_str_all` skips
+such documents.
 
-A large stream parses on several threads with
-`Stream::parse_with(text, &ParseOptions::default().with_threads(0))` (0:
-every core). The text is cut before document markers (`---` lines can't
-be inside a node), the pieces are parsed at once, and the result is the
-same as on one thread, errors included: about three times as fast on
-eight cores for a Kubernetes manifest of 800 documents.
+### Events
+
+`syntax::events` parses without building a tree, with the source span of
+each event. Values borrow from the input unless escapes or folding change
+them.
+
+```rust
+use forgo_lib_yaml::syntax::{events, Event};
+
+let mut scalars = Vec::new();
+for item in events("a: [1, 'two']\n") {
+    let (event, span) = item?;
+    if let Event::Scalar { value, .. } = event {
+        scalars.push((value.into_owned(), span.start.col));
+    }
+}
+assert_eq!(scalars, [("a".to_string(), 0), ("1".into(), 4), ("two".into(), 7)]);
+# Ok::<(), forgo_lib_yaml::Error>(())
+```
+
+`Events::comments` gives the comments. An event displays in the
+yaml-test-suite notation (`=VAL :a`); in this repository, `cargo run -p
+forgo_lib_yaml --example events -- file.yaml` prints a file's events that
+way.
+
+## Edit
+
+```rust
+use forgo_lib_yaml::{Document, Mapping};
+
+let mut doc = Document::parse("\
+image: nginx:1.27    # pinned
+replicas: 2
+
+env:
+  - name: MODE
+    value: production
+")?;
+
+doc.set("image", "nginx:1.28")?;
+doc.edit_array("env", |env| {
+    env.push(Mapping::from_iter([("name", "LOG"), ("value", "info")]).into());
+})?;
+doc.set("resources.limits.memory", "512Mi")?;
+
+// Only the changed value and the new lines differ from the input.
+assert_eq!(doc.to_string(), "\
+image: nginx:1.28    # pinned
+replicas: 2
+
+env:
+  - name: MODE
+    value: production
+  - name: LOG
+    value: info
+resources:
+  limits:
+    memory: 512Mi
+");
+# Ok::<(), forgo_lib_yaml::Error>(())
+```
+
+- `set` replaces a value (keeping its comments, anchor and quoting) or
+  adds it, making the mappings on the way; `insert` only adds;
+  `remove` takes an entry out with its comments (above it, and on its
+  line).
+- `edit_array` changes a sequence as a list; `edit_string_set` keeps one
+  sorted and without duplicates.
+- With a wildcard, an edit changes every match, or none if one fails:
+  `doc.set("jobs.*.runs-on", "ubuntu-24.04")`.
+- `get_mut` and `select_mut` hand out the elements to change in place.
+- To change only some matches, read first, then edit: collect the paths
+  `select` gives (a document can't be edited while it's being read), or
+  change the elements `select_mut` gives.
+- A failed edit changes nothing.
+- Edits never go through an alias (that would change every place using
+  it) or a merge key: `set` on a merged key adds the mapping's own entry.
+- New strings that YAML 1.1 readers (kubectl, PyYAML) would read as
+  something else are quoted: `"no"`, `"on"`, `"y"`, `"12:30"`. Text you
+  didn't change stays as it is written.
+
+```rust
+use forgo_lib_yaml::Document;
+
+let mut doc = Document::parse("\
+steps:
+  - uses: actions/checkout@v4
+  - uses: actions/cache@v4
+  - uses: actions/checkout@v4
+    with: {fetch-depth: 0}
+")?;
+let checkouts: Vec<_> = doc
+    .select("steps[*].uses")
+    .filter(|(_, uses)| uses.as_str() == Some("actions/checkout@v4"))
+    .map(|(path, _)| path)
+    .collect();
+for path in checkouts {
+    doc.set(&path, "actions/checkout@v5")?;
+}
+assert_eq!(doc.select("steps[*].uses").filter(|(_, u)| u.as_str() == Some("actions/checkout@v5")).count(), 2);
+# Ok::<(), forgo_lib_yaml::Error>(())
+```
+
+`edit_file_in_place` reads a file, runs your edits and writes it back
+only if it changed: atomically (a temporary file renamed over it), with
+its permissions, through a symbolic link to the file it points to. It
+refuses an edit that can't keep the file's layout rather than reformat
+the file (`reformat()` asks for that, so it is allowed).
+
+```rust,no_run
+use forgo_lib_yaml::edit_file_in_place;
+
+edit_file_in_place(".github/workflows/ci.yaml", |doc| {
+    doc.set("jobs.*.runs-on", "ubuntu-24.04")
+})?;
+# Ok::<(), forgo_lib_yaml::Error>(())
+```
 
 ## Write
 
@@ -274,66 +392,71 @@ services:
   with its variant (`!Circle 2.0`).
 - `to_string` writes a document, `to_elem` builds an `Elem`. Floats are
   written so they read back as the same float, and strings are quoted
-  when they'd read back as something else (`"1.10"`, `"true"`).
+  when they'd read back as something else (`"1.10"`, `"true"`, `"no"`).
+  `None` is written as `null`; `#[serde(skip_serializing_if =
+  "Option::is_none")]` leaves it out.
   `Document`, `Stream`, `Value`, `Elem` and `Node` are `Serialize`; `Elem`
   and `Node` are `Deserialize`, from any serde data.
-- An error says where: ``"`spec.replicas`: invalid type: string "two",
-  expected u32 at line 3, column 13"``.
+- An error names the value, and says where it is: ``"`spec.replicas`:
+  invalid type: string "two", expected u32 at line 3, column 13"``.
 - The feature depends on `serde_core` only (serde's traits); your
   `#[derive]`s use the same traits.
 
-## Events
+## Threads
 
-`syntax::events` parses without building a tree, with the source span of
-each event. Values borrow from the input unless escapes or folding change
-them.
+Every type is `Send` and `Sync`: a parsed `Document` can be read from many
+threads at once, without locks; nothing is shared between documents.
 
-```rust
-use forgo_lib_yaml::syntax::{events, Event};
-
-let mut scalars = Vec::new();
-for item in events("a: [1, 'two']\n") {
-    let (event, span) = item?;
-    if let Event::Scalar { value, .. } = event {
-        scalars.push((value.into_owned(), span.start.col));
-    }
-}
-assert_eq!(scalars, [("a".to_string(), 0), ("1".into(), 4), ("two".into(), 7)]);
-# Ok::<(), forgo_lib_yaml::Error>(())
-```
-
-`Events::comments` gives the comments. An event displays in the
-yaml-test-suite notation (`=VAL :a`), and `cargo run --example events --
-file.yaml` prints a file's events that way.
+A large stream parses on several threads with
+`Stream::parse_with(text, &ParseOptions::default().with_threads(0))` (0:
+every core). The text is cut before document markers (`---` lines can't
+be inside a node), the pieces are parsed at once, and the result is the
+same as on one thread, errors included: about three times as fast on
+eight cores for a Kubernetes manifest of 800 documents.
 
 ## Errors
+
+One [`Error`] type for everything: a kind ([`ErrorKind`]), a message, and
+where. In a document's text, the line and column; about a value, its
+path, and the line and column where it is written; from a file, the
+file.
 
 ```rust
 use forgo_lib_yaml::{Document, ErrorKind};
 
-let err = Document::parse("a: b: c\n").unwrap_err();
+let err = Document::parse("labels: {app: web\nimage: nginx\n").unwrap_err();
 assert_eq!(err.kind(), ErrorKind::Syntax);
-assert_eq!((err.line(), err.column()), (Some(1), Some(5)));
-assert_eq!(err.to_string(), "mapping values are not allowed here at line 1, column 5");
+assert_eq!((err.line(), err.column()), (Some(2), Some(1)));
+assert_eq!(
+    err.with_file("deploy.yaml").to_string(),
+    "deploy.yaml:2:1: a line inside the `{` at line 1, column 9 must be indented more than the block around it (is its closing `}` missing?)"
+);
 
 let doc = Document::parse("replicas: three\n")?;
 let err = doc.get_as::<u32>("replicas").unwrap_err();
-assert_eq!(err.to_string(), "`replicas`: expected an integer, found a string");
+assert_eq!(err.kind(), ErrorKind::Type);
+assert_eq!(err.to_string(), "`replicas`: expected an integer, found a string at line 1, column 11");
 # Ok::<(), forgo_lib_yaml::Error>(())
 ```
 
-One `Error` type for everything: a kind (`ErrorKind`), a message, and
-where: the line and column in the text, the path of the value, and the
-file (`Document::read` remembers it, so later errors name it too).
+`Document::read`, `Stream::read`, `edit_file_in_place` and
+`edit_stream_in_place` add the file to every error, and an I/O error is
+the `source()` of an `ErrorKind::Io` error.
 
-## Limits
+| Kinds | When |
+|---|---|
+| `Syntax`, `Encoding` (not UTF-8, UTF-16 or UTF-32), `Depth`, `Alias` (an alias without its anchor), `MultipleDocuments` (more than one document where one is expected) | parsing |
+| `Path` (not a path), `NotFound`, `Type` (a value of another type, there or on the way), `Alias` (copying more than a million nodes through aliases) | reading and editing by path |
+| `Duplicate` | `Document::check_unique_keys` |
+| `Unsupported` (an edit that can't keep the layout, where it must), `Verify` (an edit that didn't read back as intended: a bug) | editing |
+| `Io`, `Custom` | files; your own (`Error::custom`) |
+
+## Limits and spec choices
 
 - `Document::from_slice` and `syntax::events_from_bytes` read UTF-8,
   UTF-16 or UTF-32, with or without a byte order mark (spec §5.2).
 - `ParseOptions::with_max_depth(n)` (512 by default) turns hostile
   nesting into an error instead of a stack overflow.
-- Every type is `Send` and `Sync`: a parsed document can be read from
-  many threads at once, without locks.
 
 ## How it compares
 
@@ -415,7 +538,7 @@ Inputs: 800 Kubernetes manifests (0.70 MB), 1,500 CI workflows (0.78
 MB), 40 deeply nested blocks (0.64 MB), long scalars of every style (1.45
 MB), and 8,000 flow mappings (0.84 MB).
 
-## Testing
+### Testing
 
 ```sh
 scripts/fetch-yaml-test-suite.sh   # official suite data, pinned (once)
@@ -423,3 +546,24 @@ cargo test -p forgo_lib_yaml
 ```
 
 [tests/README.md](tests/README.md) describes each test.
+
+## Coming from other crates
+
+| With `serde_yaml` / `yaml-rust2` | With forgo_lib_yaml |
+|---|---|
+| `serde_yaml::from_str::<T>(s)` | `forgo_lib_yaml::from_str::<T>(s)` (`serde` feature) |
+| `serde_yaml::Deserializer::from_str(s)`, each document | `forgo_lib_yaml::from_str_all::<T>(s)` |
+| `serde_yaml::to_string(&value)` | `forgo_lib_yaml::to_string(&value)` |
+| `let v: serde_yaml::Value = serde_yaml::from_str(s)?` | `let doc = Document::parse(s)?` |
+| `v["spec"]["replicas"].as_u64()` | `doc.get("spec.replicas").and_then(\|v\| v.as_u64())` |
+| `v.apply_merge()?` | nothing: merge keys apply when you read |
+| `YamlLoader::load_from_str(s)?` (yaml-rust2) | `Stream::parse(s)?` |
+| `YamlEmitter::new(&mut out).dump(&doc)?` | `doc.to_string()` (keeps every comment and blank line) |
+
+## MSRV and license
+
+Rust 1.88 or newer. MIT license.
+
+[`Path`]: https://docs.rs/forgo_lib_yaml/latest/forgo_lib_yaml/struct.Path.html
+[`Error`]: https://docs.rs/forgo_lib_yaml/latest/forgo_lib_yaml/struct.Error.html
+[`ErrorKind`]: https://docs.rs/forgo_lib_yaml/latest/forgo_lib_yaml/enum.ErrorKind.html
