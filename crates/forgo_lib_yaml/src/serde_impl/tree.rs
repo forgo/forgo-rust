@@ -1,7 +1,8 @@
 //! `Deserialize` for the tree's own types: [`Elem`] and [`Node`] from any
-//! serde data (JSON, say), to write as YAML.
+//! serde data (JSON, say), to write as YAML, and [`Text`] from a string.
 
 use crate::ast::{Elem, MapKey, Mapping, Node, Scalar};
+use crate::text::Text;
 use serde_core::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::fmt;
 
@@ -99,5 +100,30 @@ impl<'de> Deserialize<'de> for Node {
     /// As [`Elem`]'s.
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Node, D::Error> {
         Elem::deserialize(d).map(Elem::into_node)
+    }
+}
+
+struct TextVisitor;
+
+impl Visitor<'_> for TextVisitor {
+    type Value = Text;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a string")
+    }
+
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Text, E> {
+        Ok(Text::from(v))
+    }
+
+    fn visit_string<E: de::Error>(self, v: String) -> Result<Text, E> {
+        Ok(Text::from(v))
+    }
+}
+
+impl<'de> Deserialize<'de> for Text {
+    /// A string.
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Text, D::Error> {
+        d.deserialize_string(TextVisitor)
     }
 }

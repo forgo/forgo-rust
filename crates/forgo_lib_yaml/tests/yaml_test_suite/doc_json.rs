@@ -28,7 +28,7 @@ fn elem(e: &Elem, anchors: &mut HashMap<String, Json>) -> Result<Json, String> {
             let mut out: Vec<(String, Json)> = Vec::with_capacity(entries.len());
             for (k, v) in entries {
                 let key = match k {
-                    MapKey::Str(s) => s.clone(),
+                    MapKey::Str(s) => s.to_string(),
                     MapKey::Complex(ke) => key_text(&elem(ke, anchors)?)?,
                 };
                 let val = elem(v, anchors)?;
@@ -41,7 +41,7 @@ fn elem(e: &Elem, anchors: &mut HashMap<String, Json>) -> Result<Json, String> {
             Json::Obj(out)
         }
         Node::Alias(name) => anchors
-            .get(name)
+            .get(name.as_str())
             .cloned()
             .ok_or_else(|| format!("undefined alias *{name}"))?,
     };
@@ -66,7 +66,7 @@ fn scalar(s: &Scalar) -> Result<Json, String> {
     Ok(match s {
         Scalar::Null => Json::Null,
         Scalar::Bool(b) => Json::Bool(*b),
-        Scalar::Str(s) => Json::Str(s.clone()),
+        Scalar::Str(s) => Json::Str(s.to_string()),
         Scalar::Num { text } => number(text)?,
     })
 }

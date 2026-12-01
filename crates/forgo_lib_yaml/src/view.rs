@@ -30,7 +30,11 @@ enum Step {
 /// from the root), by the alias node's address. Built on the first read
 /// that meets an alias, and dropped when the tree is changed.
 #[derive(Default)]
-pub(crate) struct Anchors(OnceLock<HashMap<usize, Vec<Step>>>);
+#[allow(
+    clippy::box_collection,
+    reason = "most documents never build it: boxed, it adds 16 bytes to a document, not 56"
+)]
+pub(crate) struct Anchors(OnceLock<Box<HashMap<usize, Vec<Step>>>>);
 
 impl Clone for Anchors {
     /// Empty: the addresses belong to the original tree.
@@ -149,7 +153,7 @@ impl Document {
             if !matches!(e.node, Node::Alias(_)) {
                 return e;
             }
-            let targets = self.anchors.0.get_or_init(|| index(&self.root));
+            let targets = self.anchors.0.get_or_init(|| Box::new(index(&self.root)));
             match targets
                 .get(&addr(e))
                 .and_then(|steps| follow(&self.root, steps))

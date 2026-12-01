@@ -74,7 +74,9 @@ mod schema;
 mod serde_impl;
 mod stream;
 mod stream_parallel;
+mod swar;
 pub mod syntax;
+mod text;
 mod typed;
 mod view;
 
@@ -89,6 +91,7 @@ pub use serde_impl::{
 };
 pub use stream::Stream;
 pub use syntax::{BlockHeader, Chomping};
+pub use text::Text;
 pub use typed::FromValue;
 pub use view::{Map, MapIter, Seq, SeqIter, Value};
 
@@ -99,6 +102,7 @@ const _: () = {
     send_sync::<Document>();
     send_sync::<Stream>();
     send_sync::<Elem>();
+    send_sync::<Text>();
     send_sync::<Value<'static>>();
     send_sync::<Map<'static>>();
     send_sync::<Seq<'static>>();

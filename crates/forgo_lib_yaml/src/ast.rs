@@ -6,6 +6,7 @@ use std::sync::Arc;
 use crate::emitter::Emitter;
 use crate::error::{Error, ErrorKind};
 pub use crate::syntax::{BlockHeader, Chomping};
+use crate::text::Text;
 
 /// A scalar value. Plain scalars are typed by the YAML 1.2 core schema;
 /// quoted and block scalars are always strings, and tags such as `!!str`
@@ -13,13 +14,13 @@ pub use crate::syntax::{BlockHeader, Chomping};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Scalar {
     /// A string.
-    Str(String),
+    Str(Text),
     /// `true` or `false`, in any core-schema spelling (`True`, `FALSE`).
     Bool(bool),
     /// An integer or float, kept as written (`0x1F`, `1e3`, `.inf`).
     Num {
         /// The number as written.
-        text: String,
+        text: Text,
     },
     /// `null`, `~`, an empty value, or another core-schema spelling.
     Null,
@@ -146,48 +147,82 @@ pub enum Style {
     Flow,
 }
 
-/// The byte range a parsed node had in its source.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SourceSpan(Option<(u32, u32)>);
+/// The byte range a parsed node had in its source, if it has one (eight
+/// bytes: `start` is `NO_SPAN` for none).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SourceSpan {
+    start: u32,
+    end: u32,
+}
+
+/// The `start` of a node without a span.
+const NO_SPAN: u32 = u32::MAX;
+
+impl Default for SourceSpan {
+    #[inline]
+    fn default() -> Self {
+        SourceSpan::NONE
+    }
+}
+
+impl fmt::Debug for SourceSpan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("SourceSpan").field(&self.range()).finish()
+    }
+}
 
 impl SourceSpan {
-    pub(crate) fn from_span(span: crate::syntax::Span) -> Self {
-        match (
-            u32::try_from(span.start.index),
-            u32::try_from(span.end.index),
-        ) {
-            (Ok(s), Ok(e)) => SourceSpan(Some((s, e))),
-            _ => SourceSpan(None),
+    const NONE: SourceSpan = SourceSpan {
+        start: NO_SPAN,
+        end: NO_SPAN,
+    };
+
+    /// `start..end`, or none past 4 GiB.
+    #[inline]
+    fn new(start: Option<u32>, end: Option<u32>) -> Self {
+        match (start, end) {
+            (Some(start), Some(end)) if start != NO_SPAN => SourceSpan { start, end },
+            _ => SourceSpan::NONE,
         }
     }
 
     #[inline]
+    pub(crate) fn from_span(span: crate::syntax::Span) -> Self {
+        SourceSpan::new(
+            u32::try_from(span.start.index).ok(),
+            u32::try_from(span.end.index).ok(),
+        )
+    }
+
+    #[inline]
     pub(crate) fn set_end(&mut self, end: usize) {
-        if let (Some((_, e)), Ok(end)) = (&mut self.0, u32::try_from(end)) {
-            *e = end;
+        if self.start != NO_SPAN
+            && let Ok(end) = u32::try_from(end)
+        {
+            self.end = end;
         }
     }
 
     /// The same span `by` bytes later (for a piece of a stream parsed on
     /// its own); none past 4 GiB.
     pub(crate) fn shift(&mut self, by: u32) {
-        if let Some((s, e)) = self.0 {
-            self.0 = s.checked_add(by).zip(e.checked_add(by));
+        if self.start != NO_SPAN {
+            *self = SourceSpan::new(self.start.checked_add(by), self.end.checked_add(by));
         }
     }
 
     /// The same span `by` bytes earlier (from the start of a document's own
     /// text instead of its stream's).
     pub(crate) fn shift_back(&mut self, by: u32) {
-        if let Some((s, e)) = self.0 {
-            self.0 = s.checked_sub(by).zip(e.checked_sub(by));
+        if self.start != NO_SPAN {
+            *self = SourceSpan::new(self.start.checked_sub(by), self.end.checked_sub(by));
         }
     }
 
     /// The node's byte range in the source, if it was parsed.
     #[inline]
     pub(crate) fn range(&self) -> Option<std::ops::Range<usize>> {
-        self.0.map(|(s, e)| s as usize..e as usize)
+        (self.start != NO_SPAN).then_some(self.start as usize..self.end as usize)
     }
 }
 
@@ -238,9 +273,12 @@ impl fmt::Debug for Origin {
 #[derive(Clone, Debug, Default)]
 pub struct Meta {
     pub(crate) style: Option<Style>,
+    /// How a plain null or boolean was spelled, if not `null`, `true` or
+    /// `false`.
+    pub(crate) spelling: Option<Spelling>,
     pub(crate) span: SourceSpan,
     /// What most nodes don't have, kept apart so the common node stays
-    /// small: comments, anchor, tag and spelling.
+    /// small: comments, anchor and tag.
     pub(crate) rare: Option<Box<Rare>>,
 }
 
@@ -251,7 +289,70 @@ pub(crate) struct Rare {
     pub(crate) trailing_comment: Option<String>,
     pub(crate) anchor: Option<String>,
     pub(crate) tag: Option<String>,
-    pub(crate) spelling: Option<String>,
+}
+
+/// A core-schema spelling of a null or a boolean: what a plain scalar can
+/// be written as and still read as one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spelling {
+    /// Nothing: `key:`.
+    Empty,
+    /// `~`
+    Tilde,
+    /// `null`
+    Null,
+    /// `Null`
+    NullTitle,
+    /// `NULL`
+    NullUpper,
+    /// `true`
+    True,
+    /// `True`
+    TrueTitle,
+    /// `TRUE`
+    TrueUpper,
+    /// `false`
+    False,
+    /// `False`
+    FalseTitle,
+    /// `FALSE`
+    FalseUpper,
+}
+
+impl Spelling {
+    /// The spelling of `text`, if it is one.
+    pub(crate) fn of(text: &str) -> Option<Spelling> {
+        Some(match text {
+            "" => Spelling::Empty,
+            "~" => Spelling::Tilde,
+            "null" => Spelling::Null,
+            "Null" => Spelling::NullTitle,
+            "NULL" => Spelling::NullUpper,
+            "true" => Spelling::True,
+            "True" => Spelling::TrueTitle,
+            "TRUE" => Spelling::TrueUpper,
+            "false" => Spelling::False,
+            "False" => Spelling::FalseTitle,
+            "FALSE" => Spelling::FalseUpper,
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Spelling::Empty => "",
+            Spelling::Tilde => "~",
+            Spelling::Null => "null",
+            Spelling::NullTitle => "Null",
+            Spelling::NullUpper => "NULL",
+            Spelling::True => "true",
+            Spelling::TrueTitle => "True",
+            Spelling::TrueUpper => "TRUE",
+            Spelling::False => "false",
+            Spelling::FalseTitle => "False",
+            Spelling::FalseUpper => "FALSE",
+        }
+    }
 }
 
 impl PartialEq for Meta {
@@ -261,7 +362,7 @@ impl PartialEq for Meta {
             && self.trailing_comment() == other.trailing_comment()
             && self.anchor() == other.anchor()
             && self.tag() == other.tag()
-            && self.spelling() == other.spelling()
+            && self.spelling == other.spelling
     }
 }
 
@@ -379,16 +480,16 @@ impl Meta {
     /// empty), when not `null`, `true` or `false`; writing keeps it.
     #[inline]
     pub fn spelling(&self) -> Option<&str> {
-        self.rare.as_ref()?.spelling.as_deref()
+        self.spelling.map(Spelling::as_str)
     }
 
-    /// Set (or clear) a null's or boolean's spelling. It must read back as
-    /// the same value (`~` for a null, `True` for `true`).
+    /// Set (or clear) a null's or boolean's spelling: one of the core
+    /// schema's (`~`, `Null`, `NULL`, empty; `True`, `FALSE`...), and
+    /// written only where it reads back as the same value (`~` for a null,
+    /// `True` for `true`). Any other text clears it.
     #[inline]
-    pub fn set_spelling(&mut self, spelling: Option<String>) {
-        if spelling.is_some() || self.rare.is_some() {
-            self.rare_mut().spelling = spelling;
-        }
+    pub fn set_spelling(&mut self, spelling: Option<&str>) {
+        self.spelling = spelling.and_then(Spelling::of);
     }
 
     /// Single- or double-quoted.
@@ -457,7 +558,7 @@ impl Elem {
 
     /// A string. The emitter quotes it only when it has to.
     #[inline]
-    pub fn string(s: impl Into<String>) -> Elem {
+    pub fn string(s: impl Into<Text>) -> Elem {
         Elem::new(Node::string(s))
     }
 
@@ -726,7 +827,13 @@ impl From<&String> for Elem {
 
 impl From<std::borrow::Cow<'_, str>> for Elem {
     fn from(s: std::borrow::Cow<'_, str>) -> Elem {
-        Elem::string(s.into_owned())
+        Elem::string(s)
+    }
+}
+
+impl From<Text> for Elem {
+    fn from(s: Text) -> Elem {
+        Elem::string(s)
     }
 }
 
@@ -751,7 +858,7 @@ from_int!(i8, i16, i32, i64, i128, u8, u16, u32, u64);
 impl From<isize> for Elem {
     fn from(i: isize) -> Elem {
         Elem::new(Node::Scalar(Scalar::Num {
-            text: i.to_string(),
+            text: i.to_string().into(),
         }))
     }
 }
@@ -759,7 +866,7 @@ impl From<isize> for Elem {
 impl From<usize> for Elem {
     fn from(i: usize) -> Elem {
         Elem::new(Node::Scalar(Scalar::Num {
-            text: i.to_string(),
+            text: i.to_string().into(),
         }))
     }
 }
@@ -767,7 +874,7 @@ impl From<usize> for Elem {
 impl From<u128> for Elem {
     fn from(i: u128) -> Elem {
         Elem::new(Node::Scalar(Scalar::Num {
-            text: i.to_string(),
+            text: i.to_string().into(),
         }))
     }
 }
@@ -782,7 +889,7 @@ impl From<f32> for Elem {
     /// The float, as the shortest text that reads back as this `f32`.
     fn from(f: f32) -> Elem {
         Elem::new(Node::Scalar(Scalar::Num {
-            text: float_text(f, f.is_nan(), f.is_infinite()),
+            text: float_text(f, f.is_nan(), f.is_infinite()).into(),
         }))
     }
 }
@@ -1044,7 +1151,7 @@ impl<'a> IntoIterator for &'a mut Mapping {
 #[derive(Clone, Debug, PartialEq)]
 pub enum MapKey {
     /// A plain string key without properties (most keys).
-    Str(String),
+    Str(Text),
     /// Any other key: quoted or typed (`"a"`, `200`, `true`, `~`), with
     /// an anchor or tag, an alias, or a collection.
     Complex(Box<Elem>),
@@ -1053,7 +1160,7 @@ pub enum MapKey {
 impl MapKey {
     /// A plain string key.
     #[inline]
-    pub fn new(s: impl Into<String>) -> Self {
+    pub fn new(s: impl Into<Text>) -> Self {
         MapKey::Str(s.into())
     }
 
@@ -1137,7 +1244,8 @@ fn canonical_elem<'a>(e: &'a Elem, anchors: &Anchors<'a>, resolving: &mut Vec<&'
             Some(i) if crate::schema::is_int(text) => format!("i:{i}"),
             _ => format!(
                 "f:{}",
-                crate::schema::float_value(text).map_or_else(|| text.clone(), |f| format!("{f:?}"))
+                crate::schema::float_value(text)
+                    .map_or_else(|| text.to_string(), |f| format!("{f:?}"))
             ),
         },
         Node::Alias(a) => match anchors.get(a.as_str()) {
@@ -1208,16 +1316,21 @@ impl fmt::Display for MapKey {
     }
 }
 
-// Allow creating MapKey from String
+impl From<Text> for MapKey {
+    fn from(s: Text) -> Self {
+        MapKey::Str(s)
+    }
+}
+
 impl From<String> for MapKey {
     fn from(s: String) -> Self {
-        MapKey::Str(s)
+        MapKey::Str(s.into())
     }
 }
 
 impl From<&str> for MapKey {
     fn from(s: &str) -> Self {
-        MapKey::Str(s.to_string())
+        MapKey::Str(s.into())
     }
 }
 
@@ -1231,7 +1344,7 @@ pub enum Node {
     /// A scalar.
     Scalar(Scalar),
     /// An alias (`*name`) to the node anchored `&name` before it.
-    Alias(String),
+    Alias(Text),
 }
 impl Node {
     /// The type: `mapping`, `sequence`, `string`, `integer`, `float`,
@@ -1401,7 +1514,7 @@ impl Node {
 
     /// A string.
     #[inline]
-    pub fn string(s: impl Into<String>) -> Self {
+    pub fn string(s: impl Into<Text>) -> Self {
         Node::Scalar(Scalar::Str(s.into()))
     }
 
@@ -1409,7 +1522,7 @@ impl Node {
     #[inline]
     pub fn int(i: impl Into<i128>) -> Self {
         Node::Scalar(Scalar::Num {
-            text: i.into().to_string(),
+            text: i.into().to_string().into(),
         })
     }
 
@@ -1428,7 +1541,7 @@ impl Node {
     #[inline]
     pub fn float(f: f64) -> Self {
         Node::Scalar(Scalar::Num {
-            text: float_text(f, f.is_nan(), f.is_infinite()),
+            text: float_text(f, f.is_nan(), f.is_infinite()).into(),
         })
     }
 
@@ -2242,19 +2355,25 @@ pub(crate) const EMIT_DEPTH: usize = 512;
 
 /// Nesting depth of a tree (collections), computed without recursion.
 pub(crate) fn tree_depth(root: &Elem) -> usize {
+    let collection = |e: &Elem| matches!(e.node, Node::Seq(_) | Node::Map(_));
     let mut max = 0;
     let mut stack = vec![(root, 0usize)];
     while let Some((e, d)) = stack.pop() {
+        // Only collections go on the stack: scalars add no depth.
         match &e.node {
             Node::Seq(items) => {
                 max = max.max(d + 1);
-                stack.extend(items.iter().map(|i| (i, d + 1)));
+                stack.extend(items.iter().filter(|i| collection(i)).map(|i| (i, d + 1)));
             }
             Node::Map(entries) => {
                 max = max.max(d + 1);
                 for (k, v) in entries {
-                    stack.push((v, d + 1));
-                    if let MapKey::Complex(ke) = k {
+                    if collection(v) {
+                        stack.push((v, d + 1));
+                    }
+                    if let MapKey::Complex(ke) = k
+                        && collection(ke)
+                    {
                         stack.push((ke, d + 1));
                     }
                 }

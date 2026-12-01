@@ -4,6 +4,7 @@
 use crate::ast::{Elem, Node, Scalar};
 use crate::error::{Error, ErrorKind, Result};
 use crate::path::{Path, Seg};
+use crate::text::Text;
 use crate::view::{Map, Seq, Value};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
@@ -13,11 +14,11 @@ use std::hash::BuildHasher;
 /// [`Document::get_as`](crate::Document::get_as).
 ///
 /// Implemented for strings (`&str`, borrowed from the document; `String`;
-/// `Cow<str>`), `bool`, every integer type (range-checked), `f64` and
-/// `f32`, the views ([`Value`], [`Map`], [`Seq`]), the tree's own types
-/// ([`Elem`] and [`Node`], borrowed or cloned, as written: aliases inside
-/// them stay aliases), and `Option`, `Vec`, `BTreeMap` and `HashMap` of
-/// these.
+/// `Cow<str>`; [`Text`], which shares the document's text), `bool`, every
+/// integer type (range-checked), `f64` and `f32`, the views ([`Value`],
+/// [`Map`], [`Seq`]), the tree's own types ([`Elem`] and [`Node`], borrowed
+/// or cloned, as written: aliases inside them stay aliases), and `Option`,
+/// `Vec`, `BTreeMap` and `HashMap` of these.
 ///
 /// - A string reads any plain scalar as the text it was written as
 ///   (`version: 1.10` is `"1.10"`, `on: true` is `"true"`), and quoted and
@@ -161,6 +162,17 @@ impl<'a> FromValue<'a> for String {
 impl<'a> FromValue<'a> for Cow<'a, str> {
     fn from_value(value: Value<'a>) -> Result<Self> {
         <&str>::from_value(value).map(Cow::Borrowed)
+    }
+}
+
+impl<'a> FromValue<'a> for Text {
+    /// As `&str` reads it, sharing the document's text instead of copying
+    /// it.
+    fn from_value(value: Value<'a>) -> Result<Self> {
+        match &value.elem().node {
+            Node::Scalar(Scalar::Str(s) | Scalar::Num { text: s }) => Ok(s.clone()),
+            _ => <&str>::from_value(value).map(Text::from),
+        }
     }
 }
 

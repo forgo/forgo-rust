@@ -97,7 +97,7 @@ fn elem(e: &Elem, anchors: &mut HashMap<String, Data>) -> Result<Data, String> {
     let v = match e.node() {
         Node::Scalar(Scalar::Null) => Data::Null,
         Node::Scalar(Scalar::Bool(b)) => Data::Bool(*b),
-        Node::Scalar(Scalar::Str(s)) => Data::Str(s.clone()),
+        Node::Scalar(Scalar::Str(s)) => Data::Str(s.to_string()),
         Node::Scalar(Scalar::Num { text }) => match crate::data::core_int(text) {
             Some(i) => Data::Int(i),
             None => float_text(text),
@@ -112,7 +112,7 @@ fn elem(e: &Elem, anchors: &mut HashMap<String, Data>) -> Result<Data, String> {
             let mut out = Vec::with_capacity(entries.len());
             for (k, v) in entries {
                 let key = match k {
-                    MapKey::Str(s) => Data::Str(s.clone()),
+                    MapKey::Str(s) => Data::Str(s.to_string()),
                     MapKey::Complex(ke) => elem(ke, anchors)?,
                 };
                 out.push((key, elem(v, anchors)?));
@@ -120,7 +120,7 @@ fn elem(e: &Elem, anchors: &mut HashMap<String, Data>) -> Result<Data, String> {
             Data::Map(out)
         }
         Node::Alias(name) => anchors
-            .get(name)
+            .get(name.as_str())
             .cloned()
             .ok_or_else(|| format!("undefined alias *{name}"))?,
     };

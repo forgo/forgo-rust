@@ -1143,17 +1143,27 @@ const REASONS: &[Reason] = &[
     Reason {
         metric: "Allocations",
         input: "",
-        why: "besides each value, the tree keeps its comments, style and span (to edit and write back byte for byte), allocated where a node has them; serde-saphyr keeps only data",
+        why: "besides each collection, the tree allocates comments and anchors (to edit and write back byte for byte), and strings that read otherwise than they are written (escapes, folded lines, block scalars); serde-saphyr keeps only data",
     },
     Reason {
         metric: "Peak heap",
         input: "",
-        why: "the tree keeps the source text (to write unchanged parts back as they were) and each node's span, style and comments; serde-saphyr and yaml-rust2 keep only data. Long scalars are kept twice: as written, and decoded",
+        why: "the tree keeps the source text (to write unchanged parts back as they were) and each node's span and style beside the values. Strings written as they read share the source, but block, folded and escaped scalars are kept decoded as well: long ones are kept twice. serde-saphyr keeps only the values",
+    },
+    Reason {
+        metric: "Heap kept by the tree",
+        input: "deep",
+        why: "yaml-edit keeps only the source text, and decodes a value each time it is read; the tree also keeps a node for each of its nested collections (about 9,600), so that reads don't parse",
+    },
+    Reason {
+        metric: "Heap kept by the tree",
+        input: "long",
+        why: "yaml-edit keeps only the source text, and decodes a value each time it is read; the tree also keeps block, folded and escaped scalars decoded, so that reads don't parse",
     },
     Reason {
         metric: "Heap kept by the tree",
         input: "",
-        why: "the tree keeps the source text and each node's decoded value, span, style and comments; serde-saphyr keeps only data, and yaml-edit only the source, decoding values when they are read",
+        why: "the tree keeps the source text (to write unchanged parts back as they were) and each node's span and style beside the values; serde-saphyr keeps only the values",
     },
     Reason {
         metric: "Typed load, peak heap",

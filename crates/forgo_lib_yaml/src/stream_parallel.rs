@@ -47,6 +47,7 @@ pub(crate) fn parse(text: &str, options: &ParseOptions) -> Result<Vec<Document>,
         .chain(std::iter::once(text.len()))
         .collect();
     let source: Arc<str> = Arc::from(text);
+    let text: &str = &source;
     let saw_cr = text.contains('\r');
     let next = AtomicUsize::new(0);
     let piece = |i: usize| {
@@ -56,8 +57,11 @@ pub(crate) fn parse(text: &str, options: &ParseOptions) -> Result<Vec<Document>,
             && text
                 .trim_start_matches('\u{FEFF}')
                 .starts_with(['\n', '\r']);
+        // The piece's strings share the stream's text through an `Arc` of
+        // their own: one count touched by every thread would stall them.
         let docs = compose_in(
             &text[start..end],
+            &Arc::new(crate::text::Source(source.clone())),
             options,
             Piece {
                 source: Some(source.clone()),

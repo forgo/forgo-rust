@@ -415,6 +415,13 @@ fn scalar<S: Serializer>(node: &Node, s: S) -> std::result::Result<S::Ok, S::Err
     }
 }
 
+impl Serialize for crate::text::Text {
+    /// As a string.
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        s.serialize_str(self)
+    }
+}
+
 impl Serialize for Value<'_> {
     /// The value as YAML means it: aliases expanded, merge keys applied.
     fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
