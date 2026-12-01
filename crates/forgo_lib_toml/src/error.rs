@@ -77,7 +77,7 @@ pub enum ErrorKind {
     Table,
     /// Arrays and inline tables nested deeper than the limit.
     Depth,
-    /// A document of 4 GiB or more (positions are 32-bit).
+    /// A document of 2 GiB or more (positions are 31-bit).
     TooLarge,
     /// Input that isn't UTF-8.
     Encoding,

@@ -590,6 +590,13 @@ impl Document {
             } => (*start, *end, text.as_str()),
             Change::Lines { at, text, .. } => (*at, *at, text.as_str()),
         };
+        if self.src.len() - (end - start) + text.len() >= crate::doc::MAX_LEN {
+            return Err(at(
+                ErrorKind::TooLarge,
+                path,
+                "the edit would make the document 2 GiB or more; nothing was changed",
+            ));
+        }
         let mut new_text = String::with_capacity(self.src.len() + text.len());
         new_text.push_str(&self.src[..start]);
         new_text.push_str(text);
@@ -1021,7 +1028,7 @@ fn same_node(a: &Document, x: u32, b: &Document, y: u32) -> bool {
     match (a.nodes[x as usize], b.nodes[y as usize]) {
         (Node::String(s), Node::String(t)) => a.text(s) == b.text(t),
         (Node::Integer(i), Node::Integer(j)) => i == j,
-        (Node::Float(f), Node::Float(g)) => float_eq(f, g),
+        (Node::Float(f), Node::Float(g)) => float_eq(f.float(), g.float()),
         (Node::Boolean(p), Node::Boolean(q)) => p == q,
         (Node::Datetime(d), Node::Datetime(e)) => {
             a.datetimes[d as usize] == b.datetimes[e as usize]
