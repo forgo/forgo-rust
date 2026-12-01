@@ -108,7 +108,7 @@ rejects it in both versions.
 | Leap seconds | `:60` is accepted, as RFC 3339 allows. |
 | Years and offsets | Years 0000 to 9999 (RFC 3339), offsets up to ±23:59. |
 | Nesting | Arrays and inline tables nest at most 128 deep by default; deeper input is an error, not a stack overflow. |
-| Size | A document must be smaller than 4 GiB. |
+| Size | A document must be smaller than 2 GiB. |
 | Key order | Tables keep keys in the order they were defined. |
 | Byte order mark | One at the start is skipped. |
 

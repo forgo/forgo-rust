@@ -12,25 +12,109 @@ use crate::path::Seg;
 use std::fmt;
 use std::sync::OnceLock;
 
-/// Text in the document: a range of the source, or of the side buffer.
+/// Text in the document: a range of the source, or of the side buffer
+/// (the top bit of `end`, so a text takes 8 bytes; documents are smaller
+/// than 2 GiB).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Text {
-    pub(crate) start: u32,
-    pub(crate) end: u32,
-    pub(crate) side: bool,
+    start: u32,
+    end: u32,
 }
 
+/// The bit of [`Text::end`] that marks side-buffer text.
+const SIDE: u32 = 1 << 31;
+
+/// The size a document must stay under: positions are 31-bit.
+pub(crate) const MAX_LEN: usize = SIDE as usize;
+
+impl Text {
+    #[inline]
+    pub(crate) fn new(start: u32, end: u32, side: bool) -> Text {
+        debug_assert!(start < SIDE && end < SIDE);
+        Text {
+            start,
+            end: end | if side { SIDE } else { 0 },
+        }
+    }
+
+    #[inline]
+    pub(crate) fn start(self) -> u32 {
+        self.start
+    }
+
+    #[inline]
+    pub(crate) fn end(self) -> u32 {
+        self.end & !SIDE
+    }
+
+    /// Text in the side buffer (it had escapes), not the source.
+    #[inline]
+    pub(crate) fn side(self) -> bool {
+        self.end & SIDE != 0
+    }
+
+    #[inline]
+    pub(crate) fn len(self) -> u32 {
+        self.end() - self.start
+    }
+
+    /// Source text's start and end, to move after an edit.
+    #[inline]
+    fn source_range_mut(&mut self) -> Option<(&mut u32, &mut u32)> {
+        (!self.side()).then_some((&mut self.start, &mut self.end))
+    }
+}
+
+/// A value as the document stores it: 12 bytes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Node {
     String(Text),
-    Integer(i64),
-    Float(f64),
+    Integer(Bits),
+    Float(Bits),
     Boolean(bool),
     /// An index into [`Document::datetimes`] (kept out of line, so nodes
     /// stay 16 bytes).
     Datetime(u32),
     Array(u32),
     Table(u32),
+}
+
+impl Node {
+    #[inline]
+    pub(crate) fn int(i: i64) -> Node {
+        Node::Integer(Bits::of(i as u64))
+    }
+
+    #[inline]
+    pub(crate) fn float(f: f64) -> Node {
+        Node::Float(Bits::of(f.to_bits()))
+    }
+}
+
+/// Eight bytes as two halves, so a [`Node`] needs only 4-byte alignment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Bits([u32; 2]);
+
+impl Bits {
+    #[inline]
+    fn of(x: u64) -> Bits {
+        Bits([x as u32, (x >> 32) as u32])
+    }
+
+    #[inline]
+    fn get(self) -> u64 {
+        u64::from(self.0[0]) | (u64::from(self.0[1]) << 32)
+    }
+
+    #[inline]
+    pub(crate) fn int(self) -> i64 {
+        self.get() as i64
+    }
+
+    #[inline]
+    pub(crate) fn float(self) -> f64 {
+        f64::from_bits(self.get())
+    }
 }
 
 /// How a table came to be, for TOML's rules on defining tables.
@@ -462,16 +546,16 @@ impl Document {
         };
         for node in &mut self.nodes {
             if let Node::String(t) = node
-                && !t.side
+                && let Some((start, end)) = t.source_range_mut()
             {
-                starts(&mut t.start);
-                ends(&mut t.end);
+                starts(start);
+                ends(end);
             }
         }
         for entry in &mut self.entries {
-            if !entry.key.side {
-                starts(&mut entry.key.start);
-                ends(&mut entry.key.end);
+            if let Some((start, end)) = entry.key.source_range_mut() {
+                starts(start);
+                ends(end);
             }
         }
         if let Some(spans) = &mut self.spans {
@@ -640,8 +724,8 @@ impl Document {
 
     #[inline(always)]
     pub(crate) fn text(&self, t: Text) -> &str {
-        let range = t.start as usize..t.end as usize;
-        if t.side {
+        let range = t.start() as usize..t.end() as usize;
+        if t.side() {
             &self.side[range]
         } else {
             &self.src[range]
@@ -728,8 +812,8 @@ impl Document {
                     // Its value is after the `=`; a table's key, in a
                     // header or dotted, is where the key is.
                     at = None;
-                    if !entry.key.side {
-                        let (start, end) = (entry.key.start as usize, entry.key.end as usize);
+                    if !entry.key.side() {
+                        let (start, end) = (entry.key.start() as usize, entry.key.end() as usize);
                         let quote = start > 0 && matches!(src[start - 1], b'"' | b'\'');
                         let mut v = end + usize::from(quote);
                         let blank = |v: &mut usize| {
@@ -756,9 +840,9 @@ impl Document {
                     // A string item is where its quotes are; other items,
                     // where the array is.
                     if let Node::String(t) = item
-                        && !t.side
+                        && !t.side()
                     {
-                        let start = t.start as usize;
+                        let start = t.start() as usize;
                         let quotes = match src[..start] {
                             [.., b'"', b'"', b'"'] | [.., b'\'', b'\'', b'\''] => 3,
                             [.., b'"' | b'\''] => 1,
@@ -818,7 +902,7 @@ impl Document {
             let mut e = table.first;
             while e != NONE {
                 let entry = &self.entries[e as usize];
-                if (entry.key.end - entry.key.start) as usize == key.len()
+                if entry.key.len() as usize == key.len()
                     && same(self.key_bytes(src, entry.key), key)
                 {
                     return Some(e);
@@ -914,8 +998,8 @@ impl Document {
 
     #[inline]
     pub(crate) fn key_bytes<'s>(&'s self, src: &'s str, k: Text) -> &'s [u8] {
-        let range = k.start as usize..k.end as usize;
-        if k.side {
+        let range = k.start() as usize..k.end() as usize;
+        if k.side() {
             &self.side.as_bytes()[range]
         } else {
             &src.as_bytes()[range]
@@ -923,10 +1007,11 @@ impl Document {
     }
 
     fn rebuild_index(&mut self, src: &str, t: u32) {
-        // Room for eight times the keys: a growing table is indexed again
-        // when half full, at four times as many keys.
+        // A growing table is indexed again when half full. A small one
+        // gets room for eight times its keys (fewer rebuilds), a large one
+        // for four (less memory).
         let n = self.tables[t as usize].len as usize;
-        let cap = (8 * n).next_power_of_two();
+        let cap = (if n <= 256 { 8 * n } else { 4 * n }).next_power_of_two();
         let mut index = vec![0u32; cap];
         let mut e = self.tables[t as usize].first;
         while e != NONE {
@@ -961,8 +1046,8 @@ impl Document {
     pub(crate) fn value(&self, node: u32) -> Value<'_> {
         match self.nodes[node as usize] {
             Node::String(t) => Value::String(self.text(t)),
-            Node::Integer(i) => Value::Integer(i),
-            Node::Float(f) => Value::Float(f),
+            Node::Integer(i) => Value::Integer(i.int()),
+            Node::Float(f) => Value::Float(f.float()),
             Node::Boolean(b) => Value::Boolean(b),
             Node::Datetime(d) => Value::Datetime(self.datetimes[d as usize]),
             Node::Array(id) => Value::Array(Array { doc: self, id }),
@@ -1169,10 +1254,10 @@ impl<'a> TableIter<'a> {
     /// quote, if quoted); `None` past the end, or for a key with escapes.
     pub(crate) fn key_offset(&self, entry: u32) -> Option<usize> {
         let key = self.doc.entries.get(entry as usize)?.key;
-        if key.side {
+        if key.side() {
             return None;
         }
-        let start = key.start as usize;
+        let start = key.start() as usize;
         let quoted = start > 0 && matches!(self.doc.src.as_bytes()[start - 1], b'"' | b'\'');
         Some(start - usize::from(quoted))
     }
@@ -1372,6 +1457,32 @@ mod tests {
         assert_eq!(grown(100, 1, (1000, 1000)), 166);
         // Always room for what is asked.
         assert_eq!(grown(10, 1000, (500, 1000)), 1010);
+    }
+
+    #[test]
+    fn records_are_small() {
+        use std::mem::size_of;
+        assert_eq!(size_of::<Text>(), 8);
+        assert_eq!(size_of::<Node>(), 12);
+        assert_eq!(size_of::<Entry>(), 16);
+        let side = Text::new(3, 9, true);
+        assert_eq!(
+            (side.start(), side.end(), side.side(), side.len()),
+            (3, 9, true, 6)
+        );
+        assert!(!Text::new(3, 9, false).side());
+        assert_eq!(
+            Node::int(i64::MIN),
+            Node::Integer(Bits::of(i64::MIN as u64))
+        );
+        let Node::Integer(b) = Node::int(-5) else {
+            unreachable!()
+        };
+        assert_eq!(b.int(), -5);
+        let Node::Float(b) = Node::float(-0.5) else {
+            unreachable!()
+        };
+        assert_eq!(b.float(), -0.5);
     }
 
     #[test]

@@ -389,7 +389,7 @@ error, and an I/O error is the `source()` of an `ErrorKind::Io` error.
 - **Nesting**: arrays and inline tables nest at most 128 deep
   (`ParseOptions::with_max_depth` changes it). Deeper input is an error,
   not a stack overflow.
-- **Size**: a document must be smaller than 4 GiB.
+- **Size**: a document must be smaller than 2 GiB.
 - **Comments** are kept where they are written, through every edit, but
   can't be read or added through the API.
 
@@ -458,7 +458,7 @@ its values borrow the input, while forgo_lib_toml copies the input into
 the document.
 
 **Memory.** forgo_lib_toml holds the least at its peak of all the crates
-measured: 1.1 MiB for zed's 489 KiB Cargo.lock, text included. It makes
+measured: 1.0 MiB for zed's 489 KiB Cargo.lock, text included. It makes
 9 allocations for that parse; toml-spanner makes 11, and the others
 thousands.
 

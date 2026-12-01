@@ -6,8 +6,8 @@
 
 use crate::datetime::{self, DtError};
 use crate::doc::{
-    ArrayData, Document, Kind, NONE, Node, ParseOptions, Spans, TableSpan, Text, TomlVersion, room,
-    room_text,
+    ArrayData, Document, Kind, MAX_LEN, NONE, Node, ParseOptions, Spans, TableSpan, Text,
+    TomlVersion, room, room_text,
 };
 use crate::error::{Error, ErrorKind};
 use crate::stack::Stack;
@@ -64,12 +64,12 @@ fn run_in(
     spans: bool,
 ) -> Result<Document, Error> {
     doc.progress = (0, src.len());
-    if src.len() >= u32::MAX as usize {
+    if src.len() >= MAX_LEN {
         return Err(Error::at(
             src,
             0,
             ErrorKind::TooLarge,
-            "a document must be smaller than 4 GiB",
+            "a document must be smaller than 2 GiB",
         ));
     }
     // A byte order mark is allowed before the document.
@@ -356,8 +356,8 @@ impl<'s> Parser<'s> {
         let before = self
             .src
             .as_bytes()
-            .get(..k.start as usize)
-            .filter(|_| !k.side)?;
+            .get(..k.start() as usize)
+            .filter(|_| !k.side())?;
         Some(1 + before.iter().filter(|&&b| b == b'\n').count())
     }
 
@@ -588,11 +588,7 @@ impl<'s> Parser<'s> {
                     i += 1;
                 }
                 self.i = i;
-                Ok(Text {
-                    start: start as u32,
-                    end: self.i as u32,
-                    side: false,
-                })
+                Ok(Text::new(start as u32, self.i as u32, false))
             }
             Some(_) => self.err(
                 self.i,
@@ -608,8 +604,8 @@ impl<'s> Parser<'s> {
     }
 
     fn key_text(&self, t: Text) -> &str {
-        let range = t.start as usize..t.end as usize;
-        if t.side {
+        let range = t.start() as usize..t.end() as usize;
+        if t.side() {
             &self.doc.side[range]
         } else {
             &self.src[range]
@@ -1132,19 +1128,11 @@ impl<'s> Parser<'s> {
     }
 
     fn side_text(&self, start: u32) -> Text {
-        Text {
-            start,
-            end: self.doc.side.len() as u32,
-            side: true,
-        }
+        Text::new(start, self.doc.side.len() as u32, true)
     }
 
     fn src_text(start: usize, end: usize) -> Text {
-        Text {
-            start: start as u32,
-            end: end as u32,
-            side: false,
-        }
+        Text::new(start as u32, end as u32, false)
     }
 
     /// A basic string with nothing to decode (most strings), or `None`
@@ -1510,7 +1498,7 @@ impl<'s> Parser<'s> {
         }
         if let Some((v, end)) = plain_integer(b, s) {
             self.i = end;
-            return Ok(Node::Integer(v));
+            return Ok(Node::int(v));
         }
         let mut end = s;
         while b
@@ -1610,14 +1598,14 @@ fn number(tok: &str) -> Result<Node, String> {
     };
     match body {
         "inf" => {
-            return Ok(Node::Float(if sign < 0 {
+            return Ok(Node::float(if sign < 0 {
                 f64::NEG_INFINITY
             } else {
                 f64::INFINITY
             }));
         }
         "nan" => {
-            return Ok(Node::Float(if sign < 0 { -f64::NAN } else { f64::NAN }));
+            return Ok(Node::float(if sign < 0 { -f64::NAN } else { f64::NAN }));
         }
         _ => {}
     }
@@ -1630,7 +1618,7 @@ fn number(tok: &str) -> Result<Node, String> {
             if !digits_ok(digits, radix) {
                 return Err(format!("malformed {prefix} integer"));
             }
-            return integer(digits, radix, false).map(Node::Integer);
+            return integer(digits, radix, false).map(Node::int);
         }
     }
     let is_float = body.contains(['.', 'e', 'E']);
@@ -1641,7 +1629,7 @@ fn number(tok: &str) -> Result<Node, String> {
         if body.len() > 1 && body.starts_with('0') {
             return Err("leading zeros aren't allowed".into());
         }
-        return integer(body, 10, sign < 0).map(Node::Integer);
+        return integer(body, 10, sign < 0).map(Node::int);
     }
     // A float: int part, then a fraction and/or an exponent.
     let (mantissa, exp) = match body.find(['e', 'E']) {
@@ -1693,7 +1681,7 @@ fn number(tok: &str) -> Result<Node, String> {
         tok.parse::<f64>()
     };
     parsed
-        .map(Node::Float)
+        .map(Node::float)
         .map_err(|_| "malformed float".to_string())
 }
 
@@ -1731,7 +1719,7 @@ mod tests {
                 let fast = plain_integer(text.as_bytes(), 0);
                 if let Some((v, at)) = fast {
                     assert_eq!(at, tok.len(), "{text:?}");
-                    assert_eq!(number(tok), Ok(Node::Integer(v)), "{text:?}");
+                    assert_eq!(number(tok), Ok(Node::int(v)), "{text:?}");
                 }
             }
         }
