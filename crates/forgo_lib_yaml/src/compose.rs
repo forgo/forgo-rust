@@ -19,10 +19,11 @@
 //! anchored scalars, aliases, collections) becomes `MapKey::Complex`.
 //! Duplicate keys are kept in order (lookups use the last one).
 
-use crate::ast::{Document, Elem, MapKey, Meta, Node, Scalar, SourceSpan, Style};
+use crate::ast::{Document, Elem, MapKey, Meta, Node, Scalar, SourceSpan, Spelling, Style};
 use crate::error::Error;
 use crate::schema;
 use crate::syntax::{self, Comment, Event, Mark, ScalarStyle, Span, Tag};
+use crate::text::Text;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -71,15 +72,19 @@ pub(crate) fn compose(
     options: &crate::ParseOptions,
     keep_source: bool,
 ) -> Result<Vec<Document>, Error> {
+    // One copy of the text: the documents' source, and what their strings
+    // share (parsed from that copy, so they can point into it).
+    let source: Arc<str> = Arc::from(input);
+    let strings = Arc::new(crate::text::Source(source.clone()));
     let piece = Piece {
-        source: keep_source.then(|| Arc::from(input)),
+        source: keep_source.then(|| source.clone()),
         base: 0,
         saw_cr: input.contains('\r'),
         leading_blank: input
             .trim_start_matches('\u{FEFF}')
             .starts_with(['\n', '\r']),
     };
-    compose_in(input, options, piece)
+    compose_in(&source, &strings, options, piece)
 }
 
 /// Where a text being composed sits in its stream: the stream's text (the
@@ -93,16 +98,19 @@ pub(crate) struct Piece {
 }
 
 /// [`compose`] of `input`, which is `piece.source[piece.base..]`'s start
-/// (or the whole stream). Documents' ranges are in the stream's text; node
-/// spans are in `input` (the caller shifts them).
+/// (or the whole stream), and lies in `strings`, which the documents'
+/// strings share. Documents' ranges are in the stream's text; node spans
+/// are in `input` (the caller shifts them).
 pub(crate) fn compose_in(
     input: &str,
+    strings: &Arc<crate::text::Source>,
     options: &crate::ParseOptions,
     piece: Piece,
 ) -> Result<Vec<Document>, Error> {
     let mut events = syntax::events(input);
     let mut c = Composer {
         src: input,
+        strings,
         source: piece.source,
         base: piece.base,
         doc_start: 0,
@@ -129,8 +137,12 @@ pub(crate) fn compose_in(
     while let Some(r) = events.next() {
         let (ev, span) = r?;
         events.scan_ahead();
-        let known = c.comments.len();
-        c.comments.extend_from_slice(&events.comments()[known..]);
+        // Only the comments not placed yet are kept.
+        if c.ci == c.comments.len() {
+            c.comments.clear();
+            c.ci = 0;
+        }
+        events.take_comments(&mut c.comments);
         c.event(ev, span)?;
     }
     Ok(c.docs)
@@ -201,11 +213,13 @@ struct DocInfo {
 
 struct Composer<'a> {
     src: &'a str,
-    /// The input, shared by the composed documents (when kept).
+    /// The text `src` lies in, which the documents' strings share.
+    strings: &'a Arc<crate::text::Source>,
+    /// The stream's text, shared by the composed documents (when kept).
     source: Option<Arc<str>>,
-    /// Where the current document's text starts.
     /// Where `src` starts in the stream's text.
     base: usize,
+    /// Where the current document's text starts.
     doc_start: usize,
     comments: Vec<Comment<'a>>,
     ci: usize,
@@ -254,6 +268,16 @@ fn append_comment(slot: &mut Option<String>, text: String) {
 }
 
 impl<'a> Composer<'a> {
+    /// A scalar's or alias's text: a range of the source when it is
+    /// written there as it reads.
+    #[inline]
+    fn text(&self, value: Cow<'a, str>) -> Text {
+        match value {
+            Cow::Borrowed(s) => Text::within(self.strings, s),
+            Cow::Owned(s) => Text::from(s),
+        }
+    }
+
     fn role(&self) -> Role {
         match self.stack.last() {
             None => Role::Root,
@@ -583,14 +607,14 @@ impl<'a> Composer<'a> {
                             _ => (Scalar::Bool(false), "false"),
                         };
                         if style == ScalarStyle::Plain && value != canonical {
-                            meta.rare_mut().spelling = Some(value.into_owned());
+                            meta.spelling = Spelling::of(&value);
                         }
                         scalar
                     }
                     schema::Kind::Int | schema::Kind::Float => Scalar::Num {
-                        text: value.into_owned(),
+                        text: self.text(value),
                     },
-                    schema::Kind::Str => Scalar::Str(value.into_owned()),
+                    schema::Kind::Str => Scalar::Str(self.text(value)),
                 };
                 let block_style = matches!(style, ScalarStyle::Literal | ScalarStyle::Folded);
                 let was_key = self.role() == Role::Key;
@@ -620,8 +644,9 @@ impl<'a> Composer<'a> {
                 self.begin_node(span.start, false, &mut meta);
                 meta.span = SourceSpan::from_span(span);
                 let was_key = self.role() == Role::Key;
+                let name = self.text(name);
                 self.complete(Elem {
-                    node: Node::Alias(name.into_owned()),
+                    node: Node::Alias(name),
                     meta,
                 });
                 self.completed(was_key, span.end);
@@ -670,10 +695,11 @@ impl<'a> Composer<'a> {
                     .pop()
                     .expect("a collection end follows its start");
                 let mut elem = frame.elem;
-                // The children, in one allocation of their exact size.
                 match &mut elem.node {
-                    Node::Seq(items) => *items = self.items.drain(frame.start..).collect(),
-                    Node::Map(entries) => *entries = self.entries.drain(frame.start..).collect(),
+                    Node::Seq(items) => *items = children(&mut self.items, frame.start),
+                    Node::Map(entries) => {
+                        *entries = children(&mut self.entries, frame.start).into();
+                    }
                     _ => {}
                 }
                 // Only a flow collection's end is a real position on its
@@ -693,6 +719,20 @@ impl<'a> Composer<'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// A finished collection's children, from `start` on the scratch stack, in
+/// one allocation of their exact size. A large collection with nothing
+/// below it on the stack takes the stack itself: no copy, and no second
+/// allocation as large as the first at the peak.
+fn children<T>(stack: &mut Vec<T>, start: usize) -> Vec<T> {
+    if start == 0 && stack.len() >= 256 {
+        let mut all = std::mem::take(stack);
+        all.shrink_to_fit();
+        all
+    } else {
+        stack.drain(start..).collect()
     }
 }
 

@@ -919,6 +919,12 @@ impl<'a> Events<'a> {
     pub(crate) fn scan_ahead(&mut self) {
         self.parser.scan_ahead();
     }
+
+    /// Move the comments scanned since the last call to the end of `into`
+    /// ([`Events::comments`] then holds only later ones).
+    pub(crate) fn take_comments(&mut self, into: &mut Vec<Comment<'a>>) {
+        into.append(&mut self.parser.scanner.comments);
+    }
 }
 
 impl<'a> Iterator for Events<'a> {

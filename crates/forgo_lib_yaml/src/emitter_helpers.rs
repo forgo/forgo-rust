@@ -16,8 +16,8 @@
 //! else is double-quoted.
 
 use crate::ast::{BlockHeader, Chomping, Meta, Scalar, Style};
-use crate::schema;
 use crate::syntax::chars::{is_flow_indicator, is_printable};
+use crate::{schema, swar};
 
 /// Where a scalar is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,9 +172,29 @@ fn plain_line_ok(line: &str, first: bool, ctx: Ctx) -> bool {
     }
     // One pass: `: ` and ` #` would start a mapping value or a comment,
     // flow indicators end a flow scalar, and awkward characters need
-    // escapes.
+    // escapes. Runs without any of these are skipped eight bytes at a time.
     let mut unicode_checked = false;
-    for (i, &c) in b.iter().enumerate() {
+    let mut i = 0;
+    while i < b.len() {
+        if let Some(x) = swar::word(b, i) {
+            let mut m = swar::control(x) | swar::eq(x, b':') | swar::eq(x, b'#');
+            if !unicode_checked {
+                m |= swar::non_ascii(x);
+            }
+            if flow {
+                m |= swar::eq(x, b',')
+                    | swar::eq(x, b'[')
+                    | swar::eq(x, b']')
+                    | swar::eq(x, b'{')
+                    | swar::eq(x, b'}');
+            }
+            if m == 0 {
+                i += 8;
+                continue;
+            }
+            i += swar::first(m);
+        }
+        let c = b[i];
         let bad = match c {
             b':' => matches!(b.get(i + 1), Some(b' ' | b'\t')),
             b'#' => i > 0 && matches!(b[i - 1], b' ' | b'\t'),
@@ -191,6 +211,7 @@ fn plain_line_ok(line: &str, first: bool, ctx: Ctx) -> bool {
         if bad {
             return false;
         }
+        i += 1;
     }
     if line.ends_with(':') && !key {
         return false;
@@ -233,6 +254,13 @@ pub(crate) fn plain_text_ok(s: &str, ctx: Ctx) -> bool {
     if s.is_empty() {
         return false;
     }
+    if ctx.key && s.len() > 1024 && s.chars().count() > 1024 {
+        return false;
+    }
+    // Most text is one line, and a line break fails this check.
+    if plain_line_ok(s, true, ctx) {
+        return true;
+    }
     if s.contains('\n') {
         if ctx.key || s.starts_with('\n') || s.ends_with('\n') {
             return false;
@@ -254,10 +282,7 @@ pub(crate) fn plain_text_ok(s: &str, ctx: Ctx) -> bool {
         }
         return true;
     }
-    if ctx.key && s.len() > 1024 && s.chars().count() > 1024 {
-        return false;
-    }
-    plain_line_ok(s, true, ctx)
+    false
 }
 
 /// Can `s` be written single-quoted here?
@@ -613,6 +638,38 @@ mod tests {
         empty_ok: false,
         line_start: false,
     };
+
+    #[test]
+    fn long_lines_are_checked_like_short_ones() {
+        // The byte-at-a-time check, for comparison.
+        fn bytewise(line: &str, flow: bool) -> bool {
+            let b = line.as_bytes();
+            b.iter().enumerate().all(|(i, &c)| match c {
+                b':' => !matches!(b.get(i + 1), Some(b' ' | b'\t')),
+                b'#' => !(i > 0 && matches!(b[i - 1], b' ' | b'\t')),
+                b',' | b'[' | b']' | b'{' | b'}' => !flow,
+                b'\t' => true,
+                0..=0x1F | 0x7F => false,
+                _ => true,
+            }) && !line.chars().any(awkward)
+        }
+        let base = "abcdefghijklmnopqrstuvwx";
+        for special in [
+            ":", ": ", " #", "#", ",", "[", "}", "\t", "\u{7f}", "é", "\u{85}", "\n",
+        ] {
+            for at in 1..base.len() - 1 {
+                let line = format!("{}{special}{}", &base[..at], &base[at..]);
+                for ctx in [BLOCK, FLOW] {
+                    assert_eq!(
+                        plain_line_ok(&line, true, ctx),
+                        bytewise(&line, ctx.flow),
+                        "{line:?} (flow: {})",
+                        ctx.flow
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn plain_safety() {

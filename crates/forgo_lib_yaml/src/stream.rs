@@ -80,10 +80,9 @@ impl Stream {
     ///
     /// As [`Stream::parse`].
     pub fn parse_with(text: &str, options: &ParseOptions) -> Result<Stream> {
-        Ok(Stream {
-            docs: crate::stream_parallel::parse(text, options)?,
-            file: None,
-        })
+        let mut docs = crate::stream_parallel::parse(text, options)?;
+        docs.shrink_to_fit();
+        Ok(Stream { docs, file: None })
     }
 
     /// Decode bytes (UTF-8, UTF-16 or UTF-32, with or without a byte order

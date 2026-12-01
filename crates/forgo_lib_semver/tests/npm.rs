@@ -36,8 +36,8 @@ impl J {
         match e.node() {
             Node::Scalar(Scalar::Null) => J::Null,
             Node::Scalar(Scalar::Bool(b)) => J::Bool(*b),
-            Node::Scalar(Scalar::Num { text }) => J::Num(text.clone()),
-            Node::Scalar(Scalar::Str(s)) => J::Str(s.clone()),
+            Node::Scalar(Scalar::Num { text }) => J::Num(text.to_string()),
+            Node::Scalar(Scalar::Str(s)) => J::Str(s.to_string()),
             Node::Seq(items) => J::Arr(items.iter().map(J::of).collect()),
             Node::Map(entries) => J::Obj(
                 entries

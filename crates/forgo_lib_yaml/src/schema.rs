@@ -28,7 +28,13 @@ pub(crate) fn parse_bool(s: &str) -> Option<bool> {
 }
 
 fn digits(s: &str, radix: u32) -> bool {
-    !s.is_empty() && s.chars().all(|c| c.is_digit(radix))
+    !s.is_empty() && s.bytes().all(|c| char::from(c).is_digit(radix))
+}
+
+/// How many decimal digits `b` starts with.
+#[inline]
+fn leading_digits(b: &[u8]) -> usize {
+    b.iter().take_while(|c| c.is_ascii_digit()).count()
 }
 
 /// `[-+]?[0-9]+ | 0o[0-7]+ | 0x[0-9a-fA-F]+`
@@ -52,19 +58,30 @@ pub(crate) fn is_float(s: &str) -> bool {
     if matches!(body, ".inf" | ".Inf" | ".INF") {
         return true;
     }
-    let (mantissa, exp) = match body.find(['e', 'E']) {
-        Some(i) => (&body[..i], Some(&body[i + 1..])),
-        None => (body, None),
-    };
-    let ok_mantissa = match mantissa.split_once('.') {
-        Some((int, frac)) => {
-            (int.is_empty() && digits(frac, 10))
-                || (digits(int, 10) && (frac.is_empty() || digits(frac, 10)))
+    // One pass: digits, then `.` and digits, then the exponent.
+    let b = body.as_bytes();
+    let int = leading_digits(b);
+    let mut i = int;
+    let mut frac = 0;
+    if b.get(i) == Some(&b'.') {
+        frac = leading_digits(&b[i + 1..]);
+        i += 1 + frac;
+    }
+    if int + frac == 0 {
+        return false;
+    }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(b.get(i), Some(b'-' | b'+')) {
+            i += 1;
         }
-        None => digits(mantissa, 10),
-    };
-    let ok_exp = exp.is_none_or(|e| digits(e.strip_prefix(['-', '+']).unwrap_or(e), 10));
-    ok_mantissa && ok_exp
+        let exp = leading_digits(&b[i..]);
+        if exp == 0 {
+            return false;
+        }
+        i += exp;
+    }
+    i == b.len()
 }
 
 /// Parse core-schema integer text.
@@ -123,19 +140,7 @@ pub(crate) enum Kind {
 pub(crate) fn kind(text: &str, style: ScalarStyle, tag: Option<&str>) -> Kind {
     let core = tag.and_then(|t| t.strip_prefix(CORE));
     match (tag, core) {
-        (None, _) if style == ScalarStyle::Plain => {
-            if is_null(text) {
-                Kind::Null
-            } else if let Some(b) = parse_bool(text) {
-                Kind::Bool(b)
-            } else if is_int(text) {
-                Kind::Int
-            } else if is_float(text) {
-                Kind::Float
-            } else {
-                Kind::Str
-            }
-        }
+        (None, _) if style == ScalarStyle::Plain => plain_kind(text),
         (None, _) | (Some("!"), _) => Kind::Str,
         (_, Some("str")) => Kind::Str,
         (_, Some("null")) if is_null(text) => Kind::Null,
@@ -146,14 +151,36 @@ pub(crate) fn kind(text: &str, style: ScalarStyle, tag: Option<&str>) -> Kind {
     }
 }
 
+/// An untagged plain scalar's type. Most are strings, told apart by their
+/// first byte: only digits, signs and `.` start numbers, and only `~`,
+/// `n`, `N`, `t`, `T`, `f` and `F` start nulls and booleans.
+#[inline]
+fn plain_kind(text: &str) -> Kind {
+    match text.as_bytes().first() {
+        None => Kind::Null,
+        Some(b'0'..=b'9' | b'-' | b'+' | b'.') => {
+            if is_int(text) {
+                Kind::Int
+            } else if is_float(text) {
+                Kind::Float
+            } else {
+                Kind::Str
+            }
+        }
+        Some(b'~' | b'n' | b'N') if is_null(text) => Kind::Null,
+        Some(b't' | b'T' | b'f' | b'F') => parse_bool(text).map_or(Kind::Str, Kind::Bool),
+        Some(_) => Kind::Str,
+    }
+}
+
 /// Resolve a scalar's text using its style and resolved tag.
 #[cfg(test)]
 pub(crate) fn resolve(text: String, style: ScalarStyle, tag: Option<&str>) -> Scalar {
     match kind(&text, style, tag) {
         Kind::Null => Scalar::Null,
         Kind::Bool(b) => Scalar::Bool(b),
-        Kind::Int | Kind::Float => Scalar::Num { text },
-        Kind::Str => Scalar::Str(text),
+        Kind::Int | Kind::Float => Scalar::Num { text: text.into() },
+        Kind::Str => Scalar::Str(text.into()),
     }
 }
 
@@ -182,6 +209,69 @@ mod tests {
             "nULL", "yes", "on", "1_000", "0b11", "0x", "1e", "+.nan", "1.2.3", ".",
         ] {
             assert!(matches!(plain(s), Scalar::Str(_)), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn the_first_byte_shortcut_agrees_with_the_rules() {
+        let slow = |s: &str| {
+            if is_null(s) {
+                Kind::Null
+            } else if let Some(b) = parse_bool(s) {
+                Kind::Bool(b)
+            } else if is_int(s) {
+                Kind::Int
+            } else if is_float(s) {
+                Kind::Float
+            } else {
+                Kind::Str
+            }
+        };
+        for s in [
+            "", "~", "~~", "null", "nul", "Null", "NULL", "nULL", "true", "True", "TRUE", "tru",
+            "t", "false", "False", "FALSE", "f", "N", "n", "0", "-12", "+7", "0o17", "0x1F", "0x",
+            "1.5", ".5", "1.", "1e3", "-1.2E-3", ".inf", "-.Inf", "+.inf", ".NaN", "+.nan", ".",
+            "-", "+", "1.2.3", "e3", "inf", "nan", "yes", "web", "1_000", "é",
+        ] {
+            assert_eq!(plain_kind(s), slow(s), "{s:?}");
+        }
+    }
+
+    #[test]
+    fn floats_read_in_one_pass_as_the_grammar_says() {
+        // The grammar as written, for comparison.
+        fn spec(s: &str) -> bool {
+            if matches!(s, ".nan" | ".NaN" | ".NAN") {
+                return true;
+            }
+            let body = s.strip_prefix(['-', '+']).unwrap_or(s);
+            if matches!(body, ".inf" | ".Inf" | ".INF") {
+                return true;
+            }
+            let (mantissa, exp) = match body.find(['e', 'E']) {
+                Some(i) => (&body[..i], Some(&body[i + 1..])),
+                None => (body, None),
+            };
+            let ok_mantissa = match mantissa.split_once('.') {
+                Some((int, frac)) => {
+                    (int.is_empty() && digits(frac, 10))
+                        || (digits(int, 10) && (frac.is_empty() || digits(frac, 10)))
+                }
+                None => digits(mantissa, 10),
+            };
+            ok_mantissa && exp.is_none_or(|e| digits(e.strip_prefix(['-', '+']).unwrap_or(e), 10))
+        }
+        let alphabet = ['0', '7', '.', 'e', 'E', '+', '-', 'x', 'é'];
+        let mut words = vec![String::new()];
+        for _ in 0..5 {
+            let longer: Vec<String> = words
+                .iter()
+                .flat_map(|w| alphabet.iter().map(move |c| format!("{w}{c}")))
+                .collect();
+            for w in &longer {
+                assert_eq!(is_float(w), spec(w), "{w:?}");
+            }
+            words = longer;
         }
     }
 

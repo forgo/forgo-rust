@@ -51,14 +51,12 @@ jobs:
 
 /// Helper to create a simple string element
 pub fn str_elem(s: &str) -> Elem {
-    Elem::new(Node::Scalar(Scalar::Str(s.to_string())))
+    Elem::new(Node::Scalar(Scalar::Str(s.into())))
 }
 
 /// Helper to create a number element
 pub fn num_elem(n: &str) -> Elem {
-    Elem::new(Node::Scalar(Scalar::Num {
-        text: n.to_string(),
-    }))
+    Elem::new(Node::Scalar(Scalar::Num { text: n.into() }))
 }
 
 /// Helper to create a bool element
