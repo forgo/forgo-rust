@@ -458,8 +458,8 @@ its values borrow the input, while forgo_lib_toml copies the input into
 the document.
 
 **Memory.** forgo_lib_toml holds the least at its peak of all the crates
-measured: 1.7 MiB for zed's 489 KiB Cargo.lock, text included. It makes
-15 allocations for that parse; toml-spanner makes 11, and the others
+measured: 1.1 MiB for zed's 489 KiB Cargo.lock, text included. It makes
+9 allocations for that parse; toml-spanner makes 11, and the others
 thousands.
 
 **Writing.** Writing TOML from a value tree is the fastest measured: zed's
