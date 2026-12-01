@@ -68,6 +68,7 @@ mod path;
 mod read;
 #[cfg(feature = "serde")]
 mod serde_impl;
+mod stack;
 mod typed;
 
 pub use datetime::{Date, Datetime, Offset, Time};

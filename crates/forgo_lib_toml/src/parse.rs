@@ -6,9 +6,11 @@
 
 use crate::datetime::{self, DtError};
 use crate::doc::{
-    ArrayData, Document, Kind, NONE, Node, ParseOptions, Spans, TableSpan, Text, TomlVersion,
+    ArrayData, Document, Kind, NONE, Node, ParseOptions, Spans, TableSpan, Text, TomlVersion, room,
+    room_text,
 };
 use crate::error::{Error, ErrorKind};
+use crate::stack::Stack;
 
 pub(crate) fn parse(src: &str, options: &ParseOptions) -> Result<Document, Error> {
     run(src, options, options.editing)
@@ -56,11 +58,12 @@ fn run(src: &str, options: &ParseOptions, spans: bool) -> Result<Document, Error
 /// Parse `src` into `doc` (a root and nothing else), without setting its
 /// text.
 fn run_in(
-    doc: Document,
+    mut doc: Document,
     src: &str,
     options: &ParseOptions,
     spans: bool,
 ) -> Result<Document, Error> {
+    doc.progress = (0, src.len());
     if src.len() >= u32::MAX as usize {
         return Err(Error::at(
             src,
@@ -78,8 +81,8 @@ fn run_in(
         doc,
         v11: options.version == TomlVersion::V1_1,
         max_depth: options.max_depth,
-        keys: Vec::new(),
-        scratch: Vec::new(),
+        keys: Stack::new(),
+        scratch: Stack::new(),
         spans: spans.then(|| {
             // As much room as the document's own vectors start with.
             let per = |bytes: usize, min: usize| (src.len() / bytes).clamp(min, 1 << 20);
@@ -147,8 +150,8 @@ fn with_parser<T>(
         doc: std::mem::replace(doc, Document::placeholder()),
         v11: options.version == TomlVersion::V1_1,
         max_depth: options.max_depth,
-        keys: Vec::new(),
-        scratch: Vec::new(),
+        keys: Stack::new(),
+        scratch: Stack::new(),
         spans,
     };
     let r = f(&mut p);
@@ -180,9 +183,9 @@ struct Parser<'s> {
     max_depth: usize,
     /// The parts of the keys being parsed (an inline table's keys above
     /// the key it is the value of).
-    keys: Vec<Text>,
+    keys: Stack<Text, 8>,
     /// Items of the arrays being parsed (inner arrays above outer ones).
-    scratch: Vec<u32>,
+    scratch: Stack<u32, 64>,
     /// Where things are, when parsing for an edit.
     spans: Option<Box<Spans>>,
 }
@@ -635,6 +638,9 @@ impl<'s> Parser<'s> {
     /// section).
     fn header(&mut self) -> Result<u32, Error> {
         let start = self.i;
+        // How far the parser has got, for sizing the document's vectors:
+        // at each section, and each array (which can be long).
+        self.doc.progress.0 = start;
         self.i += 1;
         let array = self.peek() == Some(b'[');
         if array {
@@ -713,6 +719,7 @@ impl<'s> Parser<'s> {
             return match existing {
                 None => {
                     let (el, el_node) = self.doc.new_table(Kind::Element);
+                    room(&mut self.doc.arrays, 1, self.doc.progress);
                     self.doc.arrays.push(ArrayData {
                         start: el_node,
                         len: 1,
@@ -972,6 +979,7 @@ impl<'s> Parser<'s> {
             );
         }
         let open = self.i;
+        self.doc.progress.0 = open;
         self.i += 1;
         let mark = self.scratch.len();
         loop {
@@ -1013,9 +1021,12 @@ impl<'s> Parser<'s> {
             }
         }
         let start = self.doc.items.len() as u32;
-        self.doc.items.extend_from_slice(&self.scratch[mark..]);
+        let new = &self.scratch[mark..];
+        room(&mut self.doc.items, new.len(), self.doc.progress);
+        self.doc.items.extend_from_slice(new);
         self.scratch.truncate(mark);
         let len = self.doc.items.len() as u32 - start;
+        room(&mut self.doc.arrays, 1, self.doc.progress);
         self.doc.arrays.push(ArrayData {
             start,
             len,
@@ -1109,7 +1120,14 @@ impl<'s> Parser<'s> {
     // Strings
     // -----------------------------------------------------------------
 
-    fn side_start(&self) -> u32 {
+    fn side_start(&mut self) -> u32 {
+        if self.doc.side.capacity() == 0 {
+            // The first decoded string: room for a share of the text left.
+            let left = self.src.len() - self.i;
+            self.doc.side.reserve_exact(64 + left / 16);
+        } else {
+            room_text(&mut self.doc.side, 64, self.doc.progress);
+        }
         self.doc.side.len() as u32
     }
 
@@ -1474,6 +1492,13 @@ impl<'s> Parser<'s> {
                 Ok((dt, end)) => {
                     self.i = end;
                     self.after_scalar()?;
+                    if self.doc.datetimes.capacity() == 0 {
+                        // The first: room for one in every 256 bytes left.
+                        let left = self.src.len() - self.i;
+                        self.doc.datetimes.reserve_exact(4 + left / 256);
+                    } else {
+                        room(&mut self.doc.datetimes, 1, self.doc.progress);
+                    }
                     self.doc.datetimes.push(dt);
                     Ok(Node::Datetime((self.doc.datetimes.len() - 1) as u32))
                 }

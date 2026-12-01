@@ -196,17 +196,17 @@ const REASONS: &[Reason] = &[
     Reason {
         metric: "Allocations",
         input: "",
-        why: "a document is a few growable arrays (nodes, tables, entries, items, text), each allocated on its own; toml-spanner puts everything in one `unsafe` bump arena. In return, the arrays hold less at their peak on most inputs",
+        why: "a document is a copy of its text and a few arrays (nodes, tables, entries, arrays, items), each allocated on its own, and a hash index for each large table; toml-spanner puts everything in one `unsafe` bump arena. In return, the document holds less at its peak on every input",
     },
     Reason {
         metric: "Peak heap",
         input: "",
-        why: "the document holds a copy of its text (19 KB for ruff's pyproject.toml) beside its index, for editing; toml-spanner borrows the text",
+        why: "the document holds a copy of its text beside its index, for editing; toml-spanner borrows the text",
     },
     Reason {
         metric: "Heap kept by the result",
         input: "",
-        why: "the document holds a copy of its text (19 KB for ruff's pyproject.toml) beside its index, for editing; toml-spanner borrows the text",
+        why: "the document holds a copy of its text beside its index, for editing; toml-spanner borrows the text",
     },
     Reason {
         metric: "Threads, separate documents: MB/s in total",

@@ -13,7 +13,7 @@ use std::fmt;
 use std::sync::OnceLock;
 
 /// Text in the document: a range of the source, or of the side buffer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Text {
     pub(crate) start: u32,
     pub(crate) end: u32,
@@ -165,6 +165,55 @@ pub struct Document {
     pub(crate) spans: Option<Box<Spans>>,
     /// The file it was read from ([`Document::read`]), for errors.
     pub(crate) file: Option<std::sync::Arc<std::path::Path>>,
+    /// While parsing: how far the parser has got (as of its last section
+    /// or array), and how long the text is: vectors that fill up grow by
+    /// what the text so far needed.
+    pub(crate) progress: (usize, usize),
+}
+
+/// Make room in `v` for `extra` more. A full vector grows to what the
+/// share of the text parsed so far (`progress`) suggests the whole needs,
+/// and an eighth more: at least by half, at most fourfold.
+#[inline]
+pub(crate) fn room<T>(v: &mut Vec<T>, extra: usize, progress: (usize, usize)) {
+    if v.capacity() - v.len() < extra {
+        grow(v, extra, progress);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn grow<T>(v: &mut Vec<T>, extra: usize, progress: (usize, usize)) {
+    let len = v.len();
+    v.reserve_exact(grown(len, extra, progress) - len);
+}
+
+/// What a full vector of `len` grows to (see [`room`]).
+fn grown(len: usize, extra: usize, (parsed, size): (usize, usize)) -> usize {
+    let guess = if parsed > 0 && parsed < size {
+        (len as u128 * size as u128 * 9 / (8 * parsed as u128)) as usize
+    } else {
+        0
+    };
+    guess
+        .min(4 * len + 64)
+        .max(len + len / 2 + 16)
+        .max(len + extra)
+}
+
+/// [`room`] for text.
+#[inline]
+pub(crate) fn room_text(s: &mut String, extra: usize, progress: (usize, usize)) {
+    if s.capacity() - s.len() < extra {
+        grow_text(s, extra, progress);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn grow_text(s: &mut String, extra: usize, progress: (usize, usize)) {
+    let len = s.len();
+    s.reserve_exact(grown(len, extra, progress) - len);
 }
 
 /// Where the parts of a document are in its text, for editing: recorded
@@ -344,26 +393,29 @@ impl TableData {
 
 impl Document {
     pub(crate) fn empty(src: &str) -> Document {
-        // Room for what typical TOML holds per byte (manifests, lock
-        // files, configuration), so most documents never regrow.
+        // Room for what real files (manifests, lock files, configuration)
+        // hold per byte at their sparsest; denser text grows its vectors
+        // once or twice, by what it needed so far (see `room`). Small
+        // documents get room for a few edits too.
         let per = |bytes: usize, min: usize| (src.len() / bytes).clamp(min, 1 << 20);
-        let mut nodes = Vec::with_capacity(per(16, 64));
+        let mut nodes = Vec::with_capacity(per(40, 96));
         nodes.push(Node::Table(0));
-        let mut tables = Vec::with_capacity(per(64, 8));
+        let mut tables = Vec::with_capacity(per(256, 16));
         tables.push(TableData::new(Kind::Root));
         Document {
             src: Box::from(""),
             side: String::new(),
             nodes,
             tables,
-            arrays: Vec::with_capacity(per(128, 8)),
-            entries: Vec::with_capacity(per(20, 32)),
-            items: Vec::with_capacity(per(64, 16)),
+            arrays: Vec::with_capacity(per(320, 16)),
+            entries: Vec::with_capacity(per(60, 48)),
+            items: Vec::with_capacity(per(40, 32)),
             datetimes: Vec::new(),
             indexes: Vec::new(),
             options: ParseOptions::default(),
             spans: None,
             file: None,
+            progress: (0, src.len()),
         }
     }
 
@@ -383,6 +435,7 @@ impl Document {
             options: ParseOptions::default(),
             spans: None,
             file: None,
+            progress: (0, 0),
         }
     }
 
@@ -495,6 +548,13 @@ impl Document {
 
     /// After parsing: move the elements of arrays of tables to `items`.
     pub(crate) fn finish(&mut self) {
+        let elements: u32 = self
+            .arrays
+            .iter()
+            .filter(|a| a.is_tables())
+            .map(|a| a.len)
+            .sum();
+        self.items.reserve_exact(elements as usize);
         for a in &mut self.arrays {
             if a.last == NONE {
                 continue;
@@ -731,11 +791,13 @@ impl Document {
     }
 
     pub(crate) fn push_node(&mut self, n: Node) -> u32 {
+        room(&mut self.nodes, 1, self.progress);
         self.nodes.push(n);
         (self.nodes.len() - 1) as u32
     }
 
     pub(crate) fn new_table(&mut self, kind: Kind) -> (u32, u32) {
+        room(&mut self.tables, 1, self.progress);
         self.tables.push(TableData::new(kind));
         let id = (self.tables.len() - 1) as u32;
         (id, self.push_node(Node::Table(id)))
@@ -815,6 +877,7 @@ impl Document {
     /// Add `key` (not already in `t`) for `node`.
     pub(crate) fn insert_entry(&mut self, src: &str, t: u32, key: Text, node: u32) {
         let idx = self.entries.len() as u32;
+        room(&mut self.entries, 1, self.progress);
         self.entries.push(Entry {
             key,
             node,
@@ -860,8 +923,10 @@ impl Document {
     }
 
     fn rebuild_index(&mut self, src: &str, t: u32) {
+        // Room for eight times the keys: a growing table is indexed again
+        // when half full, at four times as many keys.
         let n = self.tables[t as usize].len as usize;
-        let cap = (4 * n).next_power_of_two();
+        let cap = (8 * n).next_power_of_two();
         let mut index = vec![0u32; cap];
         let mut e = self.tables[t as usize].first;
         while e != NONE {
@@ -876,6 +941,9 @@ impl Document {
         match self.tables[t as usize].index {
             NONE => {
                 self.tables[t as usize].index = self.indexes.len() as u32;
+                if self.indexes.is_empty() {
+                    self.indexes.reserve_exact(8);
+                }
                 self.indexes.push(index);
             }
             i => self.indexes[i as usize] = index,
@@ -1281,5 +1349,38 @@ impl fmt::Display for Value<'_> {
     /// `{ a = 1 }`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(&self.to_item(), f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_vectors_grow_by_what_the_text_so_far_needed() {
+        // A quarter through the text with 100: room for the whole, and an
+        // eighth more.
+        assert_eq!(grown(100, 1, (250, 1000)), 450);
+        // Early on, at most fourfold; at the end, by half.
+        assert_eq!(grown(10, 1, (10, 1000)), 104);
+        assert_eq!(grown(100, 1, (1000, 1000)), 166);
+        // Always room for what is asked.
+        assert_eq!(grown(10, 1000, (500, 1000)), 1010);
+    }
+
+    #[test]
+    fn dense_and_sparse_text_parse_alike() {
+        // Vectors that start too small for the text grow while parsing.
+        let dense: String = (0..5000).map(|i| format!("k{i} = [{i}, {i}]\n")).collect();
+        let doc = Document::parse(&dense).unwrap();
+        assert_eq!(doc.get_as::<Vec<i64>>("k4999").unwrap(), [4999, 4999]);
+        let sparse = format!("# {}\nk = 1\n", "x".repeat(100_000));
+        assert_eq!(
+            Document::parse(&sparse)
+                .unwrap()
+                .get_as::<i64>("k")
+                .unwrap(),
+            1
+        );
     }
 }
