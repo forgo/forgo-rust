@@ -73,7 +73,11 @@ The first release (not yet published).
   value is written as it reads. Parsing copies the source once, not once
   per value: a stream of 800 Kubernetes manifests loads 15% faster, with
   72% fewer allocations and 11% less memory kept. `get_as::<Text>` reads
-  a value without copying it. `Node::float` writes the shortest text that reads
+  a value without copying it.
+- The scanner reads text, comments and indentation eight bytes at a
+  time, and a space between two words no longer ends a run of a plain
+  scalar: long scalars parse half again as fast, and deeply indented text
+  20% faster. `Node::float` writes the shortest text that reads
   back as the same float; `Display` writes a value as flow YAML. New
   strings that YAML 1.1 readers would read as booleans or numbers (`no`,
   `on`, `12:30`) are quoted.

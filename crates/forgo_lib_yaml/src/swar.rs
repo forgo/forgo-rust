@@ -8,6 +8,9 @@
 const LO: u64 = 0x0101_0101_0101_0101;
 const HI: u64 = 0x8080_8080_8080_8080;
 
+/// Eight spaces.
+pub(crate) const SPACES: u64 = LO * b' ' as u64;
+
 /// The eight bytes of `b` from `i`, little-endian (the first byte lowest),
 /// if there are eight.
 #[inline(always)]
@@ -35,6 +38,19 @@ pub(crate) const fn non_ascii(x: u64) -> u64 {
     x & HI
 }
 
+/// Bytes that continue a UTF-8 character (`10xxxxxx`), flagged exactly.
+#[inline(always)]
+pub(crate) const fn continuation(x: u64) -> u64 {
+    x & !(x << 1) & HI
+}
+
+/// The first `k` bytes of `x` (all eight for `k` of 8 or more), the
+/// rest zero.
+#[inline(always)]
+pub(crate) const fn below(x: u64, k: usize) -> u64 {
+    if k >= 8 { x } else { x & ((1 << (8 * k)) - 1) }
+}
+
 /// The index in the word of the lowest flagged byte (`m` not zero).
 #[inline(always)]
 pub(crate) const fn first(m: u64) -> usize {
@@ -55,6 +71,13 @@ mod tests {
         assert_eq!(eq(x, b'z'), 0);
         assert_eq!(control(word(b"plain te", 0).unwrap()), 0);
         assert_eq!(first(control(word(b"\x7fxxxxxxx", 0).unwrap())), 0);
+        assert_eq!(continuation(x).count_ones(), 1);
+        assert_eq!(
+            continuation(word("ééé!!".as_bytes(), 0).unwrap()).count_ones(),
+            3
+        );
+        assert_eq!(below(x, 2), u64::from_le_bytes(*b"ab\0\0\0\0\0\0"));
+        assert_eq!(below(x, 8), x);
         assert!(word(b"short", 0).is_none());
         assert!(word(b"eight by", 1).is_none());
     }
