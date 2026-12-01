@@ -18,6 +18,7 @@
 use super::chars::*;
 use super::event::{BlockHeader, Chomping, Mark, ScalarStyle};
 use crate::error::Error;
+use crate::swar;
 use std::borrow::Cow;
 use std::collections::VecDeque;
 
@@ -250,43 +251,59 @@ impl<'a> Scanner<'a> {
         self.src[self.mark.index..].chars().nth(n)
     }
 
-    /// Advance over `nb-char`s up to a line break or the end of input
-    /// (printable ASCII fast path).
+    /// Advance over `nb-char`s up to a line break or the end of input.
     fn skip_to_break(&mut self) -> Res<()> {
+        match self.nb_run() {
+            None => Ok(()),
+            Some(c) => Err(self.err_here(format!("invalid character U+{:04X}", c as u32))),
+        }
+    }
+
+    /// Advance over `nb-char`s up to a line break or the end of input, or
+    /// to a character that isn't one (returned). Printable ASCII goes
+    /// eight bytes at a time.
+    fn nb_run(&mut self) -> Option<char> {
         let bytes = self.bytes;
         let (mut i, mut col) = (self.mark.index, self.mark.col);
-        loop {
+        let bad = loop {
+            while let Some(x) = swar::word(bytes, i) {
+                let m = swar::control(x) | swar::non_ascii(x);
+                if m != 0 {
+                    let k = swar::first(m);
+                    i += k;
+                    col += k;
+                    break;
+                }
+                i += 8;
+                col += 8;
+            }
             match bytes.get(i) {
-                None | Some(b'\n' | b'\r') => break,
+                None | Some(b'\n' | b'\r') => break None,
                 Some(&b) if b == b'\t' || (0x20..0x7F).contains(&b) => {
                     i += 1;
                     col += 1;
                 }
-                Some(&b) if b < 0x80 => {
-                    self.mark.index = i;
-                    self.mark.col = col;
-                    return Err(self.err_here(format!("invalid character U+{b:04X}")));
-                }
+                Some(&b) if b < 0x80 => break Some(char::from(b)),
                 Some(_) => {
                     let c = self.src[i..].chars().next().unwrap_or('\0');
                     if !is_nb_char(c) {
-                        self.mark.index = i;
-                        self.mark.col = col;
-                        return Err(self.err_here(format!("invalid character U+{:04X}", c as u32)));
+                        break Some(c);
                     }
                     i += c.len_utf8();
                     col += 1;
                 }
             }
-        }
+        };
         self.mark.index = i;
         self.mark.col = col;
-        Ok(())
+        bad
     }
 
     /// Advance over one run of plain-scalar characters: up to white space,
     /// a line break, a `:` that ends the scalar, or (in flow context) a
-    /// flow indicator. Returns whether anything was consumed.
+    /// flow indicator. A single space between two such characters is part
+    /// of the run (it is part of the scalar). Returns whether anything was
+    /// consumed.
     fn plain_run(&mut self, flow: bool) -> Res<bool> {
         let bytes = self.bytes;
         let start = self.mark.index;
@@ -296,8 +313,41 @@ impl<'a> Scanner<'a> {
             Some(b',' | b'[' | b']' | b'{' | b'}') => flow,
             _ => false,
         };
-        while let Some(&b) = bytes.get(i) {
+        loop {
+            // Characters that can't end the run, eight bytes at a time.
+            while let Some(x) = swar::word(bytes, i) {
+                let mut m =
+                    swar::control(x) | swar::non_ascii(x) | swar::eq(x, b' ') | swar::eq(x, b':');
+                if flow {
+                    m |= swar::eq(x, b',')
+                        | swar::eq(x, b'[')
+                        | swar::eq(x, b']')
+                        | swar::eq(x, b'{')
+                        | swar::eq(x, b'}');
+                }
+                if m != 0 {
+                    let k = swar::first(m);
+                    i += k;
+                    col += k;
+                    break;
+                }
+                i += 8;
+                col += 8;
+            }
+            let Some(&b) = bytes.get(i) else { break };
             match b {
+                // A space before another plain character: on the same
+                // line, a space is kept, so the run goes on.
+                b' ' if bytes.get(i + 1).is_some_and(|&n| {
+                    (0x21..=0x7E).contains(&n)
+                        && n != b'#'
+                        && n != b':'
+                        && !(flow && matches!(n, b',' | b'[' | b']' | b'{' | b'}'))
+                }) =>
+                {
+                    i += 1;
+                    col += 1;
+                }
                 b' ' | b'\t' | b'\n' | b'\r' => break,
                 b',' | b'[' | b']' | b'{' | b'}' if flow => break,
                 b':' if ends_scalar(bytes.get(i + 1)) => break,
@@ -668,7 +718,17 @@ impl<'a> Scanner<'a> {
             }
             let line_start = self.mark.col == 0;
             let mut spaces = 0usize;
-            while let Some(b) = self.byte_at(0) {
+            loop {
+                // Indentation, eight spaces at a time.
+                if swar::word(self.bytes, self.mark.index) == Some(swar::SPACES) {
+                    if line_start && spaces == self.mark.col {
+                        spaces += 8;
+                    }
+                    self.mark.index += 8;
+                    self.mark.col += 8;
+                    continue;
+                }
+                let Some(b) = self.byte_at(0) else { break };
                 match b {
                     b' ' => {
                         if line_start && spaces == self.mark.col {
@@ -727,16 +787,8 @@ impl<'a> Scanner<'a> {
         }
         self.advance();
         let text_start = self.mark.index;
-        while let Some(c) = self.ch() {
-            if is_break(c) {
-                break;
-            }
-            if !is_nb_char(c) {
-                return Err(
-                    self.err_here(format!("invalid character U+{:04X} in comment", c as u32))
-                );
-            }
-            self.advance();
+        if let Some(c) = self.nb_run() {
+            return Err(self.err_here(format!("invalid character U+{:04X} in comment", c as u32)));
         }
         self.comments.push(Comment {
             start,
@@ -1145,7 +1197,8 @@ impl<'a> Scanner<'a> {
     fn skip_blanks(&mut self) -> bool {
         let start = self.mark.index;
         while self.at_blank() {
-            self.advance();
+            self.mark.index += 1;
+            self.mark.col += 1;
         }
         self.mark.index > start
     }
@@ -1486,7 +1539,8 @@ impl<'a> Scanner<'a> {
         loop {
             let line = self.mark;
             while self.byte_at(0) == Some(b' ') {
-                self.advance();
+                self.mark.index += 1;
+                self.mark.col += 1;
             }
             let spaces = self.mark.col;
             if self.at_break() {
@@ -1524,7 +1578,8 @@ impl<'a> Scanner<'a> {
     fn scan_block_breaks(&mut self, indent: i64, breaks: &mut String) -> Res<()> {
         loop {
             while (self.mark.col as i64) < indent && self.byte_at(0) == Some(b' ') {
-                self.advance();
+                self.mark.index += 1;
+                self.mark.col += 1;
             }
             if self.is_z() && self.mark.col > 0 && (self.mark.col as i64) < indent {
                 // A last line of spaces without a line break.
@@ -1618,10 +1673,31 @@ impl<'a> Scanner<'a> {
                 // white space or control character).
                 let run_start = self.mark.index;
                 let (mut i, mut cols) = (run_start, 0usize);
-                while let Some(&b) = self.bytes.get(i) {
+                let special = |b: u8| match b {
+                    b'\'' => single,
+                    b'"' | b'\\' => !single,
+                    _ => false,
+                };
+                loop {
+                    // Eight bytes at a time; a character's continuation
+                    // bytes add no column.
+                    while let Some(x) = swar::word(self.bytes, i) {
+                        let mut m = swar::control(x) | swar::eq(x, b' ');
+                        m |= if single {
+                            swar::eq(x, b'\'')
+                        } else {
+                            swar::eq(x, b'"') | swar::eq(x, b'\\')
+                        };
+                        let k = if m == 0 { 8 } else { swar::first(m) };
+                        i += k;
+                        cols += k - swar::continuation(swar::below(x, k)).count_ones() as usize;
+                        if m != 0 {
+                            break;
+                        }
+                    }
+                    let Some(&b) = self.bytes.get(i) else { break };
                     let ordinary = match b {
-                        b'\'' => !single,
-                        b'"' | b'\\' => single,
+                        _ if special(b) => false,
                         0x21..=0x7E | 0xC0.. => true,
                         0x80..=0xBF => {
                             // UTF-8 continuation byte: same character.
@@ -1677,7 +1753,9 @@ impl<'a> Scanner<'a> {
                         break;
                     }
                     let esc_mark = self.mark;
-                    self.advance();
+                    // `\` and an escape letter are ASCII.
+                    self.mark.index += 1;
+                    self.mark.col += 1;
                     let Some(e) = self.ch() else {
                         return Err(self.err(
                             start,
@@ -1706,7 +1784,8 @@ impl<'a> Scanner<'a> {
                     };
                     if let Some(ch) = simple {
                         buf.push(ch);
-                        self.advance();
+                        self.mark.index += 1;
+                        self.mark.col += 1;
                         continue;
                     }
                     let digits = match e {
@@ -1719,18 +1798,17 @@ impl<'a> Scanner<'a> {
                             );
                         }
                     };
-                    self.advance();
-                    let hex_start = self.mark.index;
-                    for _ in 0..digits {
-                        if !self.byte_at(0).is_some_and(|b| b.is_ascii_hexdigit()) {
-                            return Err(
-                                self.err(esc_mark, "expected hex digits in escape sequence")
-                            );
-                        }
-                        self.advance();
-                    }
-                    let mut cp =
-                        u32::from_str_radix(&self.src[hex_start..self.mark.index], 16).unwrap();
+                    let hex_start = self.mark.index + 1;
+                    let Some(hex) = self
+                        .bytes
+                        .get(hex_start..hex_start + digits)
+                        .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
+                    else {
+                        return Err(self.err(esc_mark, "expected hex digits in escape sequence"));
+                    };
+                    let mut cp = hex.iter().fold(0u32, |v, &h| (v << 4) | hex_value(h));
+                    self.mark.index = hex_start + digits;
+                    self.mark.col += 1 + digits;
                     // JSON-style surrogate pair: \uD83D\uDE00.
                     if (0xD800..0xDC00).contains(&cp) {
                         let i = self.mark.index;
@@ -1963,6 +2041,16 @@ impl<'a> Scanner<'a> {
     }
 }
 
+/// The value of an ASCII hex digit.
+#[inline]
+fn hex_value(h: u8) -> u32 {
+    u32::from(match h {
+        b'0'..=b'9' => h - b'0',
+        b'a'..=b'f' => h - b'a' + 10,
+        _ => h - b'A' + 10,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2010,6 +2098,78 @@ mod tests {
         assert_eq!(s.comments[1].text, " tail");
         assert!(s.comments[1].trailing);
         assert_eq!((s.comments[1].start.line, s.comments[1].start.col), (1, 5));
+    }
+
+    /// Every token's line and column, recounted from its byte offset.
+    fn check_marks(src: &str) {
+        let at = |index: usize| {
+            let before = &src[..index];
+            let line = before.matches('\n').count();
+            let start = before.rfind('\n').map_or(0, |i| i + 1);
+            (line, before[start..].chars().count())
+        };
+        let mut s = Scanner::new(src);
+        loop {
+            let t = s.next_token().unwrap_or_else(|e| panic!("{src:?}: {e}"));
+            for m in [t.start, t.end] {
+                assert_eq!((m.line, m.col), at(m.index), "{src:?} at byte {}", m.index);
+            }
+            if matches!(t.kind, TokenKind::StreamEnd) {
+                break;
+            }
+        }
+        for c in &s.comments {
+            assert_eq!((c.end.line, c.end.col), at(c.end.index), "{src:?}");
+        }
+    }
+
+    #[test]
+    fn long_runs_keep_lines_and_columns() {
+        let words = "grüße aus köln, 東京 und zürich ok";
+        for src in [
+            format!("key: {words} {words}\nnext: x\n"),
+            format!("key: '{words} {words}'\nnext: x\n"),
+            format!("key: \"{words} \\u00e9 {words}\"\nnext: x\n"),
+            format!("key: |\n  {words}\n  {words}\nnext: x # {words}\n"),
+            format!("[{words}, '{words}', \"{words}\"]\n"),
+            format!("{}deep: {words}\n", " ".repeat(0)),
+            format!("a:\n{}b: {words}\n", " ".repeat(19)),
+        ] {
+            check_marks(&src);
+        }
+    }
+
+    #[test]
+    fn single_spaces_stay_in_the_scalar() {
+        assert_eq!(
+            kinds("a b c: d e #f\n"),
+            [
+                "StreamStart",
+                "BlockMappingStart",
+                "Key",
+                "S(a b c)",
+                "Value",
+                "S(d e)",
+                "BlockEnd",
+                "StreamEnd"
+            ]
+        );
+        assert_eq!(
+            kinds("[a b, c ]"),
+            [
+                "StreamStart",
+                "FlowSequenceStart",
+                "S(a b)",
+                "FlowEntry",
+                "S(c)",
+                "FlowSequenceEnd",
+                "StreamEnd"
+            ]
+        );
+        assert_eq!(kinds("x :y")[1], "S(x :y)");
+        assert_eq!(kinds("'a b ' ")[1], "S(a b )");
+        assert_eq!(kinds("\"a \\\" b \\u00e9\"")[1], "S(a \" b é)");
+        assert_eq!(kinds("'a  \n  b'")[1], "S(a b)");
     }
 
     #[test]

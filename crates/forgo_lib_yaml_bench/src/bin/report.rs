@@ -1127,18 +1127,8 @@ const SCORED: &[Scored] = &[
 const REASONS: &[Reason] = &[
     Reason {
         metric: "Parse to events, MB/s",
-        input: "long",
-        why: "most of the time goes to copying long scalars, which the fastest scanners all do at about the same speed",
-    },
-    Reason {
-        metric: "Parse to events, MB/s",
         input: "flow",
         why: "every `{`, `,` and `:` is a token in each scanner; libyaml-safer, a port of libyaml's C, is as fast on dense flow collections",
-    },
-    Reason {
-        metric: "Load, MB/s",
-        input: "long",
-        why: "most of the time goes to copying long scalars, which the fastest loaders all do at about the same speed",
     },
     Reason {
         metric: "Allocations",

@@ -775,3 +775,53 @@ fn yaml_test_suite() {
         panic!("yaml-test-suite gate failed:\n  {}", problems.join("\n  "));
     }
 }
+
+/// Every event's line and column, for every valid case, match its byte
+/// offset (the scanner moves eight bytes at a time over runs of text).
+#[test]
+fn event_positions_match_their_offsets() {
+    let root = data_dir();
+    if !root.join(".pinned-commit").exists() {
+        return; // `yaml_test_suite` reports the missing data
+    }
+    for case in discover(&root) {
+        let Ok(text) = std::str::from_utf8(&case.yaml) else {
+            continue;
+        };
+        if case.error || text.contains('\u{FEFF}') {
+            continue;
+        }
+        let at = |index: usize| {
+            let (mut line, mut col, mut prev) = (0, 0, '\0');
+            for c in text[..index].chars() {
+                match c {
+                    '\n' if prev == '\r' => {}
+                    '\n' | '\r' => {
+                        line += 1;
+                        col = 0;
+                    }
+                    _ => col += 1,
+                }
+                prev = c;
+            }
+            (line, col)
+        };
+        for event in forgo_lib_yaml::syntax::events(text) {
+            let (_, span) = event.unwrap_or_else(|e| panic!("{}: {e}", case.id));
+            // At the end of the text, a position is on a new line, as in
+            // libyaml.
+            for m in [span.start, span.end]
+                .into_iter()
+                .filter(|m| m.index < text.len())
+            {
+                assert_eq!(
+                    (m.line, m.col),
+                    at(m.index),
+                    "{} at byte {}",
+                    case.id,
+                    m.index
+                );
+            }
+        }
+    }
+}
