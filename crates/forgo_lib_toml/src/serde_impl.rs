@@ -11,7 +11,7 @@
 //! ``"`package.version`: invalid type: integer `1`, expected a string"``.
 
 use crate::datetime::Datetime;
-use crate::doc::{Array, Document, Table, TableIter, Value};
+use crate::doc::{Array, ArrayIter, Document, Table, TableIter, Value};
 use crate::error::{Error, ErrorKind, Result};
 use crate::item::Item;
 use crate::path::{Path, Seg};
@@ -237,7 +237,7 @@ impl<'de> Deserializer<'de> for Deser<'de> {
             }),
             Value::Datetime(d) => visitor.visit_string(d.to_string()),
             Value::Array(a) => visitor.visit_seq(Seq {
-                array: a,
+                items: a.iter(),
                 next: 0,
                 typed: self.typed,
             }),
@@ -305,7 +305,7 @@ impl<'de> Deserializer<'de> for Deser<'de> {
 }
 
 struct Seq<'de> {
-    array: Array<'de>,
+    items: ArrayIter<'de>,
     next: usize,
     typed: bool,
 }
@@ -314,7 +314,7 @@ impl<'de> SeqAccess<'de> for Seq<'de> {
     type Error = Error;
 
     fn next_element_seed<T: DeserializeSeed<'de>>(&mut self, seed: T) -> Result<Option<T::Value>> {
-        let Some(value) = self.array.get(self.next) else {
+        let Some(value) = self.items.next() else {
             return Ok(None);
         };
         let i = self.next;
@@ -328,7 +328,7 @@ impl<'de> SeqAccess<'de> for Seq<'de> {
     }
 
     fn size_hint(&self) -> Option<usize> {
-        Some(self.array.len() - self.next)
+        Some(self.items.len())
     }
 }
 
@@ -342,7 +342,7 @@ impl<'de> MapAccess<'de> for Map<'de> {
     type Error = Error;
 
     fn next_key_seed<K: DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>> {
-        let at = self.iter.key_offset();
+        let entry = self.iter.position();
         let Some((key, value)) = self.iter.next() else {
             return Ok(None);
         };
@@ -353,7 +353,7 @@ impl<'de> MapAccess<'de> for Map<'de> {
             .map(Some)
             .map_err(|e| {
                 let e = under(Seg::key(key))(e);
-                match at {
+                match self.iter.key_offset(entry) {
                     Some(at) => e.or_at(self.iter.source(), at),
                     None => e,
                 }

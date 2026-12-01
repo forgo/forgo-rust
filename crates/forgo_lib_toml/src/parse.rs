@@ -1508,6 +1508,10 @@ impl<'s> Parser<'s> {
                 Err(DtError::Range(at, why)) => self.err(at, ErrorKind::Datetime, why),
             };
         }
+        if let Some((v, end)) = plain_integer(b, s) {
+            self.i = end;
+            return Ok(Node::Integer(v));
+        }
         let mut end = s;
         while b
             .get(end)
@@ -1521,6 +1525,39 @@ impl<'s> Parser<'s> {
         self.after_scalar()?;
         Ok(node)
     }
+}
+
+/// Most numbers: a decimal integer without underscores or a leading zero
+/// (`8080`, `-3`), read in one pass, with where it ends. `None` for
+/// anything else (floats, other bases, underscores, too large), which the
+/// full rules read.
+#[inline]
+fn plain_integer(b: &[u8], s: usize) -> Option<(i64, usize)> {
+    let (negative, mut i) = match b.get(s) {
+        Some(b'-') => (true, s + 1),
+        Some(b'+') => (false, s + 1),
+        _ => (false, s),
+    };
+    let first = i;
+    let mut v: i64 = 0;
+    while let Some(&c) = b.get(i)
+        && c.is_ascii_digit()
+    {
+        let d = i64::from(c - b'0');
+        v = v.checked_mul(10)?;
+        v = if negative {
+            v.checked_sub(d)?
+        } else {
+            v.checked_add(d)?
+        };
+        i += 1;
+    }
+    let digits = i - first;
+    let ends = matches!(
+        b.get(i),
+        None | Some(b' ' | b'\t' | b'\n' | b'\r' | b'#' | b',' | b']' | b'}')
+    );
+    (digits > 0 && ends && (digits == 1 || b[first] != b'0')).then_some((v, i))
 }
 
 /// Digits with single underscores between them (`1_000`), in a base.
@@ -1663,6 +1700,49 @@ fn number(tok: &str) -> Result<Node, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plain_integers_read_as_the_full_rules_read_them() {
+        for tok in [
+            "0",
+            "7",
+            "-0",
+            "+0",
+            "8080",
+            "-3",
+            "+42",
+            "9223372036854775807",
+            "-9223372036854775808",
+            "9223372036854775808",
+            "00",
+            "01",
+            "-01",
+            "1_000",
+            "1.5",
+            "1e3",
+            "0x1F",
+            "inf",
+            "-",
+            "+",
+            "12a",
+        ] {
+            for end in ["", " ", ",", "]", "}", "\n", "\r\n", "#", "\t"] {
+                let text = format!("{tok}{end}");
+                let fast = plain_integer(text.as_bytes(), 0);
+                if let Some((v, at)) = fast {
+                    assert_eq!(at, tok.len(), "{text:?}");
+                    assert_eq!(number(tok), Ok(Node::Integer(v)), "{text:?}");
+                }
+            }
+        }
+        let doc = Document::parse("a = [0, -3, 8080]\nb = { c = -9223372036854775808 }\n").unwrap();
+        assert_eq!(doc.get_as::<Vec<i64>>("a").unwrap(), [0, -3, 8080]);
+        assert_eq!(doc.get_as::<i64>("b.c").unwrap(), i64::MIN);
+        // Not plain: left to the full rules.
+        assert!(plain_integer(b"1_000", 0).is_none());
+        assert!(plain_integer(b"01", 0).is_none());
+        assert!(plain_integer(b"9223372036854775808", 0).is_none());
+    }
 
     #[test]
     fn swar_scan_matches_a_byte_loop() {

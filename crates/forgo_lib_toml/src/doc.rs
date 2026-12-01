@@ -1159,10 +1159,16 @@ pub struct TableIter<'a> {
 
 #[cfg(feature = "serde")]
 impl<'a> TableIter<'a> {
-    /// Where the next entry's key is written in the document's text (at
-    /// its quote, if quoted); `None` at the end, or for a key with escapes.
-    pub(crate) fn key_offset(&self) -> Option<usize> {
-        let key = self.doc.entries.get(self.next as usize)?.key;
+    /// The next entry (for [`TableIter::key_offset`] once it has been
+    /// read).
+    pub(crate) fn position(&self) -> u32 {
+        self.next
+    }
+
+    /// Where entry `entry`'s key is written in the document's text (at its
+    /// quote, if quoted); `None` past the end, or for a key with escapes.
+    pub(crate) fn key_offset(&self, entry: u32) -> Option<usize> {
+        let key = self.doc.entries.get(entry as usize)?.key;
         if key.side {
             return None;
         }
