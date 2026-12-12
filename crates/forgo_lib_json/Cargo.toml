@@ -1,0 +1,32 @@
+[package]
+name = "forgo_lib_json"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "JSON for Rust: parse, read by path or as Rust types, with errors that say where"
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+
+[dependencies]
+
+[dev-dependencies]
+# Reads JSON (YAML 1.2) as a second opinion on values in the conformance
+# tests.
+forgo_lib_yaml = { path = "../forgo_lib_yaml" }
+
+# The examples check their own results, so `cargo test` runs them.
+[[example]]
+name = "read_package"
+test = true
+harness = false
+
+[[example]]
+name = "explain_errors"
+test = true
+harness = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

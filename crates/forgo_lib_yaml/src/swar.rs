@@ -4,6 +4,11 @@
 //! Each function flags matching bytes in their high bits. Only the lowest
 //! flag is exact (a borrow can flag bytes above a match), so callers use
 //! the lowest one ([`first`]), or test for none.
+//!
+//! Each library has its own copy (they build on their own); a test keeps
+//! the copies identical. Not every library uses every function.
+
+#![allow(dead_code)]
 
 const LO: u64 = 0x0101_0101_0101_0101;
 const HI: u64 = 0x8080_8080_8080_8080;
@@ -26,10 +31,16 @@ pub(crate) const fn eq(x: u64, c: u8) -> u64 {
     y.wrapping_sub(LO) & !y & HI
 }
 
+/// The bytes less than `n` (`n` at most 0x80).
+#[inline(always)]
+pub(crate) const fn less_than(x: u64, n: u8) -> u64 {
+    x.wrapping_sub(LO * n as u64) & !x & HI
+}
+
 /// Control characters (tab and line breaks included) and DEL.
 #[inline(always)]
 pub(crate) const fn control(x: u64) -> u64 {
-    (x.wrapping_sub(LO * 0x20) & !x & HI) | eq(x, 0x7f)
+    less_than(x, 0x20) | eq(x, 0x7f)
 }
 
 /// Bytes of non-ASCII characters.
@@ -71,6 +82,8 @@ mod tests {
         assert_eq!(eq(x, b'z'), 0);
         assert_eq!(control(word(b"plain te", 0).unwrap()), 0);
         assert_eq!(first(control(word(b"\x7fxxxxxxx", 0).unwrap())), 0);
+        assert_eq!(less_than(word(b"\x7fxxxxxxx", 0).unwrap(), 0x20), 0);
+        assert_eq!(first(less_than(x, 0x20)), 5);
         assert_eq!(continuation(x).count_ones(), 1);
         assert_eq!(
             continuation(word("ééé!!".as_bytes(), 0).unwrap()).count_ones(),
@@ -80,5 +93,22 @@ mod tests {
         assert_eq!(below(x, 8), x);
         assert!(word(b"short", 0).is_none());
         assert!(word(b"eight by", 1).is_none());
+    }
+
+    /// The copies in the other libraries match this one.
+    #[test]
+    fn copies_are_identical() {
+        let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mine = include_str!("swar.rs");
+        for lib in ["forgo_lib_json", "forgo_lib_yaml"] {
+            // Outside the workspace (a published crate), there is nothing
+            // to compare.
+            if let Ok(theirs) = std::fs::read_to_string(crates.join(lib).join("src/swar.rs")) {
+                assert!(
+                    theirs == mine,
+                    "{lib}'s swar.rs differs: keep the copies identical"
+                );
+            }
+        }
     }
 }
