@@ -27,6 +27,23 @@ const ITEM: &str = "$__forgo_lib_json_item";
 /// The key of the one-entry map a number is read as, as its text.
 const NUMBER_KEY: &str = "$__forgo_lib_json_number";
 
+/// How deep serde reads nest. Deserializing recurses, a few stack frames
+/// a level, so (as serde_json does) it stops at 128 levels: deep enough
+/// for real data, and safe on a thread's 2 MiB stack even in a debug
+/// build. [`Document::parse`] reads deeper, without recursion.
+const DEPTH: usize = 128;
+
+/// The error for a value nested deeper than serde reads.
+#[cold]
+fn too_deep() -> Error {
+    Error::new(
+        ErrorKind::Depth,
+        format!(
+            "nested deeper than {DEPTH} levels, as serde reads go (they recurse; `Document::parse` reads deeper)"
+        ),
+    )
+}
+
 // ---------------------------------------------------------------------
 // Entry points
 // ---------------------------------------------------------------------
@@ -60,9 +77,12 @@ const NUMBER_KEY: &str = "$__forgo_lib_json_number";
 /// For text that isn't JSON, the error [`Document::parse`] gives (even
 /// when a value before the mistake doesn't fit `T`). For a value that
 /// doesn't fit `T`, an error with its position and path ([`Error::path`]).
+/// Arrays and objects nested deeper than 128 levels are an
+/// [`ErrorKind::Depth`] error: deserializing recurses, and this keeps it
+/// within a thread's stack.
 pub fn from_str<'de, T: Deserialize<'de>>(text: &'de str) -> Result<T> {
     let options = ParseOptions::default();
-    let mut de = StrDe::new(text, options.max_depth);
+    let mut de = StrDe::new(text, DEPTH);
     let result = T::deserialize(&mut de).and_then(|t| de.end().map(|()| t));
     result.map_err(|e| explain(text, e, &options))
 }
@@ -89,7 +109,7 @@ pub fn from_str_with<T: DeserializeOwned>(text: &str, options: &ParseOptions) ->
         let doc = Document::parse_with(text, options)?;
         return from_document(&doc);
     }
-    let mut de = StrDe::new(text, options.max_depth);
+    let mut de = StrDe::new(text, options.max_depth.min(DEPTH));
     let result = T::deserialize(&mut de).and_then(|t| de.end().map(|()| t));
     result.map_err(|e| explain(text, e, options))
 }
@@ -422,10 +442,21 @@ impl<'de> StrDe<'de> {
         self.b.get(self.i).copied()
     }
 
+    /// Skip whitespace; after a line break, its indentation eight spaces
+    /// at a time.
     #[inline(always)]
     fn ws(&mut self) {
-        while let Some(b' ' | b'\n' | b'\r' | b'\t') = self.peek() {
-            self.i += 1;
+        while let Some(&c) = self.b.get(self.i) {
+            match crate::parse::WS[usize::from(c)] {
+                0 => return,
+                1 => self.i += 1,
+                _ => {
+                    self.i += 1;
+                    while crate::swar::word(self.b, self.i) == Some(crate::swar::SPACES) {
+                        self.i += 8;
+                    }
+                }
+            }
         }
     }
 
@@ -550,12 +581,7 @@ impl<'de> StrDe<'de> {
     fn deeper(&mut self) -> Result<()> {
         self.depth += 1;
         if self.depth > self.max_depth {
-            return Err(Error::at(
-                self.src,
-                self.i,
-                ErrorKind::Depth,
-                "nested too deep",
-            ));
+            return Err(too_deep().or_at(self.src, self.i));
         }
         self.i += 1;
         Ok(())
@@ -1075,6 +1101,8 @@ struct Deser<'de> {
     value: Value<'de>,
     /// Numbers as their text (for [`Item`] and [`NumberBuf`]).
     raw_numbers: bool,
+    /// How many arrays and objects it is in.
+    depth: usize,
 }
 
 impl<'de> Deser<'de> {
@@ -1082,13 +1110,16 @@ impl<'de> Deser<'de> {
         Deser {
             value,
             raw_numbers: false,
+            depth: 0,
         }
     }
 
+    /// A value inside this one (one level deeper).
     fn child(&self, value: Value<'de>) -> Self {
         Deser {
             value,
             raw_numbers: self.raw_numbers,
+            depth: self.depth + 1,
         }
     }
 }
@@ -1103,15 +1134,16 @@ impl<'de> Deserializer<'de> for Deser<'de> {
             Value::Number(n) if self.raw_numbers => visitor.visit_map(RawNumber(Some(n.as_str()))),
             Value::Number(n) => visit_number(n.as_str(), visitor),
             Value::String(s) => visitor.visit_borrowed_str(s),
+            Value::Array(_) | Value::Object(_) if self.depth >= DEPTH => Err(too_deep()),
             Value::Array(a) => visitor.visit_seq(Seq {
                 items: a.iter(),
                 next: 0,
-                raw_numbers: self.raw_numbers,
+                parent: self,
             }),
             Value::Object(o) => visitor.visit_map(Map {
                 iter: o.iter(),
                 pending: None,
-                raw_numbers: self.raw_numbers,
+                parent: self,
             }),
         }
     }
@@ -1179,7 +1211,8 @@ impl<'de> Deserializer<'de> for Deser<'de> {
 struct Seq<'de> {
     items: ArrayIter<'de>,
     next: usize,
-    raw_numbers: bool,
+    /// The array's deserializer (for its children's).
+    parent: Deser<'de>,
 }
 
 impl<'de> SeqAccess<'de> for Seq<'de> {
@@ -1191,12 +1224,9 @@ impl<'de> SeqAccess<'de> for Seq<'de> {
         };
         let i = self.next;
         self.next += 1;
-        seed.deserialize(Deser {
-            value,
-            raw_numbers: self.raw_numbers,
-        })
-        .map(Some)
-        .map_err(under(Seg::Index(i)))
+        seed.deserialize(self.parent.child(value))
+            .map(Some)
+            .map_err(under(Seg::Index(i)))
     }
 
     fn size_hint(&self) -> Option<usize> {
@@ -1207,7 +1237,8 @@ impl<'de> SeqAccess<'de> for Seq<'de> {
 struct Map<'de> {
     iter: ObjectIter<'de>,
     pending: Option<(&'de str, Value<'de>)>,
-    raw_numbers: bool,
+    /// The object's deserializer (for its children's).
+    parent: Deser<'de>,
 }
 
 impl<'de> MapAccess<'de> for Map<'de> {
@@ -1228,11 +1259,8 @@ impl<'de> MapAccess<'de> for Map<'de> {
             .pending
             .take()
             .ok_or_else(|| Error::custom("a value asked for before its key"))?;
-        seed.deserialize(Deser {
-            value,
-            raw_numbers: self.raw_numbers,
-        })
-        .map_err(under(Seg::key(key)))
+        seed.deserialize(self.parent.child(value))
+            .map_err(under(Seg::key(key)))
     }
 
     fn size_hint(&self) -> Option<usize> {

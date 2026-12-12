@@ -62,7 +62,8 @@ The first release (not yet published).
   `Document::parse`'s error, and a value that doesn't fit gets its path
   and position, found after the fact. `from_str_with` (JSONC),
   `from_slice`, `from_document` and `from_value` (lending any string),
-  `to_string`, `to_string_pretty` and `to_item`. `Serialize` for
+  `to_string`, `to_string_pretty` and `to_item`. serde reads nest at
+  most 128 levels (they recurse), an error past that. `Serialize` for
   documents, values, items and numbers; `Deserialize` for `Item` and
   `NumberBuf`, which keep numbers' text through this crate.
 - Output: a document writes its text (`to_string`), with its edits; a

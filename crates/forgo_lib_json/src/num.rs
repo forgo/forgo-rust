@@ -12,7 +12,7 @@ use crate::pow5::{POW5, SMALLEST};
 /// Whether all eight bytes of `v` are ASCII digits (for text that is
 /// ASCII: no carries cross bytes).
 #[inline(always)]
-fn is_8digits(v: u64) -> bool {
+pub(crate) fn is_8digits(v: u64) -> bool {
     let a = v.wrapping_add(0x4646_4646_4646_4646);
     let b = v.wrapping_sub(0x3030_3030_3030_3030);
     (a | b) & 0x8080_8080_8080_8080 == 0

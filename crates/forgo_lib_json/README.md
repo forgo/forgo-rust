@@ -394,7 +394,9 @@ RFC 8259 leaves these to each parser:
   an error that says so.
 - **Nesting**: arrays and objects nest at most 512 deep
   (`ParseOptions::with_max_depth` changes it). Deeper input is an error,
-  not a stack overflow.
+  not a stack overflow. serde reads recurse, so they stop at 128 levels,
+  as serde_json's do: safe on a thread's 2 MiB stack, even in a debug
+  build.
 - **Size**: a document, or a JSON Lines text parsed whole, must be
   smaller than 2 GiB; `Lines::reader` reads streams of any size.
 - **Comments** (JSONC) are kept where they are written, through every

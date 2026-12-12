@@ -332,20 +332,39 @@ fn documents_values_and_lines_serialize() {
 }
 
 #[test]
-fn nesting_is_limited() {
+fn nesting_is_limited_to_what_the_stack_holds() {
     let deep = |n: usize| format!("{}{}", "[".repeat(n), "]".repeat(n));
-    // Deep values deserialize on a thread's ordinary stack.
+    // serde reads recurse, so they stop at 128 levels, as serde_json's
+    // do: on a thread's ordinary stack, even in a debug build, deeper
+    // input is an error, never an overflow.
     std::thread::spawn(move || {
-        assert!(from_str::<Item>(&deep(512)).is_ok());
-        assert!(from_str::<IgnoredAny>(&deep(512)).is_ok());
-        let doc = Document::parse(&deep(512)).unwrap();
-        assert!(from_document::<Item>(&doc).is_ok());
-        assert_eq!(
-            from_str::<Item>(&deep(513)).unwrap_err().kind(),
-            ErrorKind::Depth
+        assert!(from_str::<Item>(&deep(128)).is_ok());
+        assert!(from_str::<IgnoredAny>(&deep(128)).is_ok());
+        let err = from_str::<Item>(&deep(129)).unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Depth);
+        assert_eq!(err.column(), Some(129));
+        assert!(
+            err.message().starts_with("nested deeper than 128 levels"),
+            "{err}"
         );
         assert_eq!(
             from_str::<IgnoredAny>(&deep(100_000)).unwrap_err().kind(),
+            ErrorKind::Depth
+        );
+        // A document parses deeper (without recursion); reading it with
+        // serde stops at the same depth.
+        let doc = Document::parse(&deep(512)).unwrap();
+        assert_eq!(
+            from_document::<Item>(&doc).unwrap_err().kind(),
+            ErrorKind::Depth
+        );
+        let doc = Document::parse(&deep(128)).unwrap();
+        assert!(from_document::<Item>(&doc).is_ok());
+        let options = ParseOptions::default().with_max_depth(10);
+        assert_eq!(
+            from_str_with::<Item>(&deep(11), &options)
+                .unwrap_err()
+                .kind(),
             ErrorKind::Depth
         );
     })
@@ -390,6 +409,17 @@ fn agrees_with_the_parser_on_every_case() {
         let item = from_slice::<Item>(bytes);
         let skipped = from_slice::<IgnoredAny>(bytes);
         match &parsed {
+            // Deeper than serde reads go: a depth error, both ways.
+            Ok(doc) if depth(doc.root()) > 128 => {
+                assert_eq!(
+                    item.as_ref().map_err(|e| e.kind()).err(),
+                    Some(ErrorKind::Depth)
+                );
+                assert_eq!(
+                    skipped.as_ref().map_err(|e| e.kind()).err(),
+                    Some(ErrorKind::Depth)
+                );
+            }
             Ok(doc) => {
                 let item =
                     item.unwrap_or_else(|e| panic!("{:?}: {e}", String::from_utf8_lossy(bytes)));
@@ -420,4 +450,13 @@ fn agrees_with_the_parser_on_every_case() {
     }
     println!("serde: {checked} inputs agree with the parser");
     assert!(checked > 10_000, "{checked}");
+}
+
+/// How many arrays and objects deep `v` goes.
+fn depth(v: forgo_lib_json::Value<'_>) -> usize {
+    match v {
+        forgo_lib_json::Value::Array(a) => 1 + a.iter().map(depth).max().unwrap_or(0),
+        forgo_lib_json::Value::Object(o) => 1 + o.values().map(depth).max().unwrap_or(0),
+        _ => 0,
+    }
 }

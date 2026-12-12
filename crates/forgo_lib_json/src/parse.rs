@@ -335,6 +335,17 @@ fn lines_in<const MODE: u8>(
     Ok((p.finish(shared.clone(), root, options), roots, ranges))
 }
 
+/// Whitespace: 1 for a space, tab or carriage return, 2 for a line
+/// break, 0 for anything else.
+pub(crate) const WS: [u8; 256] = {
+    let mut t = [0u8; 256];
+    t[b' ' as usize] = 1;
+    t[b'\t' as usize] = 1;
+    t[b'\r' as usize] = 1;
+    t[b'\n' as usize] = 2;
+    t
+};
+
 /// An array or object being parsed.
 #[derive(Clone, Copy)]
 struct Frame {
@@ -445,8 +456,16 @@ impl<'s, const MODE: u8> Parser<'s, MODE> {
     #[inline(always)]
     fn ws(&mut self) {
         if MODE == DOC {
-            while let Some(b' ' | b'\n' | b'\r' | b'\t') = self.peek() {
-                self.i += 1;
+            while let Some(&c) = self.b.get(self.i) {
+                match WS[usize::from(c)] {
+                    0 => return,
+                    1 => self.i += 1,
+                    // A line break: indentation follows.
+                    _ => {
+                        self.i += 1;
+                        self.spaces();
+                    }
+                }
             }
             return;
         }
@@ -459,10 +478,22 @@ impl<'s, const MODE: u8> Parser<'s, MODE> {
         while let Some(c) = self.peek() {
             match c {
                 b' ' | b'\r' | b'\t' => self.i += 1,
-                b'\n' if !self.line_mode => self.i += 1,
+                b'\n' if !self.line_mode => {
+                    self.i += 1;
+                    self.spaces();
+                }
                 b'/' if self.comments && self.comment() => {}
                 _ => return,
             }
+        }
+    }
+
+    /// Indentation: past runs of eight spaces, one comparison each (the
+    /// rest a byte at a time, in `ws`).
+    #[inline(always)]
+    fn spaces(&mut self) {
+        while swar::word(self.b, self.i) == Some(swar::SPACES) {
+            self.i += 8;
         }
     }
 
@@ -1196,9 +1227,15 @@ pub(crate) fn number_len(b: &[u8]) -> Option<usize> {
     Some(i)
 }
 
-/// The end of the digits from `i`.
+/// The end of the digits from `i`: eight at a time, then one at a time.
 #[inline(always)]
 fn digits(b: &[u8], mut i: usize) -> usize {
+    while let Some(v) = swar::word(b, i) {
+        if !crate::num::is_8digits(v) {
+            break;
+        }
+        i += 8;
+    }
     while let Some(b'0'..=b'9') = b.get(i) {
         i += 1;
     }
@@ -1218,6 +1255,31 @@ pub(crate) fn hex4(b: &[u8], at: usize) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn indentation_of_every_length() {
+        // Runs of spaces around the eight-byte steps, with tabs and
+        // carriage returns among them, before values and at the end.
+        for n in 0..40 {
+            let pad = " ".repeat(n);
+            for text in [
+                format!("{{\n{pad}\"a\": [\n{pad}1,\n{pad}\t{pad}2\r\n{pad}]\n{pad}}}\n{pad}"),
+                format!("[\n{pad}12345678901234567890,{pad}\n{pad}-0.123456789012345678e+12\n]"),
+            ] {
+                let doc = Document::parse(&text).unwrap_or_else(|e| panic!("{n}: {e}"));
+                let jsonc = Document::parse_jsonc(&text).unwrap();
+                assert_eq!(doc.root().to_string(), jsonc.root().to_string());
+                assert!(doc.root().to_string().len() < 60, "{n}");
+            }
+        }
+        // Digits eight at a time, up to the end of the text.
+        for n in 1..30 {
+            let digits = "1234567890".repeat(3)[..n].to_string();
+            let doc = Document::parse(&digits).unwrap();
+            assert_eq!(doc.root().as_number().unwrap().as_str(), digits);
+            assert!(Document::parse(&format!("{digits}x")).is_err());
+        }
+    }
 
     #[test]
     fn scans_to_the_first_quote_backslash_or_control() {
