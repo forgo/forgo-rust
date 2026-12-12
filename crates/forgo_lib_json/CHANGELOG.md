@@ -46,6 +46,14 @@ The first release (not yet published).
 - `Item`: JSON built in code, from Rust values with `.into()`;
   `Value::to_item` and `Document::to_item`. `NumberBuf`: an owned
   number, kept as text.
+- JSON Lines (JSONL, NDJSON): `Lines` parses one value per line into
+  shared arenas, read in place (`get`, `iter`, `text` for a line as
+  written); on several threads (`ParseOptions::with_threads`), cut at
+  line breaks, with the same values and errors as one thread.
+  `Lines::reader` streams a `BufRead` line by line, one `Document` per
+  line, with errors at the line and column in the whole stream; reading
+  goes on after a bad line. Blank lines are skipped, `\r\n` is allowed,
+  and a value must be on one line.
 - Output: a document writes its text (`to_string`), with its edits; a
   value or item writes compact JSON (`to_string`), or pretty (`{:#}`).
   Strings are escaped as JSON requires, numbers written as they were.

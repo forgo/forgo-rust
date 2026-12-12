@@ -120,7 +120,8 @@ const INDEX_FROM: u32 = 16;
 /// # Ok::<(), forgo_lib_json::Error>(())
 /// ```
 pub struct Document {
-    pub(crate) src: Box<str>,
+    /// The text (shared by the parts of a [`Lines`](crate::Lines)).
+    pub(crate) src: std::sync::Arc<str>,
     pub(crate) side: String,
     pub(crate) nodes: Vec<Node>,
     pub(crate) arrays: Vec<ArrayData>,
@@ -136,6 +137,9 @@ pub struct Document {
     pub(crate) options: crate::ParseOptions,
     /// Where its parts are, once it has been edited.
     pub(crate) spans: Option<Box<Spans>>,
+    /// The lines and bytes before its text in a larger one (a line read
+    /// by a [`LineReader`](crate::LineReader)), for positions in errors.
+    pub(crate) base: (usize, usize),
 }
 
 impl Clone for Document {
@@ -153,6 +157,7 @@ impl Clone for Document {
             file: self.file.clone(),
             options: self.options,
             spans: self.spans.clone(),
+            base: self.base,
         }
     }
 }
@@ -362,7 +367,7 @@ impl Document {
         if at == usize::MAX {
             e
         } else {
-            e.or_at(&self.src, at)
+            e.or_at(&self.src, at).shifted(self.base)
         }
     }
 }

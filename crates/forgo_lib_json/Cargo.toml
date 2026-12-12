@@ -32,6 +32,11 @@ name = "edit_configs"
 test = true
 harness = false
 
+[[example]]
+name = "filter_logs"
+test = true
+harness = false
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

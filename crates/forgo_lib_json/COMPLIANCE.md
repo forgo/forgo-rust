@@ -1,8 +1,10 @@
 # Compliance
 
 forgo_lib_json implements JSON as [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259)
-(and ECMA-404, which defines the same grammar) specifies it, and JSONC
-as VS Code reads it.
+(and ECMA-404, which defines the same grammar) specifies it, JSONC as VS
+Code reads it, and JSON Lines as [jsonlines.org](https://jsonlines.org)
+and the [NDJSON spec](https://github.com/ndjson/ndjson-spec) describe
+it.
 
 | Check | Inputs | Result |
 |---|---|---|
@@ -72,6 +74,33 @@ VS Code's reading of `settings.json` and `tsconfig.json`:
 Comments and trailing commas can each be allowed alone
 (`ParseOptions::with_comments`, `with_trailing_commas`).
 `tests/jsonc.rs` checks each rule, and an edited `tsconfig.json`.
+
+## JSON Lines
+
+JSON Lines (JSONL) and NDJSON are the same format: UTF-8 text with one
+JSON value per line.
+
+- **Line breaks.** A line ends at `\n`. A `\r` before it is whitespace
+  (so `\r\n` works). The last line break is optional.
+- **Values.** Each value is a JSON text on one line: whitespace around
+  it, but no line break inside it. A pretty-printed value spanning lines
+  is an error.
+- **Blank lines.** Lines of only whitespace are skipped. jsonlines.org
+  doesn't allow them, and most readers skip them; skipping loses
+  nothing.
+- **Encoding.** A byte order mark may start the text, as in a
+  document.
+- **JSONC.** With `ParseOptions::jsonc`, each line may hold comments
+  (closed on the same line) and trailing commas, and a line holding
+  only a comment is blank.
+
+`tests/lines.rs` builds a JSON Lines text from every `y_` document (one
+per line, some with `\r\n`), truncates and edits it at 400 places with
+17 edits each (line breaks, brackets, quotes, invalid UTF-8, a byte order
+mark), and checks that three readers agree on all 20,916 results:
+`Lines::parse` on one thread, on three threads in small pieces, and
+`Lines::reader` line by line. Each gives the same values, or the same
+first error (line, column, message and kind).
 
 ## Beyond JSONTestSuite
 

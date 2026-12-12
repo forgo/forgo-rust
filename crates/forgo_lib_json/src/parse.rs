@@ -4,7 +4,7 @@
 use crate::doc::{ArrayData, Document, MAX_LEN, Member, Node, ObjectData, Spans, Text};
 use crate::error::{Error, ErrorKind, Result};
 use crate::swar;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// Parsing options: plain JSON (the default) or JSONC, and the nesting
 /// limit.
@@ -32,6 +32,12 @@ pub struct ParseOptions {
     /// Allow a comma after the last item of an array or member of an
     /// object (default `false`).
     pub trailing_commas: bool,
+    /// How many threads [`Lines::parse_with`](crate::Lines::parse_with)
+    /// may use: 1 (the default) parses on the calling thread, 0 uses
+    /// every core.
+    pub threads: usize,
+    /// Texts shorter than this are parsed on one thread.
+    pub(crate) parallel_from: usize,
 }
 
 impl Default for ParseOptions {
@@ -40,6 +46,8 @@ impl Default for ParseOptions {
             max_depth: 512,
             comments: false,
             trailing_commas: false,
+            threads: 1,
+            parallel_from: crate::lines::PARALLEL_FROM,
         }
     }
 }
@@ -78,6 +86,31 @@ impl ParseOptions {
     /// These options, allowing trailing commas or not.
     pub fn with_trailing_commas(mut self, trailing_commas: bool) -> ParseOptions {
         self.trailing_commas = trailing_commas;
+        self
+    }
+
+    /// These options with `threads`: [`Lines::parse_with`](crate::Lines::parse_with)
+    /// parses a large text's lines on up to that many threads (0: every
+    /// core). The result is the same as on one thread, errors included.
+    ///
+    /// ```
+    /// use forgo_lib_json::{Lines, ParseOptions};
+    ///
+    /// let text = "{\"level\": \"info\", \"ms\": 12}\n".repeat(50_000);
+    /// let lines = Lines::parse_with(&text, &ParseOptions::default().with_threads(0))?;
+    /// assert_eq!(lines.len(), 50_000);
+    /// # Ok::<(), forgo_lib_json::Error>(())
+    /// ```
+    pub fn with_threads(mut self, threads: usize) -> ParseOptions {
+        self.threads = threads;
+        self
+    }
+
+    /// These options parsing texts of any length on several threads, for
+    /// tests.
+    #[doc(hidden)]
+    pub fn parallel_from(mut self, bytes: usize) -> ParseOptions {
+        self.parallel_from = bytes;
         self
     }
 }
@@ -151,32 +184,7 @@ impl Document {
     ///
     /// As [`Document::from_slice`].
     pub fn from_slice_with(bytes: &[u8], options: &ParseOptions) -> Result<Document> {
-        // UTF-16 starts with a byte order mark, or has a zero byte beside
-        // each ASCII one (which UTF-8 allows, and JSON doesn't).
-        if bytes.starts_with(&[0xfe, 0xff])
-            || bytes.starts_with(&[0xff, 0xfe])
-            || (bytes.len() >= 2 && (bytes[0] == 0) != (bytes[1] == 0))
-        {
-            return Err(Error::at(
-                "",
-                0,
-                ErrorKind::Encoding,
-                "invalid UTF-8 (the text looks like UTF-16; JSON is UTF-8)",
-            ));
-        }
-        match std::str::from_utf8(bytes) {
-            Ok(text) => parse(text, options, false),
-            Err(e) => {
-                let valid =
-                    std::str::from_utf8(&bytes[..e.valid_up_to()]).expect("the valid prefix");
-                Err(Error::at(
-                    valid,
-                    valid.len(),
-                    ErrorKind::Encoding,
-                    "invalid UTF-8",
-                ))
-            }
-        }
+        parse(utf8(bytes)?, options, false)
     }
 
     /// Read and parse a file. The document remembers the file: every error
@@ -229,6 +237,27 @@ impl std::str::FromStr for Document {
     }
 }
 
+/// `bytes` as text: UTF-8, or an [`ErrorKind::Encoding`] error.
+pub(crate) fn utf8(bytes: &[u8]) -> Result<&str> {
+    // UTF-16 starts with a byte order mark, or has a zero byte beside
+    // each ASCII one (which UTF-8 allows, and JSON doesn't).
+    if bytes.starts_with(&[0xfe, 0xff])
+        || bytes.starts_with(&[0xff, 0xfe])
+        || (bytes.len() >= 2 && (bytes[0] == 0) != (bytes[1] == 0))
+    {
+        return Err(Error::at(
+            "",
+            0,
+            ErrorKind::Encoding,
+            "invalid UTF-8 (the text looks like UTF-16; JSON is UTF-8)",
+        ));
+    }
+    std::str::from_utf8(bytes).map_err(|e| {
+        let valid = std::str::from_utf8(&bytes[..e.valid_up_to()]).expect("the valid prefix");
+        Error::at(valid, valid.len(), ErrorKind::Encoding, "invalid UTF-8")
+    })
+}
+
 /// Parse `text` into a document; with `spans`, recording where each part
 /// is written, for editing.
 pub(crate) fn parse(text: &str, options: &ParseOptions, spans: bool) -> Result<Document> {
@@ -243,32 +272,67 @@ pub(crate) fn parse(text: &str, options: &ParseOptions, spans: bool) -> Result<D
     // Plain JSON parses with every check for comments, trailing commas
     // and spans compiled out.
     if spans || options.comments || options.trailing_commas {
-        run::<false>(text, options, spans)
+        run::<ANY>(text, options, spans)
     } else {
-        run::<true>(text, options, false)
+        run::<DOC>(text, options, false)
     }
 }
 
-fn run<const PLAIN: bool>(text: &str, options: &ParseOptions, spans: bool) -> Result<Document> {
-    let mut p = Parser::<PLAIN>::new(text, options);
+/// The parser's modes: plain JSON documents, plain JSON Lines, or
+/// anything (every option checked as it parses).
+pub(crate) const DOC: u8 = 0;
+pub(crate) const LINES: u8 = 1;
+pub(crate) const ANY: u8 = 2;
+
+fn run<const MODE: u8>(text: &str, options: &ParseOptions, spans: bool) -> Result<Document> {
+    let mut p = Parser::<MODE>::new(text, options, text.len());
     if spans {
         p.spans = Some(Box::default());
     }
     let root = p.document()?;
-    Ok(Document {
-        src: text.into(),
-        side: p.side,
-        nodes: p.nodes,
-        arrays: p.arrays,
-        items: p.items,
-        objects: p.objects,
-        members: p.members,
-        root,
-        index: OnceLock::new(),
-        file: None,
-        options: *options,
-        spans: p.spans,
-    })
+    Ok(p.finish(Arc::from(text), root, options))
+}
+
+/// The lines of `text[start..end]`, `start` at a line's start and `end`
+/// after a line break or at the end, parsed into one arena that shares
+/// `shared` (all of `text`): the document, the root of each line that
+/// holds a value, and where each such line is (without its line break).
+/// A byte order mark may start the text if it starts the stream
+/// (`first`).
+pub(crate) type LinesOf = (Document, Vec<u32>, Vec<(u32, u32)>);
+
+pub(crate) fn parse_lines(
+    text: &str,
+    shared: &Arc<str>,
+    (start, end): (usize, usize),
+    first: bool,
+    options: &ParseOptions,
+) -> Result<LinesOf> {
+    if options.comments || options.trailing_commas {
+        lines_in::<ANY>(text, shared, (start, end), first, options)
+    } else {
+        lines_in::<LINES>(text, shared, (start, end), first, options)
+    }
+}
+
+fn lines_in<const MODE: u8>(
+    text: &str,
+    shared: &Arc<str>,
+    (start, end): (usize, usize),
+    first: bool,
+    options: &ParseOptions,
+) -> Result<LinesOf> {
+    let mut p = Parser::<MODE>::new(&text[..end], options, end - start);
+    p.line_mode = true;
+    p.i = start;
+    if first && text[start..end].starts_with('\u{feff}') {
+        p.i += 3;
+    }
+    let mut roots = Vec::new();
+    let mut ranges = Vec::new();
+    p.lines(&mut roots, &mut ranges)?;
+    let root = roots.first().copied().unwrap_or(0);
+    Ok((p.finish(shared.clone(), root, options), roots, ranges))
 }
 
 /// An array or object being parsed.
@@ -284,12 +348,13 @@ struct Frame {
     object: bool,
 }
 
-/// With `PLAIN`, a parser of plain JSON: no comments, no trailing commas,
-/// no spans.
-struct Parser<'s, const PLAIN: bool> {
+/// A parser in mode `MODE` ([`DOC`], [`LINES`] or [`ANY`]).
+struct Parser<'s, const MODE: u8> {
     src: &'s str,
     b: &'s [u8],
     i: usize,
+    /// Each value is on one line: whitespace doesn't take line breaks.
+    line_mode: bool,
     max_depth: usize,
     comments: bool,
     trailing_commas: bool,
@@ -319,14 +384,16 @@ struct Parser<'s, const PLAIN: bool> {
 /// A member whose value isn't parsed yet.
 const PENDING: u32 = u32::MAX;
 
-impl<'s, const PLAIN: bool> Parser<'s, PLAIN> {
-    fn new(src: &'s str, options: &ParseOptions) -> Parser<'s, PLAIN> {
+impl<'s, const MODE: u8> Parser<'s, MODE> {
+    /// A parser of `size` bytes of `src`.
+    fn new(src: &'s str, options: &ParseOptions, size: usize) -> Parser<'s, MODE> {
         // Typical JSON has a value every 8 to 20 bytes.
-        let values = src.len() / 16 + 1;
+        let values = size / 16 + 1;
         Parser {
             src,
             b: src.as_bytes(),
             i: 0,
+            line_mode: MODE == LINES,
             max_depth: options.max_depth,
             comments: options.comments,
             trailing_commas: options.trailing_commas,
@@ -355,7 +422,9 @@ impl<'s, const PLAIN: bool> Parser<'s, PLAIN> {
     fn push(&mut self, node: Node, at: usize) -> u32 {
         let n = self.nodes.len() as u32;
         self.nodes.push(node);
-        if !PLAIN && let Some(spans) = &mut self.spans {
+        if MODE == ANY
+            && let Some(spans) = &mut self.spans
+        {
             spans.node.push((at as u32, self.i as u32));
         }
         n
@@ -364,7 +433,9 @@ impl<'s, const PLAIN: bool> Parser<'s, PLAIN> {
     /// Record that node `n` (an array or object) ends here.
     #[inline(always)]
     fn end(&mut self, n: u32) {
-        if !PLAIN && let Some(spans) = &mut self.spans {
+        if MODE == ANY
+            && let Some(spans) = &mut self.spans
+        {
             spans.node[n as usize].1 = self.i as u32;
         }
     }
@@ -373,15 +444,22 @@ impl<'s, const PLAIN: bool> Parser<'s, PLAIN> {
     /// they are allowed.
     #[inline(always)]
     fn ws(&mut self) {
-        if PLAIN {
+        if MODE == DOC {
             while let Some(b' ' | b'\n' | b'\r' | b'\t') = self.peek() {
+                self.i += 1;
+            }
+            return;
+        }
+        if MODE == LINES {
+            while let Some(b' ' | b'\r' | b'\t') = self.peek() {
                 self.i += 1;
             }
             return;
         }
         while let Some(c) = self.peek() {
             match c {
-                b' ' | b'\n' | b'\r' | b'\t' => self.i += 1,
+                b' ' | b'\r' | b'\t' => self.i += 1,
+                b'\n' if !self.line_mode => self.i += 1,
                 b'/' if self.comments && self.comment() => {}
                 _ => return,
             }
@@ -402,17 +480,85 @@ impl<'s, const PLAIN: bool> Parser<'s, PLAIN> {
                 true
             }
             Some(b'*') => {
-                match rest[2..].windows(2).position(|w| w == b"*/") {
+                // On one line, when each value is.
+                let body = match self.line_mode {
+                    true => {
+                        let len = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
+                        &rest[2..len.max(2)]
+                    }
+                    false => &rest[2..],
+                };
+                match body.windows(2).position(|w| w == b"*/") {
                     Some(at) => self.i += 2 + at + 2,
                     None => {
                         self.unclosed_comment = Some(self.i);
-                        self.i = self.b.len();
+                        self.i += 2 + body.len();
                     }
                 }
                 true
             }
             _ => false,
         }
+    }
+
+    /// The document: the arena, with `root` and `src` (the text it
+    /// indexes).
+    fn finish(self, src: Arc<str>, root: u32, options: &ParseOptions) -> Document {
+        Document {
+            src,
+            side: self.side,
+            nodes: self.nodes,
+            arrays: self.arrays,
+            items: self.items,
+            objects: self.objects,
+            members: self.members,
+            root,
+            index: OnceLock::new(),
+            file: None,
+            options: *options,
+            spans: self.spans,
+            base: (0, 0),
+        }
+    }
+
+    /// Every line from the current position to the end of the text: the
+    /// root of each line that holds a value, and where that line is
+    /// (without its line break). Blank lines are skipped.
+    fn lines(&mut self, roots: &mut Vec<u32>, ranges: &mut Vec<(u32, u32)>) -> Result<()> {
+        while self.i < self.b.len() {
+            let start = self.i;
+            self.ws();
+            if !matches!(self.peek(), None | Some(b'\n')) {
+                let root = self.values()?;
+                self.ws();
+                if let Some(at) = self.unclosed_comment {
+                    return Err(self.error(at, ErrorKind::Syntax, ""));
+                }
+                if !matches!(self.peek(), None | Some(b'\n')) {
+                    let found = self.found_here();
+                    return Err(self.error(
+                        self.i,
+                        ErrorKind::Syntax,
+                        format!(
+                            "expected the end of the line, found {found} (JSON Lines has one value per line)"
+                        ),
+                    ));
+                }
+                let end = if self.i > start && self.b[self.i - 1] == b'\r' {
+                    self.i - 1
+                } else {
+                    self.i
+                };
+                roots.push(root);
+                ranges.push((start as u32, end as u32));
+            }
+            if let Some(at) = self.unclosed_comment {
+                return Err(self.error(at, ErrorKind::Syntax, ""));
+            }
+            // Past the line break.
+            self.i += 1;
+        }
+        Ok(())
     }
 
     fn document(&mut self) -> Result<u32> {
@@ -534,7 +680,7 @@ impl<'s, const PLAIN: bool> Parser<'s, PLAIN> {
                     (Some(b','), object) => {
                         self.i += 1;
                         self.ws();
-                        if !PLAIN && self.trailing_commas {
+                        if MODE == ANY && self.trailing_commas {
                             match (self.peek(), object) {
                                 (Some(b']'), false) => {
                                     self.i += 1;
@@ -610,7 +756,9 @@ impl<'s, const PLAIN: bool> Parser<'s, PLAIN> {
         o.start = start;
         o.len = (self.open_members.len() - base) as u32;
         self.open_members.truncate(base);
-        if !PLAIN && let Some(spans) = &mut self.spans {
+        if MODE == ANY
+            && let Some(spans) = &mut self.spans
+        {
             spans.key.extend_from_slice(&self.open_keys[base..]);
             self.open_keys.truncate(base);
         }
@@ -640,7 +788,7 @@ impl<'s, const PLAIN: bool> Parser<'s, PLAIN> {
         if self.peek() != Some(b'"') {
             return Err(self.no_key());
         }
-        if !PLAIN && self.spans.is_some() {
+        if MODE == ANY && self.spans.is_some() {
             self.open_keys.push(self.i as u32);
         }
         let key = self.string()?;
@@ -841,9 +989,19 @@ impl<'s, const PLAIN: bool> Parser<'s, PLAIN> {
     #[cold]
     #[inline(never)]
     fn found_here(&self) -> String {
-        let rest = &self.src[self.i..];
+        self.describe(self.i)
+    }
+
+    /// What is at `at`, for errors: `x`, a tab, the end of the line or
+    /// the end of the text.
+    #[cold]
+    #[inline(never)]
+    fn describe(&self, at: usize) -> String {
+        let rest = &self.src[at..];
         match rest.chars().next() {
+            None if self.line_mode => "the end of the line".into(),
             None => "the end of the text".into(),
+            Some('\n' | '\r') => "the end of the line".into(),
             Some('/') if rest.starts_with("//") || rest.starts_with("/*") => {
                 "`/` (JSON has no comments: for JSONC, use `Document::parse_jsonc`)".into()
             }
@@ -943,13 +1101,21 @@ impl<'s, const PLAIN: bool> Parser<'s, PLAIN> {
             (']', "array", self.arrays[frame.id as usize].at)
         };
         let found = self.found_here();
-        let message = if self.i == self.b.len() {
+        let at_end = self.i == self.b.len() || (self.line_mode && self.b[self.i] == b'\n');
+        let message = if at_end {
             let open = Error::at(self.src, at as usize, ErrorKind::Syntax, "");
-            format!(
-                "expected `,` or `{close}`, found {found} (the {kind} at line {}, column {} isn't closed)",
-                open.line().unwrap_or(1),
-                open.column().unwrap_or(1)
-            )
+            let (line, column) = (open.line().unwrap_or(1), open.column().unwrap_or(1));
+            if self.line_mode {
+                // On the same line: and a line read alone doesn't know
+                // its number.
+                format!(
+                    "expected `,` or `{close}`, found {found} (the {kind} at column {column} isn't closed)"
+                )
+            } else {
+                format!(
+                    "expected `,` or `{close}`, found {found} (the {kind} at line {line}, column {column} isn't closed)"
+                )
+            }
         } else {
             format!("expected `,` or `{close}`, found {found}")
         };
@@ -961,11 +1127,7 @@ impl<'s, const PLAIN: bool> Parser<'s, PLAIN> {
     #[cold]
     #[inline(never)]
     fn no_digit(&self, at: usize, what: &str) -> Error {
-        let found = match self.src[at..].chars().next() {
-            None => "the end of the text".into(),
-            Some(c) if c.is_control() => format!("a control character (U+{:04X})", c as u32),
-            Some(c) => format!("`{c}`"),
-        };
+        let found = self.describe(at);
         self.error(
             at,
             ErrorKind::Number,

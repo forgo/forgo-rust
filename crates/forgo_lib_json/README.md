@@ -1,9 +1,10 @@
 # forgo_lib_json
 
-[JSON](https://www.rfc-editor.org/rfc/rfc8259) and JSONC for Rust: read
-documents by path or as the Rust types you need, edit them in place
-keeping their layout and comments, build JSON in code, and get errors
-that say what is wrong and where. No dependencies, no `unsafe`.
+[JSON](https://www.rfc-editor.org/rfc/rfc8259), JSONC and JSON Lines for
+Rust: read documents by path or as the Rust types you need, edit them in
+place keeping their layout and comments, read JSON Lines logs on every
+core or line by line, build JSON in code, and get errors that say what
+is wrong and where. No dependencies, no `unsafe`.
 
 - **Complete.** Accepts every document
   [JSONTestSuite](https://github.com/nst/JSONTestSuite) says a parser must
@@ -17,6 +18,9 @@ that say what is wrong and where. No dependencies, no `unsafe`.
   read back as asked fails and changes nothing.
 - **JSONC** as VS Code reads `settings.json` and `tsconfig.json`: `//`
   and `/* */` comments and trailing commas, kept through every edit.
+- **JSON Lines** (JSONL, NDJSON): parsed on every core at about 5 times
+  the speed of one, with the same values and errors; or streamed line by
+  line from any reader, for files of any size.
 - **Nothing lost.** Numbers are kept as written and read as the type you
   ask for: integers past `i64` and floats past `f64`'s precision are not
   rounded on the way in. Repeated keys are kept, and the last one wins
@@ -29,8 +33,8 @@ that say what is wrong and where. No dependencies, no `unsafe`.
   JSONTestSuite documents are each made correctly or refused cleanly.
   Nesting is limited, and deep input costs heap, not stack.
 
-Status: reading, JSONC and editing are complete. JSON Lines and serde
-come next.
+Status: reading, JSONC, editing and JSON Lines are complete. serde
+comes next.
 
 ## Install
 
@@ -220,6 +224,51 @@ The comments stay in the text through every edit, but can't be read or
 added through the API. Plain JSON rejects them, and says to use
 `parse_jsonc`.
 
+## JSON Lines
+
+[`Lines`] reads JSON Lines (JSONL, NDJSON): one JSON value per line, as
+logs and data sets are written. The values are read in place, and every
+error names its line.
+
+```rust
+use forgo_lib_json::{Lines, ParseOptions};
+
+let log = r#"{"level": "info", "msg": "started"}
+{"level": "error", "msg": "disk full", "code": 28}
+{"level": "info", "msg": "stopped"}
+"#;
+let lines = Lines::parse_with(log, &ParseOptions::default().with_threads(0))?;
+let errors: Vec<&str> = lines
+    .iter()
+    .filter(|l| l.get("level").and_then(|v| v.as_str()) == Some("error"))
+    .filter_map(|l| l.get("msg").and_then(|v| v.as_str()))
+    .collect();
+assert_eq!(errors, ["disk full"]);
+assert_eq!(lines.text(1), Some(r#"{"level": "error", "msg": "disk full", "code": 28}"#));
+
+// Line by line, from any `BufRead`: a file of any size, a socket, stdin.
+let mut codes = 0;
+for line in Lines::reader(log.as_bytes()) {
+    codes += line?.get_as::<Option<u32>>("code")?.unwrap_or(0);
+}
+assert_eq!(codes, 28);
+# Ok::<(), forgo_lib_json::Error>(())
+```
+
+- **Every core.** With `ParseOptions::with_threads`, a large text is
+  cut at line breaks and its pieces parsed at once: about 5 times one
+  thread's speed on a 12-core laptop. The values and errors are exactly
+  those of one thread.
+- **Streaming.** `Lines::reader` parses one line at a time into a
+  [`Document`] whose errors give the line and column in the whole
+  stream. A bad line is an error, and reading goes on.
+- **Lines** may end with `\r\n`; blank lines are skipped; the last line
+  break is optional; a byte order mark may start the text. A value must
+  be on one line.
+- **Writing**: compact JSON (`to_string()` of a value or [`Item`]) is
+  always one line; add a line break. `Lines::text` gives a line as
+  written, to copy it through unchanged.
+
 ## Write
 
 A document writes its own text (`to_string()`), with any edits. A value
@@ -298,7 +347,8 @@ RFC 8259 leaves these to each parser:
 - **Nesting**: arrays and objects nest at most 512 deep
   (`ParseOptions::with_max_depth` changes it). Deeper input is an error,
   not a stack overflow.
-- **Size**: a document must be smaller than 2 GiB.
+- **Size**: a document, or a JSON Lines text parsed whole, must be
+  smaller than 2 GiB; `Lines::reader` reads streams of any size.
 - **Comments** (JSONC) are kept where they are written, through every
   edit, but can't be read or added through the API.
 
@@ -315,6 +365,8 @@ Rust 1.88 or newer. MIT license.
 [`Array`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Array.html
 [`Number`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Number.html
 [`Item`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/enum.Item.html
+[`Lines`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Lines.html
+[`Document`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Document.html
 [`Document::set`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Document.html#method.set
 [`Document::insert`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Document.html#method.insert
 [`Document::remove`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Document.html#method.remove

@@ -651,6 +651,7 @@ impl Document {
             return Err(failed("it holds something else".into()));
         }
         new.file = self.file.take();
+        new.base = self.base;
         *self = new;
         Ok(())
     }
