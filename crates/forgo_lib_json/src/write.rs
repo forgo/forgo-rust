@@ -248,7 +248,8 @@ pub(crate) fn string(s: &str, out: &mut String) {
     out.push('"');
 }
 
-const PAIRS: &[u8; 200] = b"0001020304050607080910111213141516171819\
+/// The two digits of every number below 100.
+pub(crate) const PAIRS: &[u8; 200] = b"0001020304050607080910111213141516171819\
 2021222324252627282930313233343536373839\
 4041424344454647484950515253545556575859\
 6061626364656667686970717273747576777879\
@@ -305,8 +306,7 @@ pub(crate) fn signed(n: i128, out: &mut String) {
 /// onto `out`.
 #[inline]
 pub(crate) fn float(x: f64, out: &mut String) {
-    use std::fmt::Write as _;
-    let _ = write!(out, "{x:?}");
+    crate::shortest::write(x, out);
 }
 
 #[cfg(test)]
