@@ -1,0 +1,4100 @@
+{
+  "bench": "forgo_lib_json",
+  "commit": "6b31b0881268",
+  "dirty": true,
+  "started": "2026-12-12T19:34:47Z",
+  "seconds": 112.089748459,
+  "quick": true,
+  "profile": "release",
+  "machine": {
+    "os": "macos",
+    "arch": "aarch64",
+    "model": "Mac14,6",
+    "cpu": "Apple M2 Max",
+    "p_cores": 8,
+    "e_cores": 4,
+    "logical_cpus": 12,
+    "memory_gib": 32.0,
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)"
+  },
+  "sections": [
+    {
+      "name": "speed",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          4.13,
+          3.23,
+          3.39
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          3.81,
+          3.23,
+          3.38
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "latency",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          3.81,
+          3.23,
+          3.38
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          3.81,
+          3.23,
+          3.38
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "memory",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          3.81,
+          3.23,
+          3.38
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          3.73,
+          3.25,
+          3.38
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "threads",
+      "max_load": 1.0,
+      "before": {
+        "load": [
+          3.73,
+          3.25,
+          3.38
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          5.88,
+          3.8,
+          3.58
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "shared",
+      "max_load": 1.0,
+      "before": {
+        "load": [
+          5.88,
+          3.8,
+          3.58
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          5.66,
+          3.84,
+          3.6
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "typed",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          5.66,
+          3.84,
+          3.6
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          5.09,
+          3.78,
+          3.58
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "typed-memory",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          5.09,
+          3.78,
+          3.58
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          5.09,
+          3.78,
+          3.58
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "write",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          5.09,
+          3.78,
+          3.58
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          4.93,
+          3.77,
+          3.58
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "write-tree",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          4.93,
+          3.77,
+          3.58
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          4.69,
+          3.74,
+          3.57
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "edit",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          4.69,
+          3.74,
+          3.57
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          4.48,
+          3.71,
+          3.56
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "jsonc",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          4.48,
+          3.71,
+          3.56
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          4.48,
+          3.71,
+          3.56
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "lines",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          4.48,
+          3.71,
+          3.56
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          4.36,
+          3.7,
+          3.55
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    }
+  ],
+  "cells": [
+    {
+      "section": "speed",
+      "crate": "forgo_lib_json",
+      "input": "twitter.json",
+      "values": [
+        [
+          1471.370405417422
+        ],
+        [
+          1468.5240999624855
+        ],
+        [
+          1449.537250518516
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "forgo_lib_json (again)",
+      "input": "twitter.json",
+      "values": [
+        [
+          1458.6306978684545
+        ],
+        [
+          1473.0312603707514
+        ],
+        [
+          1443.5587727056263
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "serde_json (Value)",
+      "input": "twitter.json",
+      "values": [
+        [
+          470.06514559555575
+        ],
+        [
+          476.95510754853785
+        ],
+        [
+          462.4217704821711
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "simd-json (OwnedValue)",
+      "input": "twitter.json",
+      "values": [
+        [
+          619.9850803546215
+        ],
+        [
+          629.5368607965609
+        ],
+        [
+          631.4857914645936
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "twitter.json",
+      "values": [
+        [
+          984.0925911930022
+        ],
+        [
+          1030.8039027188456
+        ],
+        [
+          998.7680060425774
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "sonic-rs (Value)",
+      "input": "twitter.json",
+      "values": [
+        [
+          1666.926512265101
+        ],
+        [
+          1681.2009156441545
+        ],
+        [
+          1645.3680325230036
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "jiter (JsonValue)",
+      "input": "twitter.json",
+      "values": [
+        [
+          1066.1045476919942
+        ],
+        [
+          1091.0756513674182
+        ],
+        [
+          1077.9988086513756
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "json (JsonValue)",
+      "input": "twitter.json",
+      "values": [
+        [
+          698.0073965942275
+        ],
+        [
+          688.7023301790675
+        ],
+        [
+          687.9217022668432
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "forgo_lib_json",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1223.5521693213675
+        ],
+        [
+          1228.097632490157
+        ],
+        [
+          1205.5601218868171
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "forgo_lib_json (again)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1225.9164171644215
+        ],
+        [
+          1208.9289672484438
+        ],
+        [
+          1218.5740720765987
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "serde_json (Value)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          645.9904981400614
+        ],
+        [
+          640.0566566260022
+        ],
+        [
+          641.8304341639434
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "simd-json (OwnedValue)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          835.9082735989057
+        ],
+        [
+          840.6016130596759
+        ],
+        [
+          850.5144912971822
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1092.365976328391
+        ],
+        [
+          1089.6876853948183
+        ],
+        [
+          1111.8845075451818
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "sonic-rs (Value)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1928.8547661116893
+        ],
+        [
+          1899.1022406579743
+        ],
+        [
+          1931.5079739726366
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "jiter (JsonValue)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          994.8385035755905
+        ],
+        [
+          989.5235702056062
+        ],
+        [
+          985.8145446240252
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "json (JsonValue)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          842.4232223065533
+        ],
+        [
+          829.1892337915091
+        ],
+        [
+          840.9546276016534
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "forgo_lib_json",
+      "input": "canada.json",
+      "values": [
+        [
+          495.2764034202713
+        ],
+        [
+          494.99012752593006
+        ],
+        [
+          503.41108633248626
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "forgo_lib_json (again)",
+      "input": "canada.json",
+      "values": [
+        [
+          498.29364805100124
+        ],
+        [
+          506.0387440202174
+        ],
+        [
+          507.14017758643024
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "serde_json (Value)",
+      "input": "canada.json",
+      "values": [
+        [
+          438.5700038844031
+        ],
+        [
+          444.1634695661932
+        ],
+        [
+          442.3299069294902
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "simd-json (OwnedValue)",
+      "input": "canada.json",
+      "values": [
+        [
+          463.6895810474996
+        ],
+        [
+          463.7572470299842
+        ],
+        [
+          468.33340481371164
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "canada.json",
+      "values": [
+        [
+          457.34625197172954
+        ],
+        [
+          458.29844297041313
+        ],
+        [
+          459.868905455961
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "sonic-rs (Value)",
+      "input": "canada.json",
+      "values": [
+        [
+          755.5372446624992
+        ],
+        [
+          754.6460821711828
+        ],
+        [
+          760.6171133005419
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "jiter (JsonValue)",
+      "input": "canada.json",
+      "values": [
+        [
+          300.8922464582207
+        ],
+        [
+          297.25580925796453
+        ],
+        [
+          296.82115270238637
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "json (JsonValue)",
+      "input": "canada.json",
+      "values": [
+        [
+          608.0070225786031
+        ],
+        [
+          620.3251946222758
+        ],
+        [
+          606.0099304527704
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "forgo_lib_json",
+      "input": "records 5 MB",
+      "values": [
+        [
+          611.3098137235032
+        ],
+        [
+          603.437417349947
+        ],
+        [
+          610.62553147612
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "forgo_lib_json (again)",
+      "input": "records 5 MB",
+      "values": [
+        [
+          612.7175551703317
+        ],
+        [
+          596.5306046674198
+        ],
+        [
+          606.1772788530673
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "serde_json (Value)",
+      "input": "records 5 MB",
+      "values": [
+        [
+          225.2263396221017
+        ],
+        [
+          227.54182385535708
+        ],
+        [
+          226.45012923733103
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "simd-json (OwnedValue)",
+      "input": "records 5 MB",
+      "values": [
+        [
+          297.232075119405
+        ],
+        [
+          299.19780069890516
+        ],
+        [
+          300.63811288432385
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "records 5 MB",
+      "values": [
+        [
+          478.2009356508829
+        ],
+        [
+          483.7141756256402
+        ],
+        [
+          480.7514738114311
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "sonic-rs (Value)",
+      "input": "records 5 MB",
+      "values": [
+        [
+          841.6657134141595
+        ],
+        [
+          855.1601601482029
+        ],
+        [
+          840.3032879011025
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "jiter (JsonValue)",
+      "input": "records 5 MB",
+      "values": [
+        [
+          351.18791430929514
+        ],
+        [
+          350.9753484276623
+        ],
+        [
+          346.39518026989174
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "json (JsonValue)",
+      "input": "records 5 MB",
+      "values": [
+        [
+          337.10548170087327
+        ],
+        [
+          341.04896265549365
+        ],
+        [
+          340.60460674963036
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "forgo_lib_json",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          725.47394944644
+        ],
+        [
+          725.2347335963651
+        ],
+        [
+          722.7356552495426
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "forgo_lib_json (again)",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          722.5299492735526
+        ],
+        [
+          727.2404797457899
+        ],
+        [
+          725.0941561069053
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "serde_json (Value)",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          283.44051801712186
+        ],
+        [
+          284.8262131174189
+        ],
+        [
+          283.22874705673104
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "simd-json (OwnedValue)",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          373.3773274650887
+        ],
+        [
+          376.41401261654033
+        ],
+        [
+          374.1130129604031
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          600.4826333806
+        ],
+        [
+          603.5585227028654
+        ],
+        [
+          601.2176503552637
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "sonic-rs (Value)",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          919.915533291088
+        ],
+        [
+          907.6585422256221
+        ],
+        [
+          909.8041397056226
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "jiter (JsonValue)",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          428.44679854947907
+        ],
+        [
+          424.3103783391525
+        ],
+        [
+          428.05192609060094
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "json (JsonValue)",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          426.0848207845251
+        ],
+        [
+          420.04090364935837
+        ],
+        [
+          419.5964060012518
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "forgo_lib_json",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          699.8027063372053
+        ],
+        [
+          698.8654421363959
+        ],
+        [
+          698.118802096032
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "forgo_lib_json (again)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          690.6977919593573
+        ],
+        [
+          710.0032019086038
+        ],
+        [
+          693.7499027008135
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "serde_json (Value)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          304.68665431091046
+        ],
+        [
+          304.5330419858123
+        ],
+        [
+          301.21914152091915
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "simd-json (OwnedValue)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          374.3784458958235
+        ],
+        [
+          373.8555736435334
+        ],
+        [
+          373.64731468229536
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          586.0925103558393
+        ],
+        [
+          594.275239794569
+        ],
+        [
+          591.8677651152153
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "sonic-rs (Value)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          1027.459034787813
+        ],
+        [
+          1041.8825117092583
+        ],
+        [
+          1039.5558596192504
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "jiter (JsonValue)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          618.1289526247846
+        ],
+        [
+          614.9671312122009
+        ],
+        [
+          615.8819196349267
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "speed",
+      "crate": "json (JsonValue)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          499.0314431425608
+        ],
+        [
+          491.72977833364456
+        ],
+        [
+          495.45240613707256
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "forgo_lib_json",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          4.583,
+          1.2080000000000002,
+          1.25,
+          1.3750000000000002,
+          7.959000000000001
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "serde_json (Value)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          7.333,
+          2.666,
+          2.7500000000000004,
+          6.417000000000001,
+          11.625000000000002
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "simd-json (OwnedValue)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          7.083,
+          2.25,
+          2.334,
+          2.875,
+          9.792
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          5.6659999999999995,
+          1.458,
+          1.542,
+          1.7080000000000002,
+          8.5
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "sonic-rs (Value)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          3.25,
+          0.792,
+          0.792,
+          0.9160000000000001,
+          1.0410000000000001
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "jiter (JsonValue)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          3.834,
+          1.3750000000000002,
+          1.458,
+          1.542,
+          8.625000000000002
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "json (JsonValue)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          5.542,
+          1.667,
+          1.709,
+          1.834,
+          7.041000000000001
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_json",
+      "input": "twitter.json",
+      "values": [
+        [
+          53.0,
+          1554312.0,
+          1575168.0,
+          1552008.0,
+          0.1226321036889332
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "serde_json (Value)",
+      "input": "twitter.json",
+      "values": [
+        [
+          20845.0,
+          2071269.0,
+          2255248.0,
+          2070629.0,
+          0.034482758620689655
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "simd-json (OwnedValue)",
+      "input": "twitter.json",
+      "values": [
+        [
+          21845.0,
+          3655098.0,
+          3702784.0,
+          1310389.0,
+          0.006802721088435374
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "twitter.json",
+      "values": [
+        [
+          3889.0,
+          3655098.0,
+          3702784.0,
+          1573986.0,
+          0.1891891891891892
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "sonic-rs (Value)",
+      "input": "twitter.json",
+      "values": [
+        [
+          13.0,
+          6206418.0,
+          6224480.0,
+          1154250.0,
+          0.05337519623233909
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "jiter (JsonValue)",
+      "input": "twitter.json",
+      "values": [
+        [
+          3461.0,
+          889964.0,
+          1008912.0,
+          874092.0,
+          0.010443864229765013
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "json (JsonValue)",
+      "input": "twitter.json",
+      "values": [
+        [
+          4792.0,
+          1967820.0,
+          2032048.0,
+          1905900.0,
+          0.019646365422396856
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_json",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          49.0,
+          4284750.0,
+          4330688.0,
+          4279502.0,
+          0.028409090909090908
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "serde_json (Value)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          41010.0,
+          7681413.0,
+          7995760.0,
+          7681363.0,
+          0.027932960893854747
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "simd-json (OwnedValue)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          60690.0,
+          9632900.0,
+          9682944.0,
+          2444115.0,
+          0.022935779816513763
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          34086.0,
+          9632900.0,
+          9682944.0,
+          3949940.0,
+          0.9119718309859155
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "sonic-rs (Value)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          15.0,
+          17640972.0,
+          17661024.0,
+          3823284.0,
+          0.3358070500927644
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "jiter (JsonValue)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          25421.0,
+          2388623.0,
+          2526720.0,
+          2349711.0,
+          0.03717472118959108
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "json (JsonValue)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          17113.0,
+          4367427.0,
+          4466736.0,
+          4366887.0,
+          0.02553191489361702
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_json",
+      "input": "canada.json",
+      "values": [
+        [
+          40.0,
+          8449556.0,
+          8487184.0,
+          8383796.0,
+          2.1415929203539825
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "serde_json (Value)",
+      "input": "canada.json",
+      "values": [
+        [
+          57683.0,
+          9754170.0,
+          9754320.0,
+          9754170.0,
+          0.9263157894736842
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "simd-json (OwnedValue)",
+      "input": "canada.json",
+      "values": [
+        [
+          112118.0,
+          17451313.0,
+          17498112.0,
+          5357794.0,
+          1.0947368421052632
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "canada.json",
+      "values": [
+        [
+          112106.0,
+          17451313.0,
+          17498112.0,
+          7608755.0,
+          0.022222222222222223
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "sonic-rs (Value)",
+      "input": "canada.json",
+      "values": [
+        [
+          17.0,
+          24453219.0,
+          24477280.0,
+          6444763.0,
+          1.5757575757575757
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "jiter (JsonValue)",
+      "input": "canada.json",
+      "values": [
+        [
+          112114.0,
+          8116712.0,
+          8692656.0,
+          7591976.0,
+          0.4375
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "json (JsonValue)",
+      "input": "canada.json",
+      "values": [
+        [
+          58156.0,
+          6197214.0,
+          6197280.0,
+          6196704.0,
+          0.6106870229007634
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_json",
+      "input": "records 5 MB",
+      "values": [
+        [
+          72.0,
+          21430692.0,
+          21496064.0,
+          21299364.0,
+          6.415094339622642
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "serde_json (Value)",
+      "input": "records 5 MB",
+      "values": [
+        [
+          482078.0,
+          37579561.0,
+          42698624.0,
+          37579497.0,
+          0.2222222222222222
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "simd-json (OwnedValue)",
+      "input": "records 5 MB",
+      "values": [
+        [
+          554379.0,
+          55850043.0,
+          61768560.0,
+          20526553.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "records 5 MB",
+      "values": [
+        [
+          144628.0,
+          52870498.0,
+          54055600.0,
+          22789930.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "sonic-rs (Value)",
+      "input": "records 5 MB",
+      "values": [
+        [
+          19.0,
+          63962946.0,
+          63995488.0,
+          22019514.0,
+          0.05128205128205128
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "jiter (JsonValue)",
+      "input": "records 5 MB",
+      "values": [
+        [
+          241045.0,
+          31862325.0,
+          32679952.0,
+          31854133.0,
+          0.15384615384615385
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "json (JsonValue)",
+      "input": "records 5 MB",
+      "values": [
+        [
+          168754.0,
+          44701856.0,
+          45821712.0,
+          42735656.0,
+          10.692307692307692
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_json",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          63.0,
+          6439792.0,
+          6504704.0,
+          6406768.0,
+          2.377245508982036
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "serde_json (Value)",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          149956.0,
+          11609336.0,
+          13217024.0,
+          11609272.0,
+          0.09230769230769231
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "simd-json (OwnedValue)",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          172441.0,
+          18139126.0,
+          19702224.0,
+          6369144.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          44992.0,
+          18139126.0,
+          18235392.0,
+          7555218.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "sonic-rs (Value)",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          17.0,
+          23070170.0,
+          23101024.0,
+          6291090.0,
+          1.1843317972350231
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "jiter (JsonValue)",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          74983.0,
+          9841825.0,
+          10106448.0,
+          9833633.0,
+          0.047058823529411764
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "json (JsonValue)",
+      "input": "pretty 2 MB",
+      "values": [
+        [
+          52508.0,
+          13714987.0,
+          14068464.0,
+          13223347.0,
+          0.034482758620689655
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_json",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          14.0,
+          2744.0,
+          2896.0,
+          2280.0,
+          0.0008
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "serde_json (Value)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          67.0,
+          5871.0,
+          6496.0,
+          5871.0,
+          0.0004
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "simd-json (OwnedValue)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          82.0,
+          9596.0,
+          10752.0,
+          2311.0,
+          0.00085
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          25.0,
+          9596.0,
+          10752.0,
+          2652.0,
+          0.0008
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "sonic-rs (Value)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          5.0,
+          8900.0,
+          9664.0,
+          8900.0,
+          0.00025
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "jiter (JsonValue)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          19.0,
+          4048.0,
+          4240.0,
+          2256.0,
+          0.0007
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "json (JsonValue)",
+      "input": "package.json 1 KB",
+      "values": [
+        [
+          18.0,
+          5093.0,
+          5232.0,
+          4943.0,
+          0.00055
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_json",
+      "input": "twitter.json × 1",
+      "values": [
+        [
+          1477.5119298011352
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "serde_json (Value)",
+      "input": "twitter.json × 1",
+      "values": [
+        [
+          480.3835482111555
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (OwnedValue)",
+      "input": "twitter.json × 1",
+      "values": [
+        [
+          598.1542248221282
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "twitter.json × 1",
+      "values": [
+        [
+          967.3179868996472
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "sonic-rs (Value)",
+      "input": "twitter.json × 1",
+      "values": [
+        [
+          1672.1245989455203
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "jiter (JsonValue)",
+      "input": "twitter.json × 1",
+      "values": [
+        [
+          1060.1879965540345
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "json (JsonValue)",
+      "input": "twitter.json × 1",
+      "values": [
+        [
+          680.7763060922424
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_json",
+      "input": "twitter.json × 2",
+      "values": [
+        [
+          2852.4904779090866
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "serde_json (Value)",
+      "input": "twitter.json × 2",
+      "values": [
+        [
+          722.6925960373246
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (OwnedValue)",
+      "input": "twitter.json × 2",
+      "values": [
+        [
+          683.1894907856328
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "twitter.json × 2",
+      "values": [
+        [
+          1109.8662817295433
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "sonic-rs (Value)",
+      "input": "twitter.json × 2",
+      "values": [
+        [
+          2135.8539511316308
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "jiter (JsonValue)",
+      "input": "twitter.json × 2",
+      "values": [
+        [
+          1092.6636929735457
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "json (JsonValue)",
+      "input": "twitter.json × 2",
+      "values": [
+        [
+          626.1071086242216
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_json",
+      "input": "twitter.json × 4",
+      "values": [
+        [
+          3631.734159539115
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "serde_json (Value)",
+      "input": "twitter.json × 4",
+      "values": [
+        [
+          957.0108802640232
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (OwnedValue)",
+      "input": "twitter.json × 4",
+      "values": [
+        [
+          2001.1853204580323
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "twitter.json × 4",
+      "values": [
+        [
+          3181.3817229005426
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "sonic-rs (Value)",
+      "input": "twitter.json × 4",
+      "values": [
+        [
+          6543.352794514643
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "jiter (JsonValue)",
+      "input": "twitter.json × 4",
+      "values": [
+        [
+          3667.1392112784233
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "json (JsonValue)",
+      "input": "twitter.json × 4",
+      "values": [
+        [
+          2061.306101955971
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_json",
+      "input": "twitter.json × 8",
+      "values": [
+        [
+          10771.652985975552
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "serde_json (Value)",
+      "input": "twitter.json × 8",
+      "values": [
+        [
+          2557.543521902602
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (OwnedValue)",
+      "input": "twitter.json × 8",
+      "values": [
+        [
+          3531.841501579367
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "twitter.json × 8",
+      "values": [
+        [
+          5823.7217372693685
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "sonic-rs (Value)",
+      "input": "twitter.json × 8",
+      "values": [
+        [
+          12050.643746037165
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "jiter (JsonValue)",
+      "input": "twitter.json × 8",
+      "values": [
+        [
+          5489.6009791621445
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "json (JsonValue)",
+      "input": "twitter.json × 8",
+      "values": [
+        [
+          3625.397216679946
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_json",
+      "input": "twitter.json × 12",
+      "values": [
+        [
+          12551.05650502809
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "serde_json (Value)",
+      "input": "twitter.json × 12",
+      "values": [
+        [
+          2696.498737579343
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (OwnedValue)",
+      "input": "twitter.json × 12",
+      "values": [
+        [
+          4123.655519871009
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "twitter.json × 12",
+      "values": [
+        [
+          6842.921374153217
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "sonic-rs (Value)",
+      "input": "twitter.json × 12",
+      "values": [
+        [
+          14206.14480322876
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "jiter (JsonValue)",
+      "input": "twitter.json × 12",
+      "values": [
+        [
+          6079.053320523353
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "json (JsonValue)",
+      "input": "twitter.json × 12",
+      "values": [
+        [
+          4374.672765632305
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_json",
+      "input": "package.json 1 KB × 1",
+      "values": [
+        [
+          709.2394521993009
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "serde_json (Value)",
+      "input": "package.json 1 KB × 1",
+      "values": [
+        [
+          306.24090947086853
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (OwnedValue)",
+      "input": "package.json 1 KB × 1",
+      "values": [
+        [
+          373.5392266890822
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "package.json 1 KB × 1",
+      "values": [
+        [
+          589.8523377728679
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "sonic-rs (Value)",
+      "input": "package.json 1 KB × 1",
+      "values": [
+        [
+          1039.2529961383973
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "jiter (JsonValue)",
+      "input": "package.json 1 KB × 1",
+      "values": [
+        [
+          611.1096973573522
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "json (JsonValue)",
+      "input": "package.json 1 KB × 1",
+      "values": [
+        [
+          497.52126908916944
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_json",
+      "input": "package.json 1 KB × 2",
+      "values": [
+        [
+          1133.6289126202714
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "serde_json (Value)",
+      "input": "package.json 1 KB × 2",
+      "values": [
+        [
+          500.906648310111
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (OwnedValue)",
+      "input": "package.json 1 KB × 2",
+      "values": [
+        [
+          649.5102464784835
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "package.json 1 KB × 2",
+      "values": [
+        [
+          915.0138094086891
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "sonic-rs (Value)",
+      "input": "package.json 1 KB × 2",
+      "values": [
+        [
+          1712.2806510542127
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "jiter (JsonValue)",
+      "input": "package.json 1 KB × 2",
+      "values": [
+        [
+          1011.0182997898065
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "json (JsonValue)",
+      "input": "package.json 1 KB × 2",
+      "values": [
+        [
+          667.3778662636565
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_json",
+      "input": "package.json 1 KB × 4",
+      "values": [
+        [
+          2110.0761439886514
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "serde_json (Value)",
+      "input": "package.json 1 KB × 4",
+      "values": [
+        [
+          1133.2352869337262
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (OwnedValue)",
+      "input": "package.json 1 KB × 4",
+      "values": [
+        [
+          1065.723614552245
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "package.json 1 KB × 4",
+      "values": [
+        [
+          2024.8496826391183
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "sonic-rs (Value)",
+      "input": "package.json 1 KB × 4",
+      "values": [
+        [
+          3724.7749678054834
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "jiter (JsonValue)",
+      "input": "package.json 1 KB × 4",
+      "values": [
+        [
+          1940.7305718822026
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "json (JsonValue)",
+      "input": "package.json 1 KB × 4",
+      "values": [
+        [
+          1670.5173451940152
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_json",
+      "input": "package.json 1 KB × 8",
+      "values": [
+        [
+          3379.753764024328
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "serde_json (Value)",
+      "input": "package.json 1 KB × 8",
+      "values": [
+        [
+          1947.8673026791778
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (OwnedValue)",
+      "input": "package.json 1 KB × 8",
+      "values": [
+        [
+          1741.6288668086393
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "package.json 1 KB × 8",
+      "values": [
+        [
+          2310.0123537701857
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "sonic-rs (Value)",
+      "input": "package.json 1 KB × 8",
+      "values": [
+        [
+          6098.879465332034
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "jiter (JsonValue)",
+      "input": "package.json 1 KB × 8",
+      "values": [
+        [
+          3346.201249168577
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "json (JsonValue)",
+      "input": "package.json 1 KB × 8",
+      "values": [
+        [
+          2399.279715237172
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_json",
+      "input": "package.json 1 KB × 12",
+      "values": [
+        [
+          4393.624655106513
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "serde_json (Value)",
+      "input": "package.json 1 KB × 12",
+      "values": [
+        [
+          2336.9318554274646
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (OwnedValue)",
+      "input": "package.json 1 KB × 12",
+      "values": [
+        [
+          1978.2054319405772
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "package.json 1 KB × 12",
+      "values": [
+        [
+          2536.9818210266285
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "sonic-rs (Value)",
+      "input": "package.json 1 KB × 12",
+      "values": [
+        [
+          7088.400956672001
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "jiter (JsonValue)",
+      "input": "package.json 1 KB × 12",
+      "values": [
+        [
+          3787.6642332514625
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "json (JsonValue)",
+      "input": "package.json 1 KB × 12",
+      "values": [
+        [
+          2842.5946643738935
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "forgo_lib_json",
+      "input": "twitter.json × 1",
+      "values": [
+        [
+          9582.863585118375
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "serde_json (Value)",
+      "input": "twitter.json × 1",
+      "values": [
+        [
+          14495.76580254041
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "simd-json (OwnedValue)",
+      "input": "twitter.json × 1",
+      "values": [
+        [
+          13591.739484410955
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "twitter.json × 1",
+      "values": [
+        [
+          12810.670643032416
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "sonic-rs (Value)",
+      "input": "twitter.json × 1",
+      "values": [
+        [
+          12290.16928433289
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "jiter (JsonValue)",
+      "input": "twitter.json × 1",
+      "values": [
+        [
+          14858.472849438378
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "json (JsonValue)",
+      "input": "twitter.json × 1",
+      "values": [
+        [
+          14621.411633215941
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "forgo_lib_json",
+      "input": "twitter.json × 2",
+      "values": [
+        [
+          18444.78882655332
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "serde_json (Value)",
+      "input": "twitter.json × 2",
+      "values": [
+        [
+          28309.842731775945
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "simd-json (OwnedValue)",
+      "input": "twitter.json × 2",
+      "values": [
+        [
+          26359.359322038068
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "twitter.json × 2",
+      "values": [
+        [
+          25276.735477739356
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "sonic-rs (Value)",
+      "input": "twitter.json × 2",
+      "values": [
+        [
+          23968.83368576281
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "jiter (JsonValue)",
+      "input": "twitter.json × 2",
+      "values": [
+        [
+          28041.433952015657
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "json (JsonValue)",
+      "input": "twitter.json × 2",
+      "values": [
+        [
+          26400.062499235468
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "forgo_lib_json",
+      "input": "twitter.json × 4",
+      "values": [
+        [
+          37487.57764746087
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "serde_json (Value)",
+      "input": "twitter.json × 4",
+      "values": [
+        [
+          57081.94740130724
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "simd-json (OwnedValue)",
+      "input": "twitter.json × 4",
+      "values": [
+        [
+          54739.34752336556
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "twitter.json × 4",
+      "values": [
+        [
+          53822.17028290327
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "sonic-rs (Value)",
+      "input": "twitter.json × 4",
+      "values": [
+        [
+          48698.52910545752
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "jiter (JsonValue)",
+      "input": "twitter.json × 4",
+      "values": [
+        [
+          58387.885253162625
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "json (JsonValue)",
+      "input": "twitter.json × 4",
+      "values": [
+        [
+          57429.91777876914
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "forgo_lib_json",
+      "input": "twitter.json × 8",
+      "values": [
+        [
+          70385.10450631408
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "serde_json (Value)",
+      "input": "twitter.json × 8",
+      "values": [
+        [
+          106695.52698873775
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "simd-json (OwnedValue)",
+      "input": "twitter.json × 8",
+      "values": [
+        [
+          100862.09155743547
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "twitter.json × 8",
+      "values": [
+        [
+          100194.96168583204
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "sonic-rs (Value)",
+      "input": "twitter.json × 8",
+      "values": [
+        [
+          90318.65161557672
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "jiter (JsonValue)",
+      "input": "twitter.json × 8",
+      "values": [
+        [
+          109577.98445755409
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "json (JsonValue)",
+      "input": "twitter.json × 8",
+      "values": [
+        [
+          108624.88074472932
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "forgo_lib_json",
+      "input": "twitter.json × 12",
+      "values": [
+        [
+          83424.74675274138
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "serde_json (Value)",
+      "input": "twitter.json × 12",
+      "values": [
+        [
+          137991.0374151053
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "simd-json (OwnedValue)",
+      "input": "twitter.json × 12",
+      "values": [
+        [
+          123692.3616301319
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "simd-json (BorrowedValue)",
+      "input": "twitter.json × 12",
+      "values": [
+        [
+          126832.72866973736
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "sonic-rs (Value)",
+      "input": "twitter.json × 12",
+      "values": [
+        [
+          110067.23861276581
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "jiter (JsonValue)",
+      "input": "twitter.json × 12",
+      "values": [
+        [
+          133498.22684870474
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "shared",
+      "crate": "json (JsonValue)",
+      "input": "twitter.json × 12",
+      "values": [
+        [
+          135264.01773387016
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed",
+      "crate": "forgo_lib_json",
+      "input": "twitter.json",
+      "values": [
+        [
+          1513.2544225954
+        ],
+        [
+          1527.4861188717518
+        ],
+        [
+          1506.924851716358
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed",
+      "crate": "forgo_lib_json (from a document)",
+      "input": "twitter.json",
+      "values": [
+        [
+          1184.7685352251292
+        ],
+        [
+          1184.2842969426117
+        ],
+        [
+          1164.1076339917606
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed",
+      "crate": "serde_json",
+      "input": "twitter.json",
+      "values": [
+        [
+          1268.027872719312
+        ],
+        [
+          1256.2635042081101
+        ],
+        [
+          1248.874612888384
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed",
+      "crate": "simd-json",
+      "input": "twitter.json",
+      "values": [
+        [
+          1449.421446424588
+        ],
+        [
+          1449.9379483309158
+        ],
+        [
+          1418.0593586484947
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed",
+      "crate": "sonic-rs",
+      "input": "twitter.json",
+      "values": [
+        [
+          1254.3866781276788
+        ],
+        [
+          1267.4857473735126
+        ],
+        [
+          1251.5671852858038
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed",
+      "crate": "forgo_lib_json",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1348.1254325133334
+        ],
+        [
+          1348.7879618419802
+        ],
+        [
+          1361.0147053066646
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed",
+      "crate": "forgo_lib_json (from a document)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1114.627554490788
+        ],
+        [
+          1119.0433702460566
+        ],
+        [
+          1116.6764293263664
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed",
+      "crate": "serde_json",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1302.9826437251584
+        ],
+        [
+          1284.988706231252
+        ],
+        [
+          1299.347683486734
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed",
+      "crate": "simd-json",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1839.7110939223717
+        ],
+        [
+          1862.6477920143393
+        ],
+        [
+          1866.762690222377
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed",
+      "crate": "sonic-rs",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1732.1512024063616
+        ],
+        [
+          1724.0066713009292
+        ],
+        [
+          1733.4710581892316
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed",
+      "crate": "forgo_lib_json",
+      "input": "canada.json",
+      "values": [
+        [
+          574.725376883344
+        ],
+        [
+          556.0606155614778
+        ],
+        [
+          572.7860487253665
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed",
+      "crate": "forgo_lib_json (from a document)",
+      "input": "canada.json",
+      "values": [
+        [
+          471.6845746454137
+        ],
+        [
+          474.3353667775324
+        ],
+        [
+          473.9973460119078
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed",
+      "crate": "serde_json",
+      "input": "canada.json",
+      "values": [],
+      "failure": "wrong: reads different values (floats not correctly rounded)"
+    },
+    {
+      "section": "typed",
+      "crate": "simd-json",
+      "input": "canada.json",
+      "values": [
+        [
+          925.9940241523741
+        ],
+        [
+          930.6092083747345
+        ],
+        [
+          931.6338241536308
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed",
+      "crate": "sonic-rs",
+      "input": "canada.json",
+      "values": [
+        [
+          743.1078466311292
+        ],
+        [
+          742.2870193985802
+        ],
+        [
+          748.3767127545848
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "forgo_lib_json",
+      "input": "twitter.json",
+      "values": [
+        [
+          3588.0,
+          340130.0,
+          385536.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "forgo_lib_json (from a document)",
+      "input": "twitter.json",
+      "values": [
+        [
+          3446.0,
+          1844770.0,
+          1912368.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "serde_json",
+      "input": "twitter.json",
+      "values": [
+        [
+          3405.0,
+          340130.0,
+          385536.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "simd-json",
+      "input": "twitter.json",
+      "values": [
+        [
+          3400.0,
+          3655098.0,
+          3702784.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "sonic-rs",
+      "input": "twitter.json",
+      "values": [
+        [
+          3588.0,
+          340130.0,
+          385536.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "forgo_lib_json",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          4215.0,
+          594800.0,
+          606176.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "forgo_lib_json (from a document)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          2592.0,
+          4744572.0,
+          4817840.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "serde_json",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          4215.0,
+          594800.0,
+          606176.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "simd-json",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          2550.0,
+          9632900.0,
+          9682944.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "sonic-rs",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          4216.0,
+          594850.0,
+          606224.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "forgo_lib_json",
+      "input": "canada.json",
+      "values": [
+        [
+          2110.0,
+          1324745.0,
+          1324896.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "forgo_lib_json (from a document)",
+      "input": "canada.json",
+      "values": [
+        [
+          528.0,
+          9285005.0,
+          9403184.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "serde_json",
+      "input": "canada.json",
+      "values": [
+        [
+          2110.0,
+          1324745.0,
+          1324896.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "simd-json",
+      "input": "canada.json",
+      "values": [
+        [
+          496.0,
+          17451313.0,
+          17498112.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "typed-memory",
+      "crate": "sonic-rs",
+      "input": "canada.json",
+      "values": [
+        [
+          2110.0,
+          1324745.0,
+          1324896.0,
+          0.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write",
+      "crate": "forgo_lib_json (serde)",
+      "input": "twitter.json",
+      "values": [
+        [
+          1651.3763697018753
+        ],
+        [
+          1564.6829779068746
+        ],
+        [
+          1655.2571876825245
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write",
+      "crate": "serde_json (serde)",
+      "input": "twitter.json",
+      "values": [
+        [
+          1653.0254995822218
+        ],
+        [
+          1602.7709594878454
+        ],
+        [
+          1671.5286593333017
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write",
+      "crate": "simd-json (serde)",
+      "input": "twitter.json",
+      "values": [
+        [
+          1898.6436920766519
+        ],
+        [
+          1834.1247623177567
+        ],
+        [
+          1901.544264254085
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write",
+      "crate": "sonic-rs (serde)",
+      "input": "twitter.json",
+      "values": [
+        [
+          2846.5632364593425
+        ],
+        [
+          2765.244728511441
+        ],
+        [
+          2833.6638714082965
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write",
+      "crate": "forgo_lib_json (serde)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          912.6642916686915
+        ],
+        [
+          890.0271930435136
+        ],
+        [
+          919.3500220941578
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write",
+      "crate": "serde_json (serde)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1361.7661595588863
+        ],
+        [
+          1353.1445951475594
+        ],
+        [
+          1374.3482614895524
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write",
+      "crate": "simd-json (serde)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1316.8661878975138
+        ],
+        [
+          1306.2550248928546
+        ],
+        [
+          1332.227401029732
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write",
+      "crate": "sonic-rs (serde)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1529.0854981673415
+        ],
+        [
+          1536.55322644549
+        ],
+        [
+          1544.7363938971914
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write",
+      "crate": "forgo_lib_json (serde)",
+      "input": "canada.json",
+      "values": [
+        [
+          289.3724838998807
+        ],
+        [
+          288.5239407120553
+        ],
+        [
+          289.5018305486657
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write",
+      "crate": "serde_json (serde)",
+      "input": "canada.json",
+      "values": [
+        [
+          1110.7827863971293
+        ],
+        [
+          1105.259809561595
+        ],
+        [
+          1116.7796993956142
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write",
+      "crate": "simd-json (serde)",
+      "input": "canada.json",
+      "values": [
+        [
+          910.3201803099735
+        ],
+        [
+          880.5636977267438
+        ],
+        [
+          917.5267551568134
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write",
+      "crate": "sonic-rs (serde)",
+      "input": "canada.json",
+      "values": [
+        [
+          1082.1172458381193
+        ],
+        [
+          1092.475599763766
+        ],
+        [
+          1093.5276848807587
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write-tree",
+      "crate": "forgo_lib_json (Document)",
+      "input": "twitter.json",
+      "values": [
+        [
+          1366.7542680116865
+        ],
+        [
+          1366.9073786135796
+        ],
+        [
+          1369.5146407369086
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write-tree",
+      "crate": "serde_json (Value)",
+      "input": "twitter.json",
+      "values": [
+        [
+          1204.400684054787
+        ],
+        [
+          1259.2038826886906
+        ],
+        [
+          1261.1790481478426
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write-tree",
+      "crate": "simd-json (OwnedValue)",
+      "input": "twitter.json",
+      "values": [
+        [
+          1370.5547198436627
+        ],
+        [
+          1372.5071621103189
+        ],
+        [
+          1356.2675063522167
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write-tree",
+      "crate": "sonic-rs (Value)",
+      "input": "twitter.json",
+      "values": [
+        [
+          2576.3080115294565
+        ],
+        [
+          2598.136509713908
+        ],
+        [
+          2602.53016068919
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write-tree",
+      "crate": "json (JsonValue)",
+      "input": "twitter.json",
+      "values": [
+        [
+          1629.7864844223154
+        ],
+        [
+          1630.2946707836688
+        ],
+        [
+          1631.2205298666038
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write-tree",
+      "crate": "forgo_lib_json (Document)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          771.7369253218521
+        ],
+        [
+          773.1292490962985
+        ],
+        [
+          775.2234563223917
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write-tree",
+      "crate": "serde_json (Value)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          934.3847816427813
+        ],
+        [
+          931.9343556098559
+        ],
+        [
+          937.2000078898136
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write-tree",
+      "crate": "simd-json (OwnedValue)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1179.8807028090173
+        ],
+        [
+          1174.309072792682
+        ],
+        [
+          1172.1354433199267
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write-tree",
+      "crate": "sonic-rs (Value)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1344.3800475373323
+        ],
+        [
+          1347.8420474955096
+        ],
+        [
+          1350.361680645387
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write-tree",
+      "crate": "json (JsonValue)",
+      "input": "citm_catalog.json",
+      "values": [
+        [
+          1243.0401414763885
+        ],
+        [
+          1257.054155723818
+        ],
+        [
+          1257.8138683645225
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write-tree",
+      "crate": "forgo_lib_json (Document)",
+      "input": "canada.json",
+      "values": [
+        [
+          1440.391398151815
+        ],
+        [
+          1440.4835355243306
+        ],
+        [
+          1434.036805302066
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write-tree",
+      "crate": "serde_json (Value)",
+      "input": "canada.json",
+      "values": [],
+      "failure": "wrong: writes different values"
+    },
+    {
+      "section": "write-tree",
+      "crate": "simd-json (OwnedValue)",
+      "input": "canada.json",
+      "values": [
+        [
+          823.4664258369241
+        ],
+        [
+          823.9036001955941
+        ],
+        [
+          818.2396116732888
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write-tree",
+      "crate": "sonic-rs (Value)",
+      "input": "canada.json",
+      "values": [
+        [
+          862.0985312499006
+        ],
+        [
+          855.2026303781564
+        ],
+        [
+          840.8994041633193
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "write-tree",
+      "crate": "json (JsonValue)",
+      "input": "canada.json",
+      "values": [
+        [
+          1528.167075707192
+        ],
+        [
+          1548.8640662940452
+        ],
+        [
+          1511.6851401497665
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_json",
+      "input": "package.json",
+      "values": [
+        [
+          7.403678596546066
+        ],
+        [
+          7.336681171808221
+        ],
+        [
+          7.465857498831957
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "jsonc-parser (CST)",
+      "input": "package.json",
+      "values": [
+        [
+          25.761769045064376
+        ],
+        [
+          25.82403803614783
+        ],
+        [
+          25.973558000543328
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_json",
+      "input": "tsconfig.json",
+      "values": [
+        [
+          5.9886231219760635
+        ],
+        [
+          6.056200218888818
+        ],
+        [
+          6.067339070898388
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "jsonc-parser (CST)",
+      "input": "tsconfig.json",
+      "values": [
+        [
+          19.27658851770354
+        ],
+        [
+          19.09746780418444
+        ],
+        [
+          18.975537472372917
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "jsonc",
+      "crate": "forgo_lib_json",
+      "input": "tsconfig.json",
+      "values": [
+        [
+          1006.4127236722013
+        ],
+        [
+          1006.0706821397923
+        ],
+        [
+          1004.9363353486116
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "jsonc",
+      "crate": "jsonc-parser",
+      "input": "tsconfig.json",
+      "values": [
+        [
+          380.99153957156614
+        ],
+        [
+          372.2713698204232
+        ],
+        [
+          377.8505068250904
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "jsonc",
+      "crate": "forgo_lib_json",
+      "input": "settings 100 KB (JSONC)",
+      "values": [
+        [
+          965.1694903170368
+        ],
+        [
+          959.034859839507
+        ],
+        [
+          965.1771947595979
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "jsonc",
+      "crate": "jsonc-parser",
+      "input": "settings 100 KB (JSONC)",
+      "values": [
+        [
+          221.75031954486428
+        ],
+        [
+          222.7685484253464
+        ],
+        [
+          222.45752724094106
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "lines",
+      "crate": "forgo_lib_json (Lines)",
+      "input": "log 20 MB (JSONL)",
+      "values": [
+        [
+          720.0698384085496
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "lines",
+      "crate": "forgo_lib_json (Lines, every core)",
+      "input": "log 20 MB (JSONL)",
+      "values": [
+        [
+          1580.0500038259825
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "lines",
+      "crate": "forgo_lib_json (reader)",
+      "input": "log 20 MB (JSONL)",
+      "values": [
+        [
+          350.86052081586325
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "lines",
+      "crate": "serde_json (StreamDeserializer)",
+      "input": "log 20 MB (JSONL)",
+      "values": [
+        [
+          252.8102431503665
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "lines",
+      "crate": "simd-json (per line)",
+      "input": "log 20 MB (JSONL)",
+      "values": [
+        [
+          278.1016799533843
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "lines",
+      "crate": "sonic-rs (per line)",
+      "input": "log 20 MB (JSONL)",
+      "values": [
+        [
+          695.0005587007958
+        ]
+      ],
+      "failure": null
+    }
+  ]
+}

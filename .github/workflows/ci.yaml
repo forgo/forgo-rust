@@ -132,12 +132,14 @@ jobs:
     # the crates it compares against, from its own lockfile, on its pinned
     # toolchain) and run its tests, so a library change can't break them
     # unseen. The TOML bench's tests check forgo_lib_toml agrees with the
-    # other TOML 1.1 parsers on 51,000 documents.
+    # other TOML 1.1 parsers on 51,000 documents; the JSON bench's, that
+    # every JSON crate reads the same values as forgo_lib_json.
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         bench:
+          - forgo_lib_json_bench
           - forgo_lib_semver_bench
           - forgo_lib_toml_bench
           - forgo_lib_yaml_bench
@@ -151,6 +153,11 @@ jobs:
       - name: Fetch the toml-test suite
         if: matrix.bench == 'forgo_lib_toml_bench'
         run: crates/forgo_lib_toml/scripts/fetch-toml-test.sh
+      - name: Fetch JSONTestSuite and the standard JSON files
+        if: matrix.bench == 'forgo_lib_json_bench'
+        run: |
+          crates/forgo_lib_json/scripts/fetch-json-test-suite.sh
+          crates/forgo_lib_json_bench/scripts/fetch-inputs.sh
       - name: Build every target
         working-directory: crates/${{ matrix.bench }}
         run: cargo build --release --locked --all-targets
@@ -158,6 +165,7 @@ jobs:
         working-directory: crates/${{ matrix.bench }}
         env:
           TOML_TEST_SUITE_REQUIRED: "1"
+          JSON_TEST_SUITE_REQUIRED: "1"
         run: cargo test --release --locked
 
   dependencies:
