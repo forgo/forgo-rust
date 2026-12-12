@@ -46,19 +46,31 @@ pub fn readme(kind: Kind, name: &str) -> String {
     format!("# {name}\n\n{tagline}\n\n## Quick start\n\n```bash\n{example}\n```\n")
 }
 
-/// The source file of a new crate, as (path within the crate, contents).
-pub fn source(kind: Kind) -> (&'static str, &'static str) {
+/// Every file of a new crate, as (path within the crate, contents), in
+/// the order they are created.
+pub fn files(kind: Kind, name: &str, public: bool) -> Vec<(&'static str, String)> {
+    let mut out = vec![
+        ("Cargo.toml", manifest(kind, name, public)),
+        ("README.md", readme(kind, name)),
+    ];
     match kind {
-        Kind::Lib => ("src/lib.rs", LIB_RS),
-        Kind::Bin => ("src/main.rs", MAIN_RS),
-        Kind::Wasm => ("src/lib.rs", WASM_RS),
+        Kind::Lib => {
+            out.push(("CHANGELOG.md", CHANGELOG.replace("{NAME}", name)));
+            out.push(("LICENSE", LICENSE.to_string()));
+            out.push(("src/lib.rs", LIB_RS.replace("{NAME}", name)));
+            out.push(("tests/README.md", TESTS_README.replace("{NAME}", name)));
+        }
+        Kind::Bin => out.push(("src/main.rs", MAIN_RS.to_string())),
+        Kind::Wasm => out.push(("src/lib.rs", WASM_RS.to_string())),
     }
+    out
 }
 
 const LIB_MANIFEST: &str = r#"[package]
 name = "{NAME}"
 version = "0.0.0"
 edition = "{EDITION}"
+rust-version = "1.88"
 publish = {PUBLISH}
 license = "MIT"
 description = "{DESCRIPTION}"
@@ -66,6 +78,10 @@ repository = "https://github.com/forgo/forgo-rust"
 readme = "README.md"
 
 [dependencies]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 "#;
 
 const BIN_MANIFEST: &str = r#"[package]
@@ -106,7 +122,23 @@ wasm = ["dep:wasm-bindgen"]
 wasm-bindgen = { version = "0.2", optional = true }
 "#;
 
-const LIB_RS: &str = r#"pub fn add(left: u64, right: u64) -> u64 {
+const LIB_RS: &str = r#"//! {NAME}: what it is for, in one sentence.
+//!
+//! ```
+//! assert_eq!({NAME}::add(2, 2), 4);
+//! ```
+
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
+/// The README's examples, compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
+
+/// Adds two numbers.
+pub fn add(left: u64, right: u64) -> u64 {
     left + right
 }
 
@@ -116,10 +148,49 @@ mod tests {
 
     #[test]
     fn it_works() {
-        let result = add(2, 2);
-        assert_eq!(result, 4);
+        assert_eq!(add(2, 2), 4);
     }
 }
+"#;
+
+const CHANGELOG: &str = r#"# Changelog
+
+Notable changes to {NAME}. Versions follow [Semantic
+Versioning](https://semver.org).
+
+## Unreleased
+
+The first release (not yet published).
+"#;
+
+const TESTS_README: &str = r#"# {NAME} tests
+
+What each test file covers, and the data it needs (conformance suites
+are fetched by `scripts/`; set the suite's `*_REQUIRED` variable to make
+a missing suite fail instead of skip).
+"#;
+
+const LICENSE: &str = r#"MIT License
+
+Copyright (c) 2025 Elliott Richerson
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 "#;
 
 const MAIN_RS: &str = r#"fn main() {
