@@ -325,6 +325,7 @@ fn lines_in<const MODE: u8>(
     let mut p = Parser::<MODE>::new(&text[..end], options, end - start);
     p.line_mode = true;
     p.i = start;
+    p.from = start;
     if first && text[start..end].starts_with('\u{feff}') {
         p.i += 3;
     }
@@ -333,6 +334,51 @@ fn lines_in<const MODE: u8>(
     p.lines(&mut roots, &mut ranges)?;
     let root = roots.first().copied().unwrap_or(0);
     Ok((p.finish(shared.clone(), root, options), roots, ranges))
+}
+
+/// Make room in `v` for `extra` more. A full vector grows to what the
+/// share of the text parsed so far (`progress`) suggests the whole needs,
+/// and an eighth more: at least by half, at most fourfold.
+#[inline(always)]
+fn room<T>(v: &mut Vec<T>, extra: usize, progress: (usize, usize)) {
+    if v.capacity() - v.len() < extra {
+        grow(v, extra, progress);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn grow<T>(v: &mut Vec<T>, extra: usize, progress: (usize, usize)) {
+    let len = v.len();
+    v.reserve_exact(grown(len, extra, progress) - len);
+}
+
+/// [`room`] for text.
+#[inline(always)]
+fn room_text(s: &mut String, extra: usize, progress: (usize, usize)) {
+    if s.capacity() - s.len() < extra {
+        grow_text(s, extra, progress);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn grow_text(s: &mut String, extra: usize, progress: (usize, usize)) {
+    let len = s.len();
+    s.reserve_exact(grown(len, extra, progress) - len);
+}
+
+/// What a full vector of `len` grows to (see [`room`]).
+fn grown(len: usize, extra: usize, (parsed, size): (usize, usize)) -> usize {
+    let guess = if parsed > 0 && parsed < size {
+        (len as u128 * size as u128 * 9 / (8 * parsed as u128)) as usize
+    } else {
+        0
+    };
+    guess
+        .min(4 * len + 64)
+        .max(len + len / 2 + 16)
+        .max(len + extra)
 }
 
 /// Whitespace: 1 for a space, tab or carriage return, 2 for a line
@@ -386,6 +432,10 @@ struct Parser<'s, const MODE: u8> {
     open_members: Vec<Member>,
     /// The open arrays and objects, innermost last.
     stack: Vec<Frame>,
+    /// Where the text being parsed starts, and how long it is: the
+    /// arrays grow to what the share parsed so far suggests they need.
+    from: usize,
+    size: usize,
     /// Where things are, when parsing for an edit.
     spans: Option<Box<Spans>>,
     /// With `spans`: where the keys of `open_members` start.
@@ -398,8 +448,8 @@ const PENDING: u32 = u32::MAX;
 impl<'s, const MODE: u8> Parser<'s, MODE> {
     /// A parser of `size` bytes of `src`.
     fn new(src: &'s str, options: &ParseOptions, size: usize) -> Parser<'s, MODE> {
-        // Typical JSON has a value every 8 to 20 bytes.
-        let values = size / 16 + 1;
+        // A modest start: JSON has a value every 10 to 50 bytes, and the
+        // arrays grow by what the text parsed so far suggests (`room`).
         Parser {
             src,
             b: src.as_bytes(),
@@ -410,17 +460,25 @@ impl<'s, const MODE: u8> Parser<'s, MODE> {
             trailing_commas: options.trailing_commas,
             unclosed_comment: None,
             side: String::new(),
-            nodes: Vec::with_capacity(values),
-            arrays: Vec::new(),
-            items: Vec::with_capacity(values / 2),
-            objects: Vec::new(),
-            members: Vec::with_capacity(values / 2),
-            open_items: Vec::new(),
-            open_members: Vec::new(),
-            stack: Vec::new(),
+            nodes: Vec::with_capacity(size / 40 + 32),
+            arrays: Vec::with_capacity(size / 1024 + 8),
+            items: Vec::with_capacity(size / 192 + 16),
+            objects: Vec::with_capacity(size / 1024 + 8),
+            members: Vec::with_capacity(size / 96 + 16),
+            open_items: Vec::with_capacity(32),
+            open_members: Vec::with_capacity(16),
+            stack: Vec::with_capacity(8),
+            from: 0,
+            size,
             spans: None,
             open_keys: Vec::new(),
         }
+    }
+
+    /// How much of the text has been parsed, of how much.
+    #[inline(always)]
+    fn progress(&self) -> (usize, usize) {
+        (self.i - self.from, self.size)
     }
 
     #[inline(always)]
@@ -432,6 +490,8 @@ impl<'s, const MODE: u8> Parser<'s, MODE> {
     #[inline(always)]
     fn push(&mut self, node: Node, at: usize) -> u32 {
         let n = self.nodes.len() as u32;
+        let progress = self.progress();
+        room(&mut self.nodes, 1, progress);
         self.nodes.push(node);
         if MODE == ANY
             && let Some(spans) = &mut self.spans
@@ -631,6 +691,8 @@ impl<'s, const MODE: u8> Parser<'s, MODE> {
                     self.i += 1;
                     self.ws();
                     let id = self.objects.len() as u32;
+                    let progress = self.progress();
+                    room(&mut self.objects, 1, progress);
                     self.objects.push(ObjectData {
                         start: 0,
                         len: 0,
@@ -657,6 +719,8 @@ impl<'s, const MODE: u8> Parser<'s, MODE> {
                     self.i += 1;
                     self.ws();
                     let id = self.arrays.len() as u32;
+                    let progress = self.progress();
+                    room(&mut self.arrays, 1, progress);
                     self.arrays.push(ArrayData {
                         start: 0,
                         len: 0,
@@ -769,6 +833,8 @@ impl<'s, const MODE: u8> Parser<'s, MODE> {
     fn close_array(&mut self, frame: Frame) -> u32 {
         let base = frame.base as usize;
         let start = self.items.len() as u32;
+        let (n, progress) = (self.open_items.len() - base, self.progress());
+        room(&mut self.items, n, progress);
         self.items.extend_from_slice(&self.open_items[base..]);
         let a = &mut self.arrays[frame.id as usize];
         a.start = start;
@@ -782,6 +848,8 @@ impl<'s, const MODE: u8> Parser<'s, MODE> {
     fn close_object(&mut self, frame: Frame) -> u32 {
         let base = frame.base as usize;
         let start = self.members.len() as u32;
+        let (n, progress) = (self.open_members.len() - base, self.progress());
+        room(&mut self.members, n, progress);
         self.members.extend_from_slice(&self.open_members[base..]);
         let o = &mut self.objects[frame.id as usize];
         o.start = start;
@@ -856,6 +924,9 @@ impl<'s, const MODE: u8> Parser<'s, MODE> {
     fn escaped_string(&mut self, mut at: usize) -> Result<Text> {
         let open = self.i;
         let start = self.side.len();
+        // Room for the string's text so far, and more of the same.
+        let progress = self.progress();
+        room_text(&mut self.side, at - open + 64, progress);
         self.side.push_str(&self.src[open + 1..at]);
         loop {
             match self.b.get(at) {
@@ -870,6 +941,8 @@ impl<'s, const MODE: u8> Parser<'s, MODE> {
                 }
             }
             let end = scan(self.b, at);
+            let progress = self.progress();
+            room_text(&mut self.side, end - at + 4, progress);
             self.side.push_str(&self.src[at..end]);
             at = end;
         }
