@@ -78,9 +78,9 @@ fn accepts_every_y_case() {
                 continue;
             }
         };
-        let out = doc.to_string();
+        let out = doc.root().to_string();
         match Document::parse(&out) {
-            Ok(again) if again == doc && again.to_string() == out => {}
+            Ok(again) if again == doc && again.root().to_string() == out => {}
             Ok(_) => failures.push(format!("{name}: {out} reads back differently")),
             Err(e) => failures.push(format!("{name}: {out} doesn't parse: {e}")),
         }

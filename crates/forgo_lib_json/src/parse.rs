@@ -1,12 +1,13 @@
-//! The parser: JSON text (RFC 8259) to a [`Document`], in one pass,
-//! without recursion (nesting costs heap, not stack).
+//! The parser: JSON text (RFC 8259), or JSONC, to a [`Document`], in one
+//! pass, without recursion (nesting costs heap, not stack).
 
-use crate::doc::{ArrayData, Document, MAX_LEN, Member, Node, ObjectData, Text};
+use crate::doc::{ArrayData, Document, MAX_LEN, Member, Node, ObjectData, Spans, Text};
 use crate::error::{Error, ErrorKind, Result};
 use crate::swar;
 use std::sync::OnceLock;
 
-/// Parsing options.
+/// Parsing options: plain JSON (the default) or JSONC, and the nesting
+/// limit.
 ///
 /// ```
 /// use forgo_lib_json::{Document, ErrorKind, ParseOptions};
@@ -15,24 +16,68 @@ use std::sync::OnceLock;
 /// assert!(Document::parse_with("[[1]]", &shallow).is_ok());
 /// let err = Document::parse_with("[[[1]]]", &shallow).unwrap_err();
 /// assert_eq!(err.kind(), ErrorKind::Depth);
+///
+/// let comments_only = ParseOptions::default().with_comments(true);
+/// assert!(Document::parse_with("[1] // one", &comments_only).is_ok());
+/// assert!(Document::parse_with("[1,]", &comments_only).is_err());
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct ParseOptions {
     /// The deepest nesting of arrays and objects (default 512).
     pub max_depth: usize,
+    /// Allow `//` and `/* */` comments wherever whitespace may be
+    /// (default `false`).
+    pub comments: bool,
+    /// Allow a comma after the last item of an array or member of an
+    /// object (default `false`).
+    pub trailing_commas: bool,
 }
 
 impl Default for ParseOptions {
     fn default() -> ParseOptions {
-        ParseOptions { max_depth: 512 }
+        ParseOptions {
+            max_depth: 512,
+            comments: false,
+            trailing_commas: false,
+        }
     }
 }
 
 impl ParseOptions {
+    /// JSONC, JSON with comments, as VS Code reads it (`settings.json`,
+    /// `tsconfig.json`): `//` and `/* */` comments, and trailing commas.
+    ///
+    /// ```
+    /// use forgo_lib_json::{Document, ParseOptions};
+    ///
+    /// let doc = Document::parse_with("{\n  // Strict mode.\n  \"strict\": true,\n}", &ParseOptions::jsonc())?;
+    /// assert!(doc.get_as::<bool>("strict")?);
+    /// # Ok::<(), forgo_lib_json::Error>(())
+    /// ```
+    pub fn jsonc() -> ParseOptions {
+        ParseOptions {
+            comments: true,
+            trailing_commas: true,
+            ..ParseOptions::default()
+        }
+    }
+
     /// These options with `max_depth`.
     pub fn with_max_depth(mut self, max_depth: usize) -> ParseOptions {
         self.max_depth = max_depth;
+        self
+    }
+
+    /// These options, allowing comments or not.
+    pub fn with_comments(mut self, comments: bool) -> ParseOptions {
+        self.comments = comments;
+        self
+    }
+
+    /// These options, allowing trailing commas or not.
+    pub fn with_trailing_commas(mut self, trailing_commas: bool) -> ParseOptions {
+        self.trailing_commas = trailing_commas;
         self
     }
 }
@@ -53,16 +98,40 @@ impl Document {
     /// When `text` isn't valid JSON: the [`Error`] says what is wrong and
     /// where (its line and column).
     pub fn parse(text: &str) -> Result<Document> {
-        parse(text, &ParseOptions::default())
+        parse(text, &ParseOptions::default(), false)
     }
 
-    /// Parse with options (the nesting limit).
+    /// Parse JSONC: JSON with `//` and `/* */` comments and trailing
+    /// commas ([`ParseOptions::jsonc`]). The comments are kept in the
+    /// text, through edits.
+    ///
+    /// ```
+    /// use forgo_lib_json::Document;
+    ///
+    /// let mut doc = Document::parse_jsonc(r#"{
+    ///   "compilerOptions": {
+    ///     "strict": true, // keep this on
+    ///   },
+    /// }"#)?;
+    /// doc.set("compilerOptions.strict", false)?;
+    /// assert!(doc.to_string().contains(r#""strict": false, // keep this on"#));
+    /// # Ok::<(), forgo_lib_json::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::parse`].
+    pub fn parse_jsonc(text: &str) -> Result<Document> {
+        parse(text, &ParseOptions::jsonc(), false)
+    }
+
+    /// Parse with options (JSONC, the nesting limit).
     ///
     /// # Errors
     ///
     /// As [`Document::parse`].
     pub fn parse_with(text: &str, options: &ParseOptions) -> Result<Document> {
-        parse(text, options)
+        parse(text, options, false)
     }
 
     /// Parse bytes: UTF-8, with or without a byte order mark (the parser
@@ -96,7 +165,7 @@ impl Document {
             ));
         }
         match std::str::from_utf8(bytes) {
-            Ok(text) => parse(text, options),
+            Ok(text) => parse(text, options, false),
             Err(e) => {
                 let valid =
                     std::str::from_utf8(&bytes[..e.valid_up_to()]).expect("the valid prefix");
@@ -160,8 +229,9 @@ impl std::str::FromStr for Document {
     }
 }
 
-/// Parse `text` into a document.
-pub(crate) fn parse(text: &str, options: &ParseOptions) -> Result<Document> {
+/// Parse `text` into a document; with `spans`, recording where each part
+/// is written, for editing.
+pub(crate) fn parse(text: &str, options: &ParseOptions, spans: bool) -> Result<Document> {
     if text.len() >= MAX_LEN {
         return Err(Error::at(
             text,
@@ -170,7 +240,20 @@ pub(crate) fn parse(text: &str, options: &ParseOptions) -> Result<Document> {
             "a document must be smaller than 2 GiB",
         ));
     }
-    let mut p = Parser::new(text, options);
+    // Plain JSON parses with every check for comments, trailing commas
+    // and spans compiled out.
+    if spans || options.comments || options.trailing_commas {
+        run::<false>(text, options, spans)
+    } else {
+        run::<true>(text, options, false)
+    }
+}
+
+fn run<const PLAIN: bool>(text: &str, options: &ParseOptions, spans: bool) -> Result<Document> {
+    let mut p = Parser::<PLAIN>::new(text, options);
+    if spans {
+        p.spans = Some(Box::default());
+    }
     let root = p.document()?;
     Ok(Document {
         src: text.into(),
@@ -183,6 +266,8 @@ pub(crate) fn parse(text: &str, options: &ParseOptions) -> Result<Document> {
         root,
         index: OnceLock::new(),
         file: None,
+        options: *options,
+        spans: p.spans,
     })
 }
 
@@ -199,11 +284,17 @@ struct Frame {
     object: bool,
 }
 
-struct Parser<'s> {
+/// With `PLAIN`, a parser of plain JSON: no comments, no trailing commas,
+/// no spans.
+struct Parser<'s, const PLAIN: bool> {
     src: &'s str,
     b: &'s [u8],
     i: usize,
     max_depth: usize,
+    comments: bool,
+    trailing_commas: bool,
+    /// Where a `/*` comment without its `*/` starts (the text ends in it).
+    unclosed_comment: Option<usize>,
     side: String,
     nodes: Vec<Node>,
     arrays: Vec<ArrayData>,
@@ -219,13 +310,17 @@ struct Parser<'s> {
     open_members: Vec<Member>,
     /// The open arrays and objects, innermost last.
     stack: Vec<Frame>,
+    /// Where things are, when parsing for an edit.
+    spans: Option<Box<Spans>>,
+    /// With `spans`: where the keys of `open_members` start.
+    open_keys: Vec<u32>,
 }
 
 /// A member whose value isn't parsed yet.
 const PENDING: u32 = u32::MAX;
 
-impl<'s> Parser<'s> {
-    fn new(src: &'s str, options: &ParseOptions) -> Parser<'s> {
+impl<'s, const PLAIN: bool> Parser<'s, PLAIN> {
+    fn new(src: &'s str, options: &ParseOptions) -> Parser<'s, PLAIN> {
         // Typical JSON has a value every 8 to 20 bytes.
         let values = src.len() / 16 + 1;
         Parser {
@@ -233,6 +328,9 @@ impl<'s> Parser<'s> {
             b: src.as_bytes(),
             i: 0,
             max_depth: options.max_depth,
+            comments: options.comments,
+            trailing_commas: options.trailing_commas,
+            unclosed_comment: None,
             side: String::new(),
             nodes: Vec::with_capacity(values),
             arrays: Vec::new(),
@@ -242,6 +340,8 @@ impl<'s> Parser<'s> {
             open_items: Vec::new(),
             open_members: Vec::new(),
             stack: Vec::new(),
+            spans: None,
+            open_keys: Vec::new(),
         }
     }
 
@@ -250,18 +350,68 @@ impl<'s> Parser<'s> {
         self.b.get(self.i).copied()
     }
 
+    /// Add a node written from `at` to the current position.
     #[inline(always)]
-    fn push(&mut self, node: Node) -> u32 {
+    fn push(&mut self, node: Node, at: usize) -> u32 {
         let n = self.nodes.len() as u32;
         self.nodes.push(node);
+        if !PLAIN && let Some(spans) = &mut self.spans {
+            spans.node.push((at as u32, self.i as u32));
+        }
         n
     }
 
-    /// Skip whitespace: spaces, tabs and line breaks.
+    /// Record that node `n` (an array or object) ends here.
+    #[inline(always)]
+    fn end(&mut self, n: u32) {
+        if !PLAIN && let Some(spans) = &mut self.spans {
+            spans.node[n as usize].1 = self.i as u32;
+        }
+    }
+
+    /// Skip whitespace (spaces, tabs and line breaks), and comments when
+    /// they are allowed.
     #[inline(always)]
     fn ws(&mut self) {
-        while let Some(b' ' | b'\n' | b'\r' | b'\t') = self.peek() {
-            self.i += 1;
+        if PLAIN {
+            while let Some(b' ' | b'\n' | b'\r' | b'\t') = self.peek() {
+                self.i += 1;
+            }
+            return;
+        }
+        while let Some(c) = self.peek() {
+            match c {
+                b' ' | b'\n' | b'\r' | b'\t' => self.i += 1,
+                b'/' if self.comments && self.comment() => {}
+                _ => return,
+            }
+        }
+    }
+
+    /// Skip the comment at `/`, if there is one.
+    #[inline(never)]
+    fn comment(&mut self) -> bool {
+        let rest = &self.b[self.i..];
+        match rest.get(1) {
+            Some(b'/') => {
+                let len = rest
+                    .iter()
+                    .position(|&c| c == b'\n' || c == b'\r')
+                    .unwrap_or(rest.len());
+                self.i += len;
+                true
+            }
+            Some(b'*') => {
+                match rest[2..].windows(2).position(|w| w == b"*/") {
+                    Some(at) => self.i += 2 + at + 2,
+                    None => {
+                        self.unclosed_comment = Some(self.i);
+                        self.i = self.b.len();
+                    }
+                }
+                true
+            }
+            _ => false,
         }
     }
 
@@ -272,6 +422,9 @@ impl<'s> Parser<'s> {
         self.ws();
         let root = self.values()?;
         self.ws();
+        if let Some(at) = self.unclosed_comment {
+            return Err(self.error(at, ErrorKind::Syntax, ""));
+        }
         if self.i < self.b.len() {
             let found = self.found_here();
             return Err(self.error(
@@ -290,11 +443,11 @@ impl<'s> Parser<'s> {
             let mut node = match self.peek() {
                 Some(b'"') => {
                     let t = self.string()?;
-                    self.push(Node::String(t))
+                    self.push(Node::String(t), at)
                 }
                 Some(b'-' | b'0'..=b'9') => {
                     let t = self.number()?;
-                    self.push(Node::Number(t))
+                    self.push(Node::Number(t), at)
                 }
                 Some(b'{') => {
                     self.open(at)?;
@@ -306,9 +459,10 @@ impl<'s> Parser<'s> {
                         len: 0,
                         at: at as u32,
                     });
-                    let node = self.push(Node::Object(id));
+                    let node = self.push(Node::Object(id), at);
                     if self.peek() == Some(b'}') {
                         self.i += 1;
+                        self.end(node);
                         node
                     } else {
                         self.stack.push(Frame {
@@ -331,9 +485,10 @@ impl<'s> Parser<'s> {
                         len: 0,
                         at: at as u32,
                     });
-                    let node = self.push(Node::Array(id));
+                    let node = self.push(Node::Array(id), at);
                     if self.peek() == Some(b']') {
                         self.i += 1;
+                        self.end(node);
                         node
                     } else {
                         self.stack.push(Frame {
@@ -345,15 +500,21 @@ impl<'s> Parser<'s> {
                         continue 'value;
                     }
                 }
-                Some(b't') if self.literal(b"true") => self.push(Node::Bool {
-                    value: true,
-                    at: at as u32,
-                }),
-                Some(b'f') if self.literal(b"false") => self.push(Node::Bool {
-                    value: false,
-                    at: at as u32,
-                }),
-                Some(b'n') if self.literal(b"null") => self.push(Node::Null { at: at as u32 }),
+                Some(b't') if self.literal(b"true") => self.push(
+                    Node::Bool {
+                        value: true,
+                        at: at as u32,
+                    },
+                    at,
+                ),
+                Some(b'f') if self.literal(b"false") => self.push(
+                    Node::Bool {
+                        value: false,
+                        at: at as u32,
+                    },
+                    at,
+                ),
+                Some(b'n') if self.literal(b"null") => self.push(Node::Null { at: at as u32 }, at),
                 _ => return Err(self.no_value()),
             };
             // `node` is complete: add it to the array or object it is in,
@@ -373,6 +534,23 @@ impl<'s> Parser<'s> {
                     (Some(b','), object) => {
                         self.i += 1;
                         self.ws();
+                        if !PLAIN && self.trailing_commas {
+                            match (self.peek(), object) {
+                                (Some(b']'), false) => {
+                                    self.i += 1;
+                                    self.stack.pop();
+                                    node = self.close_array(frame);
+                                    continue;
+                                }
+                                (Some(b'}'), true) => {
+                                    self.i += 1;
+                                    self.stack.pop();
+                                    node = self.close_object(frame);
+                                    continue;
+                                }
+                                _ => {}
+                            }
+                        }
                         if object {
                             self.key()?;
                         }
@@ -419,6 +597,7 @@ impl<'s> Parser<'s> {
         a.start = start;
         a.len = (self.open_items.len() - base) as u32;
         self.open_items.truncate(base);
+        self.end(frame.node);
         frame.node
     }
 
@@ -431,6 +610,11 @@ impl<'s> Parser<'s> {
         o.start = start;
         o.len = (self.open_members.len() - base) as u32;
         self.open_members.truncate(base);
+        if !PLAIN && let Some(spans) = &mut self.spans {
+            spans.key.extend_from_slice(&self.open_keys[base..]);
+            self.open_keys.truncate(base);
+        }
+        self.end(frame.node);
         frame.node
     }
 
@@ -455,6 +639,9 @@ impl<'s> Parser<'s> {
     fn key(&mut self) -> Result<()> {
         if self.peek() != Some(b'"') {
             return Err(self.no_key());
+        }
+        if !PLAIN && self.spans.is_some() {
+            self.open_keys.push(self.i as u32);
         }
         let key = self.string()?;
         self.ws();
@@ -637,6 +824,16 @@ impl<'s> Parser<'s> {
     #[cold]
     #[inline(never)]
     fn error(&self, at: usize, kind: ErrorKind, message: impl Into<String>) -> Error {
+        // A comment without its end swallowed the rest of the text: that
+        // is what's wrong.
+        if let Some(open) = self.unclosed_comment {
+            return Error::at(
+                self.src,
+                open,
+                ErrorKind::Syntax,
+                "a comment without its closing `*/`",
+            );
+        }
         Error::at(self.src, at, kind, message)
     }
 
@@ -648,7 +845,7 @@ impl<'s> Parser<'s> {
         match rest.chars().next() {
             None => "the end of the text".into(),
             Some('/') if rest.starts_with("//") || rest.starts_with("/*") => {
-                "`/` (JSON has no comments)".into()
+                "`/` (JSON has no comments: for JSONC, use `Document::parse_jsonc`)".into()
             }
             Some('\t') => "a tab".into(),
             Some(c) if c.is_control() => format!("a control character (U+{:04X})", c as u32),
@@ -807,6 +1004,34 @@ fn scan(b: &[u8], mut i: usize) -> usize {
         i += 1;
     }
     i
+}
+
+/// The length of the JSON number at the start of `b`, if one starts
+/// there.
+pub(crate) fn number_len(b: &[u8]) -> Option<usize> {
+    let mut i = usize::from(b.first() == Some(&b'-'));
+    match b.get(i)? {
+        b'0' => i += 1,
+        b'1'..=b'9' => i = digits(b, i + 1),
+        _ => return None,
+    }
+    if b.get(i) == Some(&b'.') {
+        if !matches!(b.get(i + 1), Some(b'0'..=b'9')) {
+            return None;
+        }
+        i = digits(b, i + 1);
+    }
+    if let Some(b'e' | b'E') = b.get(i) {
+        i += 1;
+        if let Some(b'+' | b'-') = b.get(i) {
+            i += 1;
+        }
+        if !matches!(b.get(i), Some(b'0'..=b'9')) {
+            return None;
+        }
+        i = digits(b, i + 1);
+    }
+    Some(i)
 }
 
 /// The end of the digits from `i`.

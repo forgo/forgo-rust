@@ -1,8 +1,8 @@
 //! Robustness: inputs derived from every JSONTestSuite case, and from a
-//! few documents of our own, by truncation and one-character edits. None
-//! may panic or hang; every input that parses must write compact JSON
-//! that parses back to an equal document; every error must point into
-//! the text.
+//! few documents of our own, by truncation and one-character edits, each
+//! parsed as JSON and as JSONC. None may panic or hang; every input that
+//! parses must write compact JSON that parses back to an equal document;
+//! every error must point into the text.
 
 use forgo_lib_json::{Document, ErrorKind, ParseOptions, Value};
 use std::path::Path;
@@ -12,6 +12,7 @@ const OWN: &[&str] = &[
     r#"{"name": "demo", "version": "1.0.0", "scripts": {"build": "tsc -p .", "test": "vitest"}, "files": ["dist", "src"], "private": true, "workspaces": null}"#,
     "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"paths\": {\"@/*\": [\"./src/*\"]},\n    \"strict\": true\n  }\n}\n",
     r#"[{"id": 1, "tags": ["a", "b"], "score": -12.5e-3}, {"id": 18446744073709551616, "note": "tab\there \"quoted\" é😀"}]"#,
+    "{\n  // c\n  \"a\": [1, /* two */ 2,], /* x */\n  \"b\": \"//not a comment\",\n}\n",
 ];
 
 fn corpus() -> Vec<Vec<u8>> {
@@ -66,6 +67,9 @@ const EDITS: &[&[u8]] = &[
     b"t",
     b"n",
     b"/",
+    b"//",
+    b"/*",
+    b"*/",
     b"\x00",
     b"\x1f",
     b"\x7f",
@@ -82,9 +86,14 @@ struct Stats {
 }
 
 fn check(bytes: &[u8], stats: &mut Stats) {
+    check_with(bytes, &ParseOptions::default(), stats);
+    check_with(bytes, &ParseOptions::jsonc(), stats);
+}
+
+fn check_with(bytes: &[u8], options: &ParseOptions, stats: &mut Stats) {
     stats.inputs += 1;
     let start = std::time::Instant::now();
-    let parsed = Document::from_slice(bytes);
+    let parsed = Document::from_slice_with(bytes, options);
     stats.slowest = stats.slowest.max(start.elapsed());
     let doc = match parsed {
         Ok(doc) => doc,
@@ -97,7 +106,7 @@ fn check(bytes: &[u8], stats: &mut Stats) {
         }
     };
     stats.parsed += 1;
-    let out = doc.to_string();
+    let out = doc.root().to_string();
     let back = Document::parse(&out).unwrap_or_else(|e| {
         panic!(
             "{}\nwrites unparsable {out:?}: {e}",
@@ -105,7 +114,7 @@ fn check(bytes: &[u8], stats: &mut Stats) {
         )
     });
     assert!(
-        back == doc && back.to_string() == out,
+        back == doc && back.root().to_string() == out,
         "{}\nwrites {out:?}, which reads back differently",
         String::from_utf8_lossy(bytes)
     );

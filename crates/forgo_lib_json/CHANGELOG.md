@@ -28,5 +28,24 @@ The first release (not yet published).
   name the usual mistakes: a trailing comma, an unquoted key, single
   quotes, a comment, `None`, `True` or `NaN`, an unclosed bracket (and
   where it opens), UTF-16 text.
-- Compact output (`to_string`), which escapes what JSON requires and
-  writes numbers as they were written.
+- JSONC (`Document::parse_jsonc`, `ParseOptions::jsonc`): `//` and
+  `/* */` comments and trailing commas, as VS Code reads `settings.json`
+  and `tsconfig.json`; each can be allowed on its own. Plain JSON points
+  a comment to `parse_jsonc`.
+- Editing that keeps the text: `set` (replacing in place, or adding at
+  the end of an object, making objects on the way), `insert`, `remove`
+  (with the member's comma, line and the comment lines above it),
+  `edit_array` (kept items keep their text and comments),
+  `edit_string_set`, and wildcards (every match, or none). New values
+  are written in the document's style: indentation, line endings,
+  spacing, one per line or inline, trailing commas. Each edit is checked
+  by parsing the text again; one that doesn't hold exactly the change
+  fails with `ErrorKind::Verify` and changes nothing.
+- `edit_file_in_place` and `edit_file_in_place_with`: edit a file and
+  write it back atomically, only if it changed.
+- `Item`: JSON built in code, from Rust values with `.into()`;
+  `Value::to_item` and `Document::to_item`. `NumberBuf`: an owned
+  number, kept as text.
+- Output: a document writes its text (`to_string`), with its edits; a
+  value or item writes compact JSON (`to_string`), or pretty (`{:#}`).
+  Strings are escaped as JSON requires, numbers written as they were.
