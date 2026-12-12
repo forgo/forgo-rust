@@ -14,7 +14,10 @@ The first release (not yet published).
   UTF-8 with an optional byte order mark) or a file (`read`), with a
   nesting limit (`ParseOptions`, 512 by default).
 - Numbers kept as written: read as any integer type (range-checked),
-  `f64` or `f32`, or as text; compared by value.
+  `f64` or `f32`, or as text; compared by value. Integers read in one
+  pass, eight digits at a time; floats correctly rounded without std's
+  parser for all but the hardest few (Clinger's fast path, then the
+  Eisel-Lemire algorithm).
 - Repeated keys kept in order; reads find the last. Objects of more than
   16 members get a hash index on the first lookup that needs it.
 - Reading by path, the same as forgo_lib_toml and forgo_lib_yaml:
