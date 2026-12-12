@@ -48,3 +48,7 @@ crates/forgo_lib_yaml/test_*
 .claude/.cc-writes/
 .idea/
 crates/forgo_lib_toml_bench/inputs/
+
+# JSONTestSuite at a pinned commit (fetched, not committed). To set up:
+# crates/forgo_lib_json/scripts/fetch-json-test-suite.sh
+crates/forgo_lib_json/tests/json-test-suite-data/
