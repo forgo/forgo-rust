@@ -44,13 +44,9 @@ pub fn new_crate(root: &Path, kind: Kind, name: &str, public: bool) -> Result<St
             workflows::edit_release_options(t, Change::Add(name), true)
         })?;
     }
-    plan.create(
-        dir.join("Cargo.toml"),
-        templates::manifest(kind, name, public),
-    );
-    plan.create(dir.join("README.md"), templates::readme(kind, name));
-    let (src, code) = templates::source(kind);
-    plan.create(dir.join(src), code.to_string());
+    for (file, text) in templates::files(kind, name, public) {
+        plan.create(dir.join(file), text);
+    }
 
     let changes = plan.describe();
     plan.apply()?;
@@ -290,12 +286,12 @@ fn is_generated(path: &Path, inner: &Path, name: &str) -> bool {
         return false;
     };
     let inner = inner.to_string_lossy().replace('\\', "/");
-    Kind::ALL.iter().any(|&kind| match inner.as_str() {
-        "Cargo.toml" => [false, true]
-            .iter()
-            .any(|&public| text == templates::manifest(kind, name, public)),
-        "README.md" => text == templates::readme(kind, name),
-        src => templates::source(kind) == (src, text.as_str()),
+    Kind::ALL.iter().any(|&kind| {
+        [false, true].iter().any(|&public| {
+            templates::files(kind, name, public)
+                .iter()
+                .any(|(file, t)| *file == inner && *t == text)
+        })
     })
 }
 

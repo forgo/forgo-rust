@@ -40,12 +40,20 @@ Created crates/forgo_lib_widgets (lib, public):
   update .github/workflows/release.yaml
   create crates/forgo_lib_widgets/Cargo.toml
   create crates/forgo_lib_widgets/README.md
+  create crates/forgo_lib_widgets/CHANGELOG.md
+  create crates/forgo_lib_widgets/LICENSE
   create crates/forgo_lib_widgets/src/lib.rs
+  create crates/forgo_lib_widgets/tests/README.md
   update Cargo.lock
 ```
 
 - Writes `Cargo.toml`, `README.md` and `src/lib.rs` (or `src/main.rs`)
   under `crates/<name>`, with edition 2024 and `publish = false`.
+- A `lib` starts as the libraries around it do (see [New
+  library](#new-library)): `rust-version`, docs.rs metadata, a
+  `CHANGELOG.md`, the MIT `LICENSE`, `tests/README.md`, and a `lib.rs`
+  that forbids `unsafe`, warns on missing docs and runs the README as
+  doctests.
 - Adds `crates/<name>` to the workspace members, kept sorted and in the
   array's own style (one per line, or on one line), with each member's
   comments.
@@ -330,6 +338,31 @@ cargo test -p <crate>
 
 or per project, as CI runs them: `cargo make fmt-check-project <crate>`,
 `clippy-check-project`, `doc-check-project`, `test-project`.
+
+## New library
+
+What a `forgo_lib_*` crate holds itself to (forgo_lib_toml and
+forgo_lib_yaml show each of these):
+
+- [ ] No `unsafe`, no required third-party dependencies; serde only behind
+      a `serde` feature, through `serde_core`.
+- [ ] Every public type is `Send` and `Sync`, checked at compile time
+      (a `const _` block in `lib.rs`).
+- [ ] The official conformance suite, fetched at a pinned commit by
+      `scripts/fetch-*.sh`, passes completely; a `*_REQUIRED` variable
+      makes missing data fail in CI. COMPLIANCE.md says what is and
+      isn't supported, and why.
+- [ ] Crate docs start with a "Where to start" table; README examples
+      run as doctests; each example in `examples/` checks its own
+      results and is registered with `test = true, harness = false`.
+- [ ] One `Error` type with a kind, a message and where (line, column,
+      path, file).
+- [ ] A bench crate (`crates/<name>_bench`, outside the workspace, with
+      its own lockfile and pinned toolchain) built on
+      `forgo_bench_harness`, comparing against the best crates, with a
+      reason for every tie and loss on its scoreboard.
+- [ ] Listed in CI (`lint`, `test`, the suite's fetch step, and the
+      `bench` matrix).
 
 ## PR checklist
 

@@ -250,6 +250,23 @@ fn new_then_rm_restores_every_byte() {
         ] {
             assert!(report.contains(&line), "{line:?} in {report}");
         }
+        // A library starts with the conventions of the crates around it.
+        for file in ["CHANGELOG.md", "LICENSE", "tests/README.md"] {
+            let line = format!("  create crates/{name}/{file}\n");
+            assert_eq!(
+                report.contains(&line),
+                kind == "lib",
+                "{line:?} in {report}"
+            );
+        }
+        if kind == "lib" {
+            let lib = s.read(&format!("crates/{name}/src/lib.rs"));
+            assert!(lib.contains("#![forbid(unsafe_code)]") && lib.contains("ReadmeDoctests"));
+            assert!(
+                s.read(&format!("crates/{name}/Cargo.toml"))
+                    .contains("rust-version = \"1.88\"\n")
+            );
+        }
         assert_eq!(
             report.contains("update .github/workflows/release.yaml"),
             public,
