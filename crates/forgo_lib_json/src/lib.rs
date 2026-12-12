@@ -32,11 +32,25 @@
 //! | edit, keeping the layout and comments | [`Document::set`], [`Document::insert`], [`Document::remove`], [`Document::edit_array`] |
 //! | edit a file on disk | [`edit_file_in_place`] |
 //! | build JSON in code | [`Item`] |
+#![cfg_attr(
+    feature = "serde",
+    doc = "| read into your own types, and back | [`from_str`], [`from_document`], [`to_string`] |"
+)]
+#![cfg_attr(
+    not(feature = "serde"),
+    doc = "| read into your own types, and back | `from_str`, `from_document`, `to_string` (feature `serde`) |"
+)]
 //! | write | `doc.to_string()` (the text, with edits); `value.to_string()` (compact); `{:#}` (pretty) |
 //! | handle errors | [`Error`], [`ErrorKind`] |
 //!
 //! A path is a string (`scripts.build`, `items[0].name`, `items[*].id`),
 //! keys as they are (`["compilerOptions", "strict"]`), or a [`Path`].
+//!
+//! # Features
+//!
+//! | Feature | Default | Adds |
+//! |---|---|---|
+//! | `serde` | off | `from_str` (straight from the text), `from_str_with`, `from_slice`, `from_document`, `from_value`, `to_string`, `to_string_pretty` and `to_item`; `Serialize` for documents, values and items, `Deserialize` for items and numbers |
 //!
 //! Numbers are kept as written, and read as the type you ask for:
 //! integers past `i64`, and floats past `f64`'s precision, are not lost.
@@ -63,6 +77,8 @@ mod lines;
 mod parse;
 mod path;
 mod read;
+#[cfg(feature = "serde")]
+mod serde_impl;
 mod swar;
 mod typed;
 mod write;
@@ -75,6 +91,11 @@ pub use lines::{LineReader, Lines, LinesIter};
 pub use parse::ParseOptions;
 pub use path::{IntoPath, Path, Seg};
 pub use read::Select;
+#[cfg(feature = "serde")]
+pub use serde_impl::{
+    from_document, from_slice, from_str, from_str_with, from_value, to_item, to_string,
+    to_string_pretty,
+};
 pub use typed::FromValue;
 
 // Every type can be sent to and shared between threads: a document is

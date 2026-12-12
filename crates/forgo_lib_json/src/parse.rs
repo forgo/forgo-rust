@@ -1151,7 +1151,7 @@ impl<'s, const MODE: u8> Parser<'s, MODE> {
 /// From `i`, the first byte that ends a run of plain string text: a
 /// quote, a backslash or a control character (or the end).
 #[inline(always)]
-fn scan(b: &[u8], mut i: usize) -> usize {
+pub(crate) fn scan(b: &[u8], mut i: usize) -> usize {
     while let Some(x) = swar::word(b, i) {
         let m = swar::eq(x, b'"') | swar::eq(x, b'\\') | swar::less_than(x, 0x20);
         if m != 0 {
@@ -1207,7 +1207,7 @@ fn digits(b: &[u8], mut i: usize) -> usize {
 
 /// The four hex digits at `at`, as a number.
 #[inline]
-fn hex4(b: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn hex4(b: &[u8], at: usize) -> Option<u32> {
     let mut v = 0;
     for &c in b.get(at..at + 4)? {
         v = v * 16 + (c as char).to_digit(16)?;

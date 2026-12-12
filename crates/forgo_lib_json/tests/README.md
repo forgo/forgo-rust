@@ -12,11 +12,12 @@ cargo test -p forgo_lib_json
 | `jsonc` | | comments everywhere whitespace goes, trailing commas, what stays an error, a `tsconfig.json` edited |
 | `editing` | package.json, tsconfig.json, documents in each style (2 and 4 spaces, tabs, CRLF, compact, inline) | the exact text after each edit; failed edits change nothing; files |
 | `lines` | JSON Lines texts, and one made of every `y_` case, truncated and edited 20,916 ways | one value per line; line breaks, blank lines, byte order mark; errors name the line; many threads, one thread and the line reader agree exactly; reading after bad lines and I/O errors; files |
+| `serde` (feature `serde`) | derived types; every JSONTestSuite case and 26,158 mutations | round trips through text, documents and items; enums in every form; borrowing; errors with paths and positions; `from_str` (building and skipping) accepts and rejects exactly what the parser does, with its errors; depth on an ordinary thread stack |
 | `edit_robustness` | every path of every `y_` case, written three ways (as is, pretty, JSONC) | 12,400 edits: each made and checked, or refused cleanly; chains of edits match the same edits to an `Item` |
 | `api` | | error kinds, messages and positions; strings, numbers, repeated keys, large objects (hash index), equality, output, depth, encodings, threads |
 | `paths` | a package.json | the path syntax, `get`, `get_as` into Rust types, `select`, the views, errors with paths and positions, files |
 | unit (`src/`) | | the string scanner, the SWAR helpers (and that every library's copy is identical), output escaping and layouts, floats as JSON numbers, item equality, record sizes |
-| examples | | `read_package`, `explain_errors`, `edit_configs` and `filter_logs` check their own output |
+| examples | | `read_package`, `explain_errors`, `edit_configs`, `filter_logs` and `serde_config` (feature `serde`) check their own output |
 | doctests | README and API docs | the examples |
 
 **`json_test_suite`** needs `tests/json-test-suite-data/`, made by
