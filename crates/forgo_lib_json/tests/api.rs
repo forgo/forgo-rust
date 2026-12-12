@@ -114,21 +114,21 @@ fn errors_say_what_and_where() {
             ErrorKind::Syntax,
             1,
             5,
-            "expected a value, found `/` (JSON has no comments)",
+            "expected a value, found `/` (JSON has no comments: for JSONC, use `Document::parse_jsonc`)",
         ),
         (
             "{/* c */}",
             ErrorKind::Syntax,
             1,
             2,
-            "expected a key (a string), found `/` (JSON has no comments)",
+            "expected a key (a string), found `/` (JSON has no comments: for JSONC, use `Document::parse_jsonc`)",
         ),
         (
             "[1 /* c */]",
             ErrorKind::Syntax,
             1,
             4,
-            "expected `,` or `]`, found `/` (JSON has no comments)",
+            "expected `,` or `]`, found `/` (JSON has no comments: for JSONC, use `Document::parse_jsonc`)",
         ),
         (
             "[1/2]",
@@ -314,7 +314,7 @@ fn repeated_keys_keep_every_member_and_read_the_last() {
     let o = small.root().as_object().unwrap();
     assert_eq!(o.len(), 3);
     assert_eq!(o.get("a").and_then(|v| v.as_i64()), Some(3));
-    assert_eq!(small.to_string(), r#"{"a":1,"b":2,"a":3}"#);
+    assert_eq!(small.root().to_string(), r#"{"a":1,"b":2,"a":3}"#);
     // Large objects use a hash index: the same answers.
     let mut text = String::from("{");
     for i in 0..100 {
@@ -357,7 +357,7 @@ fn objects_compare_in_any_order() {
 fn compact_output_parses_back_the_same() {
     let text = "{\n  \"s\": \"q\\\"b\\\\n\\n\\u0001\u{7f}é\",\n  \"n\": [1, -2.5e3, {}, [], [[]]],\n  \"o\": {\"\": null, \"t\": true, \"f\": false}\n}";
     let doc = parse(text);
-    let out = doc.to_string();
+    let out = doc.root().to_string();
     assert_eq!(
         out,
         "{\"s\":\"q\\\"b\\\\n\\n\\u0001\u{7f}é\",\"n\":[1,-2.5e3,{},[],[[]]],\"o\":{\"\":null,\"t\":true,\"f\":false}}"
@@ -370,8 +370,11 @@ fn compact_output_parses_back_the_same() {
     );
     assert_eq!(format!("{doc:?}").lines().count(), 1);
     for scalar in ["null", "true", "0", "\"x\"", "[]", "{}"] {
-        assert_eq!(parse(scalar).to_string(), scalar);
-        assert_eq!(parse(&format!(" \t\r\n{scalar}\n ")).to_string(), scalar);
+        assert_eq!(parse(scalar).root().to_string(), scalar);
+        let spaced = format!(" \t\r\n{scalar}\n ");
+        assert_eq!(parse(&spaced).root().to_string(), scalar);
+        // The document itself writes its text as it is.
+        assert_eq!(parse(&spaced).to_string(), spaced);
     }
 }
 
@@ -394,7 +397,7 @@ fn nesting_is_limited_without_using_stack() {
     // A million levels parse, write and compare without recursion.
     let options = ParseOptions::default().with_max_depth(usize::MAX);
     let doc = Document::parse_with(&deep(1_000_000), &options).unwrap();
-    assert_eq!(doc.to_string().len(), 2_000_000);
+    assert_eq!(doc.root().to_string().len(), 2_000_000);
     let shallow = ParseOptions::default().with_max_depth(0);
     assert!(Document::parse_with("1", &shallow).is_ok());
     assert_eq!(

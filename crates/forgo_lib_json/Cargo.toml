@@ -27,6 +27,11 @@ name = "explain_errors"
 test = true
 harness = false
 
+[[example]]
+name = "edit_configs"
+test = true
+harness = false
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

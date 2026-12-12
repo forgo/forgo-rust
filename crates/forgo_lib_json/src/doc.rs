@@ -94,6 +94,17 @@ pub(crate) struct Member {
     pub(crate) node: u32,
 }
 
+/// Where each part of a document is written, recorded by a parse for an
+/// edit.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Spans {
+    /// Per node: the range of its text (a string's quotes included).
+    pub(crate) node: Vec<(u32, u32)>,
+    /// Per member (as [`Document::members`]): where its key's opening
+    /// quote is.
+    pub(crate) key: Vec<u32>,
+}
+
 /// Objects with more members than this get a hash index for lookups.
 const INDEX_FROM: u32 = 16;
 
@@ -121,6 +132,10 @@ pub struct Document {
     pub(crate) index: OnceLock<Indexes>,
     /// The file it was read from ([`Document::read`]), for errors.
     pub(crate) file: Option<std::sync::Arc<std::path::Path>>,
+    /// The options it was parsed with, to parse it again after an edit.
+    pub(crate) options: crate::ParseOptions,
+    /// Where its parts are, once it has been edited.
+    pub(crate) spans: Option<Box<Spans>>,
 }
 
 impl Clone for Document {
@@ -136,6 +151,8 @@ impl Clone for Document {
             root: self.root,
             index: OnceLock::new(),
             file: self.file.clone(),
+            options: self.options,
+            spans: self.spans.clone(),
         }
     }
 }
@@ -198,25 +215,32 @@ impl Document {
         }) as usize
     }
 
-    fn items_of(&self, id: u32) -> &[u32] {
+    pub(crate) fn items_of(&self, id: u32) -> &[u32] {
         let a = self.arrays[id as usize];
         &self.items[a.start as usize..(a.start + a.len) as usize]
     }
 
-    fn members_of(&self, id: u32) -> &[Member] {
+    pub(crate) fn members_of(&self, id: u32) -> &[Member] {
         let o = self.objects[id as usize];
         &self.members[o.start as usize..(o.start + o.len) as usize]
     }
 
     /// The member for `key` in object `id`: the last, if it repeats.
+    #[inline]
     fn find(&self, id: u32, key: &str) -> Option<&Member> {
+        self.find_index(id, key).map(|m| &self.members[m])
+    }
+
+    /// The index in [`Document::members`] of the member for `key` in
+    /// object `id`: the last, if it repeats.
+    pub(crate) fn find_index(&self, id: u32, key: &str) -> Option<usize> {
         let o = self.objects[id as usize];
         if o.len <= INDEX_FROM {
             return self
                 .members_of(id)
                 .iter()
-                .rev()
-                .find(|m| self.text(m.key) == key);
+                .rposition(|m| self.text(m.key) == key)
+                .map(|i| o.start as usize + i);
         }
         let index = self.index.get_or_init(|| self.build_indexes());
         let (start, len) = index.tables[id as usize];
@@ -229,7 +253,7 @@ impl Document {
                 m => {
                     let member = &self.members[m as usize - 1];
                     if self.text(member.key) == key {
-                        return Some(member);
+                        return Some(m as usize - 1);
                     }
                 }
             }
@@ -288,7 +312,8 @@ impl Document {
         self.value(self.root)
     }
 
-    /// The document's text, which error positions index.
+    /// The document's text, which error positions index: as it was
+    /// parsed, with any edits made since. `to_string()` gives the same.
     #[inline]
     pub fn source(&self) -> &str {
         &self.src
@@ -349,15 +374,21 @@ impl fmt::Debug for Document {
 }
 
 impl fmt::Display for Document {
-    /// The document as compact JSON.
+    /// The document's text, as it was parsed, with any edits made since
+    /// ([`Document::source`]). For the value as compact JSON, write its
+    /// root (`doc.root().to_string()`); `{:#}` writes the root pretty.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(&self.root(), f)
+        if f.alternate() {
+            fmt::Display::fmt(&self.root(), f)
+        } else {
+            f.write_str(&self.src)
+        }
     }
 }
 
 impl PartialEq for Document {
-    /// Equal values (see [`Value`]'s `==`); the text's layout doesn't
-    /// count.
+    /// Equal values (see [`Value`]'s `==`); the text's layout, and its
+    /// comments, don't count.
     fn eq(&self, other: &Document) -> bool {
         self.root() == other.root()
     }
@@ -498,10 +529,25 @@ impl fmt::Debug for Value<'_> {
 }
 
 impl fmt::Display for Value<'_> {
-    /// The value as compact JSON (numbers as written).
+    /// The value as compact JSON, numbers as written; with `{:#}`,
+    /// pretty, indented by two spaces.
+    ///
+    /// ```
+    /// use forgo_lib_json::Document;
+    ///
+    /// let doc = Document::parse(r#"{"a": [1, 2], "b": {}}"#)?;
+    /// assert_eq!(doc.root().to_string(), r#"{"a":[1,2],"b":{}}"#);
+    /// assert_eq!(format!("{:#}", doc.root()), "{\n  \"a\": [\n    1,\n    2\n  ],\n  \"b\": {}\n}");
+    /// # Ok::<(), forgo_lib_json::Error>(())
+    /// ```
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut out = String::new();
-        crate::write::compact(*self, &mut out);
+        let layout = if f.alternate() {
+            crate::write::Layout::PRETTY
+        } else {
+            crate::write::Layout::COMPACT
+        };
+        crate::write::write(crate::write::Tree::Value(*self), &mut out, &layout);
         f.write_str(&out)
     }
 }
@@ -525,6 +571,12 @@ impl fmt::Display for Value<'_> {
 pub struct Number<'a>(&'a str);
 
 impl<'a> Number<'a> {
+    /// The number with this text (valid JSON).
+    #[inline]
+    pub(crate) fn new(text: &'a str) -> Number<'a> {
+        Number(text)
+    }
+
     /// The number as written.
     #[inline]
     pub fn as_str(&self) -> &'a str {

@@ -43,7 +43,7 @@ fn main() {
         (
             "a comment",
             "{\"a\": 1} // why",
-            "expected the end of the text, found `/` (JSON has no comments) at line 1, column 10",
+            "expected the end of the text, found `/` (JSON has no comments: for JSONC, use `Document::parse_jsonc`) at line 1, column 10",
         ),
         (
             "unclosed",

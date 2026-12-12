@@ -1,17 +1,21 @@
-//! JSON for Rust: parse documents, then read them by path or as Rust
-//! types, with errors that say where.
+//! JSON and JSONC for Rust: read documents by path or as Rust types, edit
+//! them in place keeping their layout and comments, build JSON in code,
+//! with errors that say where.
 //!
 //! ```
 //! use forgo_lib_json::Document;
 //!
-//! let doc = Document::parse(r#"{
+//! let mut doc = Document::parse_jsonc(r#"{
 //!   "name": "demo",
-//!   "version": "0.1.0",
-//!   "scripts": {"build": "tsc", "test": "vitest"}
+//!   "version": "0.1.0", // bumped by CI
 //! }"#)?;
 //! let name: &str = doc.get_as("name")?;
 //! assert_eq!(name, "demo");
-//! assert_eq!(doc.get("scripts.test").and_then(|v| v.as_str()), Some("vitest"));
+//! doc.set("version", "0.2.0")?;
+//! assert_eq!(doc.to_string(), r#"{
+//!   "name": "demo",
+//!   "version": "0.2.0", // bumped by CI
+//! }"#);
 //! # Ok::<(), forgo_lib_json::Error>(())
 //! ```
 //!
@@ -19,11 +23,15 @@
 //!
 //! | To | Use |
 //! |---|---|
-//! | parse text, bytes or a file | [`Document::parse`], [`Document::from_slice`], [`Document::read`] |
+//! | parse JSON text, bytes or a file | [`Document::parse`], [`Document::from_slice`], [`Document::read`] |
+//! | parse JSONC (comments, trailing commas) | [`Document::parse_jsonc`], [`ParseOptions::jsonc`] |
 //! | read a value by path, as a Rust type | [`Document::get`], [`Document::get_as`] |
 //! | find every match of a path | [`Document::select`] |
 //! | look at what you read | [`Value`], [`Object`], [`Array`], [`Number`] |
-//! | write it back out | `to_string()` ([`Display`](std::fmt::Display)) |
+//! | edit, keeping the layout and comments | [`Document::set`], [`Document::insert`], [`Document::remove`], [`Document::edit_array`] |
+//! | edit a file on disk | [`edit_file_in_place`] |
+//! | build JSON in code | [`Item`] |
+//! | write | `doc.to_string()` (the text, with edits); `value.to_string()` (compact); `{:#}` (pretty) |
 //! | handle errors | [`Error`], [`ErrorKind`] |
 //!
 //! A path is a string (`scripts.build`, `items[0].name`, `items[*].id`),
@@ -47,7 +55,9 @@
 pub struct ReadmeDoctests;
 
 mod doc;
+mod edit;
 mod error;
+mod item;
 mod parse;
 mod path;
 mod read;
@@ -56,7 +66,9 @@ mod typed;
 mod write;
 
 pub use doc::{Array, ArrayIter, Document, Number, Object, ObjectIter, Value};
+pub use edit::{edit_file_in_place, edit_file_in_place_with};
 pub use error::{Error, ErrorKind, Result};
+pub use item::{Item, NumberBuf};
 pub use parse::ParseOptions;
 pub use path::{IntoPath, Path, Seg};
 pub use read::Select;
@@ -77,4 +89,6 @@ const _: () = {
     send_sync::<Path<'static>>();
     send_sync::<Select<'static>>();
     send_sync::<ParseOptions>();
+    send_sync::<Item>();
+    send_sync::<NumberBuf>();
 };

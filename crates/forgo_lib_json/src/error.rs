@@ -85,6 +85,9 @@ pub enum ErrorKind {
     /// A value of another type than asked for, at a path or on the way to
     /// it.
     Type,
+    /// An edit whose text didn't read back as intended: a bug in this
+    /// crate (the document is unchanged).
+    Verify,
     /// Reading or writing a file failed.
     Io,
     /// Made with [`Error::custom`].

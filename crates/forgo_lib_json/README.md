@@ -1,14 +1,22 @@
 # forgo_lib_json
 
-[JSON](https://www.rfc-editor.org/rfc/rfc8259) for Rust: parse documents,
-read them by path or as the Rust types you need, and get errors that say
-what is wrong and where. No dependencies, no `unsafe`.
+[JSON](https://www.rfc-editor.org/rfc/rfc8259) and JSONC for Rust: read
+documents by path or as the Rust types you need, edit them in place
+keeping their layout and comments, build JSON in code, and get errors
+that say what is wrong and where. No dependencies, no `unsafe`.
 
 - **Complete.** Accepts every document
   [JSONTestSuite](https://github.com/nst/JSONTestSuite) says a parser must
   accept, and rejects every one it must reject. A second parser
   (forgo_lib_yaml, as JSON is YAML 1.2) reads the same values from every
   accepted document ([COMPLIANCE.md](COMPLIANCE.md)).
+- **Edits keep the file.** An edit changes only the text it must:
+  comments, blank lines, indentation, key order, line endings and a byte
+  order mark all stay, and new values are written in the document's own
+  style. Each edit is checked by reading the text back; one that doesn't
+  read back as asked fails and changes nothing.
+- **JSONC** as VS Code reads `settings.json` and `tsconfig.json`: `//`
+  and `/* */` comments and trailing commas, kept through every edit.
 - **Nothing lost.** Numbers are kept as written and read as the type you
   ask for: integers past `i64` and floats past `f64`'s precision are not
   rounded on the way in. Repeated keys are kept, and the last one wins
@@ -16,12 +24,13 @@ what is wrong and where. No dependencies, no `unsafe`.
 - **Errors say what to fix:** a kind, a message and a line and column,
   with a hint for the usual mistakes (a trailing comma, an unquoted key,
   single quotes, a comment, `None` or `True`).
-- **Hardened.** 200,000 mutated documents parse without a panic or a
-  hang. Nesting is limited, and deep input costs heap, not stack: a
-  million nested arrays parse, write and compare without recursion.
+- **Hardened.** 440,000 mutated documents parse, as JSON and as JSONC,
+  without a panic or a hang, and 12,000 edits at every path of the
+  JSONTestSuite documents are each made correctly or refused cleanly.
+  Nesting is limited, and deep input costs heap, not stack.
 
-Status: reading is complete. JSONC (comments and trailing commas), JSON
-Lines, layout-keeping edits and serde come next.
+Status: reading, JSONC and editing are complete. JSON Lines and serde
+come next.
 
 ## Install
 
@@ -34,15 +43,22 @@ cargo add forgo_lib_json
 ```rust
 use forgo_lib_json::Document;
 
+// Read a value.
 let doc = Document::parse(r#"{"name": "demo", "version": "0.1.0", "port": 8080}"#)?;
 let name: &str = doc.get_as("name")?;
 let port: u16 = doc.get_as("port")?;
 assert_eq!((name, port), ("demo", 8080));
+
+// Edit and write: only the edited text changes.
+let mut doc = Document::parse_jsonc("{\n  \"version\": \"0.1.0\" // bump\n}")?;
+doc.set("version", "0.2.0")?;
+assert_eq!(doc.to_string(), "{\n  \"version\": \"0.2.0\" // bump\n}");
 # Ok::<(), forgo_lib_json::Error>(())
 ```
 
 `Document::read("package.json")` reads a file, and every error it gives
-later names the file.
+later names the file; `edit_file_in_place(path, |doc| ...)` edits a file
+on disk ([Edit](#edit)).
 
 ## Read
 
@@ -118,17 +134,114 @@ assert_eq!(doc.get_as::<u8>("[0]").unwrap_err().to_string(),
 a number with a fraction or an exponent is not an integer. `==` compares
 numbers by value: `1`, `1.0` and `1e0` are equal.
 
-## Write
+## Edit
 
-`to_string()` writes compact JSON: no whitespace, numbers as written,
-strings escaped as JSON requires.
+Every edit keeps the rest of the text byte for byte. New values are
+written the way the document writes its own: its indentation (spaces or
+tabs, and how many), line endings, spacing after colons and commas, one
+member per line or all on one, trailing commas or not.
 
 ```rust
-use forgo_lib_json::Document;
+use forgo_lib_json::{Document, Item};
+
+let mut doc = Document::parse_jsonc(r#"{
+  "name": "demo",
+  "version": "0.1.0", // bumped by CI
+  "scripts": {
+    "build": "tsc"
+  },
+  // Published files.
+  "files": [
+    "dist",
+    "src"
+  ]
+}"#)?;
+doc.set("version", "0.2.0")?;                         // replaced where it is
+doc.set("scripts.test", "vitest")?;                   // added after the last member
+doc.set("engines.node", ">=20")?;                     // objects made on the way
+doc.edit_array("files", |files| {
+    files.retain(|f| f.as_str() != Some("src"));
+    files.push(Item::from("README.md"));
+})?;
+assert_eq!(doc.to_string(), r#"{
+  "name": "demo",
+  "version": "0.2.0", // bumped by CI
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest"
+  },
+  // Published files.
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  }
+}"#);
+assert!(doc.remove("files")?);                        // with its comment line
+assert!(!doc.contains("files"));
+# Ok::<(), forgo_lib_json::Error>(())
+```
+
+| Method | Does |
+|---|---|
+| [`Document::set`] | replace a value where it is, or add a member at the end of its object (making objects on the way) |
+| [`Document::insert`] | set only if nothing is there; returns whether it did |
+| [`Document::remove`] | remove a member or item: its comma, and its line with the comment lines above it when it has a line of its own |
+| [`Document::edit_array`] | change an array as a `Vec<Item>`: items that stay keep their text and comments |
+| [`Document::edit_string_set`] | change an array of strings as a sorted set |
+| [`edit_file_in_place`] | read a file, edit it, write it back atomically if it changed |
+
+Paths with `*` edit every match, or none: `doc.set("dependencies.*",
+"latest")`. Each edit parses the new text again and checks that it holds
+exactly the change asked for and nothing else; if not (a bug), the edit
+fails with `ErrorKind::Verify` and the document is left as it was.
+
+## JSONC
+
+JSONC is JSON with `//` and `/* */` comments and trailing commas, as VS
+Code reads its settings and `tsconfig.json`. Parse it with
+`Document::parse_jsonc`, or choose each with `ParseOptions`:
+
+```rust
+use forgo_lib_json::{Document, ParseOptions};
+
+let doc = Document::parse_jsonc("{\n  // Strict.\n  \"strict\": true,\n}")?;
+assert!(doc.get_as::<bool>("strict")?);
+
+let comments_only = ParseOptions::default().with_comments(true);
+assert!(Document::parse_with("[1] // one", &comments_only).is_ok());
+assert!(Document::parse_with("[1,]", &comments_only).is_err());
+# Ok::<(), forgo_lib_json::Error>(())
+```
+
+The comments stay in the text through every edit, but can't be read or
+added through the API. Plain JSON rejects them, and says to use
+`parse_jsonc`.
+
+## Write
+
+A document writes its own text (`to_string()`), with any edits. A value
+writes compact JSON (`to_string()`) or pretty JSON (`{:#}`): numbers as
+written, strings escaped as JSON requires. [`Item`] builds JSON in code,
+and writes the same way.
+
+```rust
+use forgo_lib_json::{Document, Item};
 
 let doc = Document::parse("{\n  \"a\": [1, 2.50],\n  \"b\": \"tab\\there\"\n}")?;
-assert_eq!(doc.to_string(), r#"{"a":[1,2.50],"b":"tab\there"}"#);
-assert_eq!(doc.get("a").unwrap().to_string(), "[1,2.50]");
+assert_eq!(doc.to_string(), "{\n  \"a\": [1, 2.50],\n  \"b\": \"tab\\there\"\n}");
+assert_eq!(doc.root().to_string(), r#"{"a":[1,2.50],"b":"tab\there"}"#);
+assert_eq!(format!("{:#}", doc.get("a").unwrap()), "[\n  1,\n  2.50\n]");
+
+let item = Item::object([
+    ("name", Item::from("demo")),
+    ("keywords", Item::array(["json", "jsonc"])),
+    ("license", Item::from(None::<&str>)),
+]);
+assert_eq!(item.to_string(), r#"{"name":"demo","keywords":["json","jsonc"],"license":null}"#);
+assert_eq!(doc.get("a").unwrap().to_item(), Item::array([1.0, 2.5]));
 # Ok::<(), forgo_lib_json::Error>(())
 ```
 
@@ -166,7 +279,8 @@ assert_eq!(err.to_string(), "`port`: expected an integer, found a string at line
 | Kinds | When |
 |---|---|
 | `Syntax`, `String` (a bad escape, an unescaped control character, a lone surrogate, no end), `Number`, `Depth`, `TooLarge`, `Encoding` (not UTF-8) | parsing |
-| `Path` (not a path), `NotFound`, `Type` (a value of another type, there or on the way) | reading by path |
+| `Path` (not a path), `NotFound`, `Type` (a value of another type, there or on the way) | reading and editing by path |
+| `Verify` (an edit that didn't read back as intended: a bug) | editing |
 | `Io`, `Custom` | files; your own (`Error::custom`) |
 
 ## Limits and spec choices
@@ -185,6 +299,8 @@ RFC 8259 leaves these to each parser:
   (`ParseOptions::with_max_depth` changes it). Deeper input is an error,
   not a stack overflow.
 - **Size**: a document must be smaller than 2 GiB.
+- **Comments** (JSONC) are kept where they are written, through every
+  edit, but can't be read or added through the API.
 
 [COMPLIANCE.md](COMPLIANCE.md) lists what this crate does with each case
 JSONTestSuite leaves open.
@@ -198,5 +314,12 @@ Rust 1.88 or newer. MIT license.
 [`Object`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Object.html
 [`Array`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Array.html
 [`Number`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Number.html
+[`Item`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/enum.Item.html
+[`Document::set`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Document.html#method.set
+[`Document::insert`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Document.html#method.insert
+[`Document::remove`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Document.html#method.remove
+[`Document::edit_array`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Document.html#method.edit_array
+[`Document::edit_string_set`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Document.html#method.edit_string_set
+[`edit_file_in_place`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/fn.edit_file_in_place.html
 [`Error`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Error.html
 [`ErrorKind`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/enum.ErrorKind.html
