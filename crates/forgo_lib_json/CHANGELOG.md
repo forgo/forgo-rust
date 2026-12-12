@@ -13,6 +13,9 @@ The first release (not yet published).
   suite requires. Parse text (`parse`, `FromStr`), bytes (`from_slice`:
   UTF-8 with an optional byte order mark) or a file (`read`), with a
   nesting limit (`ParseOptions`, 512 by default).
+- A document's arrays start small and grow to what the share of the
+  text parsed so far suggests the whole needs, and an eighth more, so a
+  parsed document keeps little unused room, in few allocations.
 - Numbers kept as written: read as any integer type (range-checked),
   `f64` or `f32`, or as text; compared by value. Integers read in one
   pass, eight digits at a time; floats correctly rounded without std's
