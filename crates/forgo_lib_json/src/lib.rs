@@ -77,10 +77,12 @@ mod lines;
 mod num;
 mod parse;
 mod path;
+mod pow10;
 mod pow5;
 mod read;
 #[cfg(feature = "serde")]
 mod serde_impl;
+mod shortest;
 mod swar;
 mod typed;
 mod write;

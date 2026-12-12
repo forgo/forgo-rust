@@ -72,3 +72,7 @@ The first release (not yet published).
 - Output: a document writes its text (`to_string`), with its edits; a
   value or item writes compact JSON (`to_string`), or pretty (`{:#}`).
   Strings are escaped as JSON requires, numbers written as they were.
+  An `f64` from Rust (through serde, or `NumberBuf::from_f64`) is
+  written as briefly as reads back the same, the text `{:?}` writes, by
+  Raffaello Giulietti's Schubfach algorithm in safe Rust rather than
+  through `{:?}`.
