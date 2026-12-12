@@ -255,10 +255,12 @@ impl From<Number<'_>> for Item {
 }
 
 macro_rules! integers {
-    ($($t:ty),*) => {$(
+    ($write:ident, $wide:ty: $($t:ty),*) => {$(
         impl From<$t> for NumberBuf {
             fn from(n: $t) -> NumberBuf {
-                NumberBuf(n.to_string())
+                let mut text = String::new();
+                crate::write::$write(n as $wide, &mut text);
+                NumberBuf(text)
             }
         }
 
@@ -270,9 +272,8 @@ macro_rules! integers {
     )*};
 }
 
-integers!(
-    i8, i16, i32, i64, i128, isize, u8, u16, u32, u64, u128, usize
-);
+integers!(signed, i128: i8, i16, i32, i64, i128, isize);
+integers!(unsigned, u128: u8, u16, u32, u64, u128, usize);
 
 impl From<f64> for Item {
     /// The number; `null` for NaN and the infinities, which JSON can't
@@ -420,7 +421,11 @@ impl NumberBuf {
     pub fn from_f64(x: f64) -> Option<NumberBuf> {
         // `{:?}` writes the shortest text that reads back the same, with
         // an exponent for very large and small numbers: JSON's syntax.
-        x.is_finite().then(|| NumberBuf(format!("{x:?}")))
+        x.is_finite().then(|| {
+            let mut text = String::new();
+            crate::write::float(x, &mut text);
+            NumberBuf(text)
+        })
     }
 
     /// The number, written as briefly as reads back the same as an

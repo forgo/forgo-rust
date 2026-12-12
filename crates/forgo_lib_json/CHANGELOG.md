@@ -54,6 +54,14 @@ The first release (not yet published).
   line, with errors at the line and column in the whole stream; reading
   goes on after a bad line. Blank lines are skipped, `\r\n` is allowed,
   and a value must be on one line.
+- serde (feature `serde`): `from_str` deserializes straight from the
+  text, with no tree, lending strings without escapes; invalid text gets
+  `Document::parse`'s error, and a value that doesn't fit gets its path
+  and position, found after the fact. `from_str_with` (JSONC),
+  `from_slice`, `from_document` and `from_value` (lending any string),
+  `to_string`, `to_string_pretty` and `to_item`. `Serialize` for
+  documents, values, items and numbers; `Deserialize` for `Item` and
+  `NumberBuf`, which keep numbers' text through this crate.
 - Output: a document writes its text (`to_string`), with its edits; a
   value or item writes compact JSON (`to_string`), or pretty (`{:#}`).
   Strings are escaped as JSON requires, numbers written as they were.

@@ -3,6 +3,7 @@
 
 use crate::doc::{ArrayIter, ObjectIter, Value};
 use crate::item::Item;
+use crate::swar;
 
 /// How to lay out arrays and objects.
 #[derive(Clone, Copy, Debug)]
@@ -164,38 +165,209 @@ fn open_or_write<'a>(tree: Tree<'a>, out: &mut String) -> Option<(Kids<'a>, char
     None
 }
 
-/// `s` as a JSON string, quoted and escaped, onto `out`.
+/// The bytes a JSON string must escape: quotes, backslashes and control
+/// characters.
+const ESCAPE: [bool; 256] = {
+    let mut t = [false; 256];
+    let mut c = 0;
+    while c < 0x20 {
+        t[c] = true;
+        c += 1;
+    }
+    t[b'"' as usize] = true;
+    t[b'\\' as usize] = true;
+    t
+};
+
+/// The flagged bytes of `x` that a string must escape (the lowest flag is
+/// exact).
+#[inline(always)]
+fn escaped(x: u64) -> u64 {
+    swar::eq(x, b'"') | swar::eq(x, b'\\') | swar::less_than(x, 0x20)
+}
+
+/// From `i`, the first byte of `b` a JSON string must escape, or the end:
+/// eight bytes at a time, the last few as the end of the last eight.
+#[inline(always)]
+fn plain_until(b: &[u8], mut i: usize) -> usize {
+    while let Some(x) = swar::word(b, i) {
+        let m = escaped(x);
+        if m != 0 {
+            return i + swar::first(m);
+        }
+        i += 8;
+    }
+    let left = b.len() - i;
+    if left == 0 {
+        return i;
+    }
+    if b.len() >= 8 {
+        // The last eight bytes, shifted so the `left` unread ones are
+        // lowest; the zeros shifted in are masked off.
+        let x = swar::word(b, b.len() - 8).expect("eight bytes") >> (8 * (8 - left));
+        let m = swar::below(escaped(x), left);
+        return if m != 0 { i + swar::first(m) } else { b.len() };
+    }
+    while i < b.len() && !ESCAPE[usize::from(b[i])] {
+        i += 1;
+    }
+    i
+}
+
+/// `s` as a JSON string, quoted and escaped, onto `out`. The runs of
+/// characters that need no escape are found eight bytes at a time.
 pub(crate) fn string(s: &str, out: &mut String) {
+    out.reserve(s.len() + 2);
     out.push('"');
     let b = s.as_bytes();
-    let mut plain = 0;
-    for (i, &c) in b.iter().enumerate() {
-        let escape = match c {
-            b'"' => "\\\"",
-            b'\\' => "\\\\",
-            b'\n' => "\\n",
-            b'\r' => "\\r",
-            b'\t' => "\\t",
-            0x08 => "\\b",
-            0x0c => "\\f",
-            0..0x20 => "",
-            _ => continue,
+    let mut at = 0;
+    loop {
+        // The next quote, backslash or control character.
+        let end = plain_until(b, at);
+        out.push_str(&s[at..end]);
+        let Some(&c) = b.get(end) else {
+            break;
         };
-        out.push_str(&s[plain..i]);
-        if escape.is_empty() {
-            out.push_str(&format!("\\u{c:04x}"));
-        } else {
-            out.push_str(escape);
+        match c {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            0x08 => out.push_str("\\b"),
+            0x0c => out.push_str("\\f"),
+            c => {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                out.push_str("\\u00");
+                out.push(HEX[usize::from(c >> 4)] as char);
+                out.push(HEX[usize::from(c & 0xf)] as char);
+            }
         }
-        plain = i + 1;
+        at = end + 1;
     }
-    out.push_str(&s[plain..]);
     out.push('"');
+}
+
+const PAIRS: &[u8; 200] = b"0001020304050607080910111213141516171819\
+2021222324252627282930313233343536373839\
+4041424344454647484950515253545556575859\
+6061626364656667686970717273747576777879\
+8081828384858687888990919293949596979899";
+
+macro_rules! decimal {
+    ($name:ident, $t:ty) => {
+        /// `n` in decimal, onto `out`, two digits at a time.
+        fn $name(mut n: $t, out: &mut String) {
+            let mut buf = [0u8; 40];
+            let mut at = buf.len();
+            while n >= 100 {
+                let pair = (n % 100) as usize * 2;
+                n /= 100;
+                at -= 2;
+                buf[at..at + 2].copy_from_slice(&PAIRS[pair..pair + 2]);
+            }
+            if n >= 10 {
+                let pair = n as usize * 2;
+                at -= 2;
+                buf[at..at + 2].copy_from_slice(&PAIRS[pair..pair + 2]);
+            } else {
+                at -= 1;
+                buf[at] = b'0' + n as u8;
+            }
+            // ASCII digits: pushed as they are, with no UTF-8 check.
+            out.extend(buf[at..].iter().map(|&d| char::from(d)));
+        }
+    };
+}
+
+decimal!(decimal64, u64);
+decimal!(decimal128, u128);
+
+/// `n` in decimal, onto `out`.
+#[inline]
+pub(crate) fn unsigned(n: u128, out: &mut String) {
+    match u64::try_from(n) {
+        Ok(n) => decimal64(n, out),
+        Err(_) => decimal128(n, out),
+    }
+}
+
+/// `n` in decimal, onto `out`.
+#[inline]
+pub(crate) fn signed(n: i128, out: &mut String) {
+    if n < 0 {
+        out.push('-');
+    }
+    unsigned(n.unsigned_abs(), out);
+}
+
+/// `x` (finite) as briefly as reads back the same, in JSON's syntax,
+/// onto `out`.
+#[inline]
+pub(crate) fn float(x: f64, out: &mut String) {
+    use std::fmt::Write as _;
+    let _ = write!(out, "{x:?}");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_integers() {
+        for n in [
+            0u128,
+            7,
+            10,
+            99,
+            100,
+            101,
+            12345,
+            u64::MAX as u128,
+            u128::MAX,
+        ] {
+            let mut out = String::new();
+            unsigned(n, &mut out);
+            assert_eq!(out, n.to_string());
+        }
+        for n in [
+            0i128,
+            -1,
+            -10,
+            -99,
+            -100,
+            i64::MIN as i128,
+            i128::MIN,
+            i128::MAX,
+        ] {
+            let mut out = String::new();
+            signed(n, &mut out);
+            assert_eq!(out, n.to_string());
+        }
+    }
+
+    #[test]
+    fn finds_what_needs_escaping_at_any_length() {
+        for len in 0..40 {
+            for at in 0..=len {
+                let mut b = vec![b'x'; len];
+                if at < len {
+                    b[at] = b'"';
+                }
+                for start in 0..=at.min(len) {
+                    assert_eq!(plain_until(&b, start), at, "{len} {at} {start}");
+                }
+                if at < len {
+                    b[at] = 0x7f;
+                    assert_eq!(plain_until(&b, 0), len, "DEL needs no escape");
+                    b[at] = 0x1f;
+                    assert_eq!(plain_until(&b, 0), at);
+                    b[at] = b'\\';
+                    assert_eq!(plain_until(&b, 0), at);
+                }
+            }
+        }
+    }
 
     #[test]
     fn escapes_what_json_requires() {

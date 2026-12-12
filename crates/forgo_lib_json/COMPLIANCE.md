@@ -117,6 +117,16 @@ first error (line, column, message and kind).
   not; with the limit lifted, a million nested arrays parse, write and
   compare without recursion.
 
+## serde
+
+`from_str` reads JSON with its own scanner, not the parser, so
+`tests/serde.rs` checks the two against each other on every
+JSONTestSuite case and on truncations and one-byte edits of the shorter
+ones: 26,158 inputs, read three ways (the parser; `from_str` into an
+`Item`; `from_str` skipping everything, as unknown fields are). All
+three accept the same inputs; every rejection is the parser's error,
+exactly; and every `Item` is exactly the document's value.
+
 ## Editing
 
 Each edit parses the edited text again, and compares the result with

@@ -170,6 +170,13 @@ impl Error {
         self
     }
 
+    /// The same error without its path.
+    #[cfg(feature = "serde")]
+    pub(crate) fn without_path(mut self) -> Error {
+        self.0.path = None;
+        self
+    }
+
     /// An error with any message, of kind [`ErrorKind::Custom`].
     pub fn custom(message: impl fmt::Display) -> Error {
         Error::new(ErrorKind::Custom, message.to_string())

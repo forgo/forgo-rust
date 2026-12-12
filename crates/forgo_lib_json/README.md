@@ -3,8 +3,9 @@
 [JSON](https://www.rfc-editor.org/rfc/rfc8259), JSONC and JSON Lines for
 Rust: read documents by path or as the Rust types you need, edit them in
 place keeping their layout and comments, read JSON Lines logs on every
-core or line by line, build JSON in code, and get errors that say what
-is wrong and where. No dependencies, no `unsafe`.
+core or line by line, build JSON in code, and, with serde, read straight
+into your types. Errors say what is wrong and where. No required
+dependencies (serde is optional), no `unsafe`.
 
 - **Complete.** Accepts every document
   [JSONTestSuite](https://github.com/nst/JSONTestSuite) says a parser must
@@ -33,13 +34,14 @@ is wrong and where. No dependencies, no `unsafe`.
   JSONTestSuite documents are each made correctly or refused cleanly.
   Nesting is limited, and deep input costs heap, not stack.
 
-Status: reading, JSONC, editing and JSON Lines are complete. serde
-comes next.
+Status: reading, JSONC, editing, JSON Lines and serde are complete.
+Benchmarks against other crates come next.
 
 ## Install
 
 ```sh
-cargo add forgo_lib_json
+cargo add forgo_lib_json                    # documents, paths, editing, JSON Lines
+cargo add forgo_lib_json --features serde   # and Rust types through serde
 ```
 
 ## Quick start
@@ -294,6 +296,52 @@ assert_eq!(doc.get("a").unwrap().to_item(), Item::array([1.0, 2.5]));
 # Ok::<(), forgo_lib_json::Error>(())
 ```
 
+## serde
+
+With the `serde` feature, [`from_str`] deserializes straight from the
+text, with no tree in between, and lends strings without escapes to the
+result. [`to_string`] and [`to_string_pretty`] write JSON, and
+[`to_item`] builds an [`Item`] to put into a document.
+
+```rust
+# #[cfg(feature = "serde")] {
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Package<'a> {
+    name: &'a str,
+    version: String,
+    #[serde(default)]
+    keywords: Vec<String>,
+    license: Option<String>,
+}
+
+let p: Package = forgo_lib_json::from_str(r#"{"name": "demo", "version": "0.1.0", "license": null}"#)?;
+assert_eq!((p.name, p.version.as_str(), p.license.as_deref()), ("demo", "0.1.0", None));
+assert_eq!(
+    forgo_lib_json::to_string(&p)?,
+    r#"{"name":"demo","version":"0.1.0","keywords":[],"license":null}"#
+);
+
+// A value that doesn't fit says its path and where it is.
+let err = forgo_lib_json::from_str::<Package>(r#"{"name": "demo", "version": 1}"#).unwrap_err();
+assert_eq!(err.to_string(), "`version`: invalid type: integer `1`, expected a string at line 1, column 29");
+# }
+# Ok::<(), forgo_lib_json::Error>(())
+```
+
+- **Errors.** For text that isn't JSON, `from_str` gives the same error
+  as `Document::parse`, hints and all. For a value that doesn't fit, it
+  gives the value's path and position, found after the fact, so reading
+  pays nothing for it.
+- **Documents.** `from_document` and `from_value` read what is already
+  parsed (a value of a `Lines`, for example), and can lend any string.
+  `from_str_with` reads JSONC.
+- **Exact numbers.** `Item` and `NumberBuf` keep numbers as written
+  (`1.50`, integers past 64 bits) when read through this crate.
+- **The crate's types.** `Document`, `Value`, `Item` and `NumberBuf`
+  implement `Serialize`; `Item` and `NumberBuf` implement `Deserialize`.
+
 ## Threads
 
 Every type is `Send` and `Sync`: a parsed `Document` can be read from many
@@ -366,6 +414,10 @@ Rust 1.88 or newer. MIT license.
 [`Number`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Number.html
 [`Item`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/enum.Item.html
 [`Lines`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Lines.html
+[`from_str`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/fn.from_str.html
+[`to_string`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/fn.to_string.html
+[`to_string_pretty`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/fn.to_string_pretty.html
+[`to_item`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/fn.to_item.html
 [`Document`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Document.html
 [`Document::set`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Document.html#method.set
 [`Document::insert`]: https://docs.rs/forgo_lib_json/latest/forgo_lib_json/struct.Document.html#method.insert
