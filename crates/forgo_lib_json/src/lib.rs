@@ -1,4 +1,4 @@
-//! JSON and JSONC for Rust: read documents by path or as Rust types, edit
+//! JSON, JSONC and JSON Lines for Rust: read documents by path or as Rust types, edit
 //! them in place keeping their layout and comments, build JSON in code,
 //! with errors that say where.
 //!
@@ -25,6 +25,7 @@
 //! |---|---|
 //! | parse JSON text, bytes or a file | [`Document::parse`], [`Document::from_slice`], [`Document::read`] |
 //! | parse JSONC (comments, trailing commas) | [`Document::parse_jsonc`], [`ParseOptions::jsonc`] |
+//! | parse JSON Lines (JSONL, NDJSON), on many threads or line by line | [`Lines::parse`], [`ParseOptions::with_threads`], [`Lines::reader`] |
 //! | read a value by path, as a Rust type | [`Document::get`], [`Document::get_as`] |
 //! | find every match of a path | [`Document::select`] |
 //! | look at what you read | [`Value`], [`Object`], [`Array`], [`Number`] |
@@ -58,6 +59,7 @@ mod doc;
 mod edit;
 mod error;
 mod item;
+mod lines;
 mod parse;
 mod path;
 mod read;
@@ -69,6 +71,7 @@ pub use doc::{Array, ArrayIter, Document, Number, Object, ObjectIter, Value};
 pub use edit::{edit_file_in_place, edit_file_in_place_with};
 pub use error::{Error, ErrorKind, Result};
 pub use item::{Item, NumberBuf};
+pub use lines::{LineReader, Lines, LinesIter};
 pub use parse::ParseOptions;
 pub use path::{IntoPath, Path, Seg};
 pub use read::Select;
@@ -90,5 +93,7 @@ const _: () = {
     send_sync::<Select<'static>>();
     send_sync::<ParseOptions>();
     send_sync::<Item>();
+    send_sync::<Lines>();
+    send_sync::<LinesIter<'static>>();
     send_sync::<NumberBuf>();
 };

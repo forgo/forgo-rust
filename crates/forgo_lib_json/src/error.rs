@@ -140,6 +140,16 @@ impl Error {
         self
     }
 
+    /// The same error in a text that starts `lines` lines and `bytes`
+    /// bytes into a larger one: its position in that one.
+    pub(crate) fn shifted(mut self, (lines, bytes): (usize, usize)) -> Error {
+        if let Some(p) = &mut self.0.position {
+            p.line += lines;
+            p.offset += bytes;
+        }
+        self
+    }
+
     /// An error about the value at `path`.
     pub(crate) fn at_path(kind: ErrorKind, path: &Path<'_>, message: impl Into<String>) -> Error {
         let mut e = Error::new(kind, message);
