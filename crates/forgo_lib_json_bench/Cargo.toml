@@ -1,0 +1,54 @@
+# Benchmarks and comparisons of forgo_lib_json with the other Rust JSON
+# crates.
+#
+# Not a member of the root workspace (see the root Cargo.toml `exclude`):
+# it has its own [workspace] and Cargo.lock, so the crates it compares
+# against never appear in the main lockfile. forgo_lib_json itself stays
+# dependency-free.
+#
+#   cargo run --release --manifest-path crates/forgo_lib_json_bench/Cargo.toml --bin quick
+#
+# See README.md.
+
+[package]
+name = "forgo_lib_json_bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+forgo_lib_json = { path = "../forgo_lib_json", features = ["serde"] }
+forgo_bench_harness = { path = "../forgo_bench_harness" }
+jiter = "=0.19.0"
+json = "=0.12.4"
+jsonc-parser = { version = "=0.34.2", features = ["cst", "preserve_order"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "=1.0.157"
+simd-json = "=0.19.0"
+sonic-rs = "=0.5.12"
+
+[[test]]
+name = "harness"
+
+[[test]]
+name = "differential"
+
+# Cargo's release defaults, written out so every benchmark crate builds the
+# same way, plus line tables for profilers.
+[profile.release]
+opt-level = 3
+debug = 1
+lto = false
+codegen-units = 16
+incremental = false
+panic = "unwind"
+
+# The same with fat LTO, to check that the rankings don't depend on it:
+# `cargo run --profile release-lto --bin report -- run`.
+[profile.release-lto]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
