@@ -644,6 +644,13 @@ impl<'de> StrDe<'de> {
     }
 }
 
+/// A float's value: one copy, not inlined, for every visitor's
+/// deserializer (the parser is large; integers are read inline).
+#[inline(never)]
+fn float_value(text: &str) -> f64 {
+    crate::num::parse_f64(text)
+}
+
 /// The number `text` (valid JSON), as `visitor` takes it: integers that
 /// fit as `u64` or `i64`, the rest as `f64`.
 #[inline]
@@ -671,7 +678,7 @@ fn visit_number<'de, V: Visitor<'de>>(text: &str, visitor: V) -> Result<V::Value
     {
         return visitor.visit_u64(n);
     }
-    visitor.visit_f64(text.parse().unwrap_or(f64::NAN))
+    visitor.visit_f64(float_value(text))
 }
 
 impl<'de> Deserializer<'de> for &mut StrDe<'de> {

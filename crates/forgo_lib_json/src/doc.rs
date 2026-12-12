@@ -597,48 +597,52 @@ impl<'a> Number<'a> {
     /// The number as an `i64`, if it is an integer that fits.
     #[inline]
     pub fn as_i64(&self) -> Option<i64> {
-        if self.is_integer() {
-            self.0.parse().ok()
-        } else {
-            None
+        match crate::num::integer(self.0.as_bytes())? {
+            (false, n) => i64::try_from(n).ok(),
+            (true, n) if n <= i64::MAX as u64 + 1 => Some((n as i64).wrapping_neg()),
+            (true, _) => None,
         }
     }
 
     /// The number as a `u64`, if it is an integer that fits.
     #[inline]
     pub fn as_u64(&self) -> Option<u64> {
-        if self.is_integer() {
-            self.0.parse().ok()
-        } else {
-            None
+        match crate::num::integer(self.0.as_bytes())? {
+            (false, n) => Some(n),
+            (true, _) => None,
         }
     }
 
     /// The number as an `i128`, if it is an integer that fits.
     #[inline]
     pub fn as_i128(&self) -> Option<i128> {
-        if self.is_integer() {
-            self.0.parse().ok()
-        } else {
-            None
+        match crate::num::integer(self.0.as_bytes()) {
+            Some((negative, n)) => Some(if negative {
+                -i128::from(n)
+            } else {
+                i128::from(n)
+            }),
+            // Past 64 bits (or not an integer).
+            None if self.is_integer() => self.0.parse().ok(),
+            None => None,
         }
     }
 
     /// The number as a `u128`, if it is an integer that fits.
     #[inline]
     pub fn as_u128(&self) -> Option<u128> {
-        if self.is_integer() {
-            self.0.parse().ok()
-        } else {
-            None
+        match crate::num::integer(self.0.as_bytes()) {
+            Some((false, n)) => Some(u128::from(n)),
+            Some((true, _)) => None,
+            None if self.is_integer() => self.0.parse().ok(),
+            None => None,
         }
     }
 
     /// The nearest `f64` (correctly rounded; infinite past its range).
     #[inline]
     pub fn as_f64(&self) -> f64 {
-        // JSON's number grammar is a subset of what `f64` parses.
-        self.0.parse().unwrap_or(f64::NAN)
+        crate::num::parse_f64(self.0)
     }
 }
 
@@ -932,6 +936,31 @@ pub(crate) fn expected(what: &str, found: &Value<'_>) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers_read_exactly() {
+        // Integers, at the edges of each type.
+        for (text, i, u) in [
+            ("0", Some(0), Some(0)),
+            ("-0", Some(0), None),
+            ("9223372036854775807", Some(i64::MAX), Some(i64::MAX as u64)),
+            ("-9223372036854775808", Some(i64::MIN), None),
+            ("9223372036854775808", None, Some(1 << 63)),
+            ("-9223372036854775809", None, None),
+            ("18446744073709551615", None, Some(u64::MAX)),
+            ("18446744073709551616", None, None),
+            ("1.0", None, None),
+            ("1e2", None, None),
+        ] {
+            let n = Number(text);
+            assert_eq!((n.as_i64(), n.as_u64()), (i, u), "{text}");
+            assert_eq!(n.as_i128(), text.parse().ok(), "{text}");
+        }
+        assert_eq!(
+            Number("-170141183460469231731687303715884105728").as_i128(),
+            Some(i128::MIN)
+        );
+    }
 
     #[test]
     fn records_are_small() {
