@@ -379,6 +379,7 @@ pub(crate) fn escaped_into(s: &str, out: &mut String) {
 
 /// The escape of `c` (a quote, backslash or control character) in a JSON
 /// string, onto `out`.
+#[cfg(feature = "serde")]
 pub(crate) fn escape_byte(c: u8, out: &mut Vec<u8>) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     match c {
@@ -439,6 +440,7 @@ decimal!(decimal128, u128);
 /// `n` in decimal, onto `out`: eight digits at a time, each eight
 /// pushed whole and the leading zeros cut off (no copy of a length known
 /// only when running).
+#[cfg(feature = "serde")]
 pub(crate) fn decimal_bytes(n: u64, out: &mut Vec<u8>) {
     if n < 10 {
         out.push(b'0' + n as u8);
@@ -577,6 +579,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "serde")]
     fn writes_integers_as_bytes_at_every_length() {
         let check = |n: u64| {
             let mut out = b"x".to_vec();
