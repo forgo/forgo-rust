@@ -16,6 +16,7 @@ jobs:
           - forgo_dev
           - forgo_lib_cli
           - forgo_lib_json
+          - forgo_lib_markdown
           - forgo_lib_semver
           - forgo_lib_toml
           - forgo_lib_yaml
@@ -78,6 +79,7 @@ jobs:
           - forgo_dev
           - forgo_lib_cli
           - forgo_lib_json
+          - forgo_lib_markdown
           - forgo_lib_semver
           - forgo_lib_toml
           - forgo_lib_yaml
@@ -98,6 +100,9 @@ jobs:
       - name: Fetch JSONTestSuite
         if: matrix.project == 'forgo_lib_json'
         run: crates/forgo_lib_json/scripts/fetch-json-test-suite.sh
+      - name: Fetch the CommonMark spec
+        if: matrix.project == 'forgo_lib_markdown'
+        run: crates/forgo_lib_markdown/scripts/fetch-commonmark-spec.sh
       - name: Run tests for ${{ matrix.project }}
         run: cargo make test-project ${{ matrix.project }}
         env:
@@ -106,6 +111,7 @@ jobs:
           SEMVER_NODE_REQUIRED: "1"
           TOML_TEST_SUITE_REQUIRED: "1"
           JSON_TEST_SUITE_REQUIRED: "1"
+          COMMONMARK_SPEC_REQUIRED: "1"
       # Release builds check a value replaced in place on its own; debug
       # builds always parse the result again. These tests check what is
       # written, so they cover the release path too.
