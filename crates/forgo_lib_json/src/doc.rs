@@ -138,8 +138,10 @@ pub struct Document {
     /// Where its parts are, once it has been edited.
     pub(crate) spans: Option<Box<Spans>>,
     /// The lines and bytes before its text in a larger one (a line read
-    /// by a [`LineReader`](crate::LineReader)), for positions in errors.
-    pub(crate) base: (usize, usize),
+    /// by a [`LineReader`](crate::LineReader), a value of
+    /// [`Document::parse_many`]), and the characters before it on its
+    /// first line, for positions in errors.
+    pub(crate) base: (usize, usize, usize),
 }
 
 impl Clone for Document {

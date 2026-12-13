@@ -60,6 +60,10 @@ The first release (not yet published).
   line, with errors at the line and column in the whole stream; reading
   goes on after a bad line. Blank lines are skipped, `\r\n` is allowed,
   and a value must be on one line.
+- `Document::parse_many` and `parse_many_with`: JSON values one after
+  another, over any number of lines (concatenated JSON, as `jq` writes
+  it), a document for each; errors and later reads give positions in the
+  whole text.
 - serde (feature `serde`): `from_str` deserializes straight from the
   text, with no tree, lending strings without escapes; invalid text gets
   `Document::parse`'s error, and a value that doesn't fit gets its path

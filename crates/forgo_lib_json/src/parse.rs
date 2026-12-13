@@ -167,6 +167,48 @@ impl Document {
         parse(text, options, false)
     }
 
+    /// Parse a text of JSON values one after another (concatenated JSON,
+    /// as `jq` writes them): a document for each. Values are separated by
+    /// whitespace, or by nothing where a bracket or quote divides them
+    /// (`[1][2]`); a number, `true`, `false` or `null` needs whitespace,
+    /// a bracket or a quote after it. A text of only whitespace holds no
+    /// values.
+    ///
+    /// Each document's text runs from the end of the value before it, so
+    /// the whitespace (and with JSONC, the comments) between two values
+    /// is the second one's; the last runs to the end of the text. Errors
+    /// give positions in the whole text.
+    ///
+    /// ```
+    /// use forgo_lib_json::Document;
+    ///
+    /// let docs = Document::parse_many("{\"a\": 1}\n[2, 3]\n\"four\" 5")?;
+    /// assert_eq!(docs.len(), 4);
+    /// assert_eq!(docs[1].get_as::<u8>("[1]")?, 3);
+    /// assert_eq!(docs[3].root().as_u64(), Some(5));
+    ///
+    /// let err = Document::parse_many("1 2\n{\"a\": }").unwrap_err();
+    /// assert_eq!((err.line(), err.column()), (Some(2), Some(7)));
+    /// # Ok::<(), forgo_lib_json::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// When the text isn't JSON values one after another: the [`Error`]
+    /// says what is wrong and where.
+    pub fn parse_many(text: &str) -> Result<Vec<Document>> {
+        parse_many(text, &ParseOptions::default())
+    }
+
+    /// [`Document::parse_many`] with options (JSONC, the nesting limit).
+    ///
+    /// # Errors
+    ///
+    /// As [`Document::parse_many`].
+    pub fn parse_many_with(text: &str, options: &ParseOptions) -> Result<Vec<Document>> {
+        parse_many(text, options)
+    }
+
     /// Parse bytes: UTF-8, with or without a byte order mark (the parser
     /// skips one).
     ///
@@ -278,6 +320,23 @@ pub(crate) fn parse(text: &str, options: &ParseOptions, spans: bool) -> Result<D
     }
 }
 
+/// The JSON values of `text`, one after another: a document for each.
+pub(crate) fn parse_many(text: &str, options: &ParseOptions) -> Result<Vec<Document>> {
+    if text.len() >= MAX_LEN {
+        return Err(Error::at(
+            text,
+            0,
+            ErrorKind::TooLarge,
+            "a text must be smaller than 2 GiB",
+        ));
+    }
+    if options.comments || options.trailing_commas {
+        many::<ANY>(text, options)
+    } else {
+        many::<DOC>(text, options)
+    }
+}
+
 /// The parser's modes: plain JSON documents, plain JSON Lines, or
 /// anything (every option checked as it parses).
 pub(crate) const DOC: u8 = 0;
@@ -291,6 +350,73 @@ fn run<const MODE: u8>(text: &str, options: &ParseOptions, spans: bool) -> Resul
     }
     let root = p.document()?;
     Ok(p.finish(Arc::from(text), root, options))
+}
+
+/// Each value of `text` as a document of its own (see
+/// [`Document::parse_many`]).
+fn many<const MODE: u8>(text: &str, options: &ParseOptions) -> Result<Vec<Document>> {
+    let mut docs: Vec<Document> = Vec::new();
+    // Where the next document's text starts, and the lines and the
+    // characters of the last line before it.
+    let (mut at, mut lines, mut columns) = (0, 0, 0);
+    // The last value was a number or literal: what follows needs a gap.
+    let mut bare = false;
+    while at < text.len() {
+        let rest = &text[at..];
+        let base = (lines, at, columns);
+        // Sized for a modest value, not the rest of the text: each
+        // document's arrays grow to fit it.
+        let mut p = Parser::<MODE>::new(rest, options, rest.len().min(4096));
+        if at == 0 && rest.starts_with('\u{feff}') {
+            p.i = 3;
+        }
+        if bare
+            && !matches!(
+                p.peek(),
+                Some(b' ' | b'\t' | b'\r' | b'\n' | b'[' | b'{' | b'"')
+            )
+            && !(p.comments && p.peek() == Some(b'/'))
+        {
+            let found = p.found_here();
+            return Err(p
+                .error(
+                    0,
+                    ErrorKind::Syntax,
+                    format!("expected a space between two values, found {found}"),
+                )
+                .shifted(base));
+        }
+        p.ws();
+        if let Some(open) = p.unclosed_comment {
+            return Err(p.error(open, ErrorKind::Syntax, "").shifted(base));
+        }
+        if p.i == p.b.len() {
+            // Only whitespace (and comments) left: the last document's.
+            if let Some(last) = docs.last_mut() {
+                last.src = Arc::from(&text[last.base.1..]);
+            }
+            break;
+        }
+        let root = p.values().map_err(|e| e.shifted(base))?;
+        bare = matches!(
+            p.nodes[root as usize],
+            Node::Number(_) | Node::Bool { .. } | Node::Null { .. }
+        );
+        let end = p.i;
+        let doc_text = &rest[..end];
+        let mut doc = p.finish(Arc::from(doc_text), root, options);
+        doc.base = base;
+        docs.push(doc);
+        at += end;
+        match doc_text.rfind('\n') {
+            Some(nl) => {
+                lines += doc_text.bytes().filter(|&b| b == b'\n').count();
+                columns = doc_text[nl + 1..].chars().count();
+            }
+            None => columns += doc_text.chars().count(),
+        }
+    }
+    Ok(docs)
 }
 
 /// The lines of `text[start..end]`, `start` at a line's start and `end`
@@ -608,7 +734,7 @@ impl<'s, const MODE: u8> Parser<'s, MODE> {
             file: None,
             options: *options,
             spans: self.spans,
-            base: (0, 0),
+            base: (0, 0, 0),
         }
     }
 

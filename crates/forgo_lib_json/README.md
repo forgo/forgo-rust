@@ -21,7 +21,8 @@ dependencies (serde is optional), no `unsafe`.
   and `/* */` comments and trailing commas, kept through every edit.
 - **JSON Lines** (JSONL, NDJSON): parsed on every core at about 5 times
   the speed of one, with the same values and errors; or streamed line by
-  line from any reader, for files of any size.
+  line from any reader, for files of any size. Values one after another
+  over several lines (concatenated JSON) are read too.
 - **Nothing lost.** Numbers are kept as written and read as the type you
   ask for: integers past `i64` and floats past `f64`'s precision are not
   rounded on the way in. Repeated keys are kept, and the last one wins
@@ -270,6 +271,19 @@ assert_eq!(codes, 28);
 - **Writing**: compact JSON (`to_string()` of a value or [`Item`]) is
   always one line; add a line break. `Lines::text` gives a line as
   written, to copy it through unchanged.
+
+Values written one after another over any number of lines (concatenated
+JSON, as `jq` writes it) are read with `Document::parse_many`: a
+document for each, with errors placed in the whole text.
+
+```rust
+use forgo_lib_json::Document;
+
+let docs = Document::parse_many("{\n  \"name\": \"a\"\n}\n{\n  \"name\": \"b\"\n}\n")?;
+let names = docs.iter().map(|d| d.get_as("name")).collect::<Result<Vec<&str>, _>>()?;
+assert_eq!(names, ["a", "b"]);
+# Ok::<(), forgo_lib_json::Error>(())
+```
 
 ## Write
 
