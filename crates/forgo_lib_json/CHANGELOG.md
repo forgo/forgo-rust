@@ -75,4 +75,7 @@ The first release (not yet published).
   An `f64` from Rust (through serde, or `NumberBuf::from_f64`) is
   written as briefly as reads back the same, the text `{:?}` writes, by
   Raffaello Giulietti's Schubfach algorithm in safe Rust rather than
-  through `{:?}`.
+  through `{:?}`. serde's `to_string` gathers what is ASCII (punctuation,
+  numbers, strings of ASCII alone) as bytes, and checks it as UTF-8 in
+  one piece when a string of other characters comes and at the end,
+  rather than a number or character at a time.
