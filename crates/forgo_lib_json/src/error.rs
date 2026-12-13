@@ -141,9 +141,13 @@ impl Error {
     }
 
     /// The same error in a text that starts `lines` lines and `bytes`
-    /// bytes into a larger one: its position in that one.
-    pub(crate) fn shifted(mut self, (lines, bytes): (usize, usize)) -> Error {
+    /// bytes into a larger one, `columns` characters into a line of it:
+    /// its position in that one.
+    pub(crate) fn shifted(mut self, (lines, bytes, columns): (usize, usize, usize)) -> Error {
         if let Some(p) = &mut self.0.position {
+            if p.line == 1 {
+                p.column += columns;
+            }
             p.line += lines;
             p.offset += bytes;
         }

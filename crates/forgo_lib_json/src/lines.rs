@@ -461,7 +461,7 @@ impl<R: BufRead> Iterator for LineReader<R> {
                     return Some(Err(e.into()));
                 }
             };
-            let base = (self.lines, self.bytes);
+            let base = (self.lines, self.bytes, 0);
             self.lines += 1;
             self.bytes += n;
             // With its line break, as a parse of the whole text sees it.
