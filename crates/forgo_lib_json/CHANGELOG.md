@@ -63,7 +63,8 @@ The first release (not yet published).
 - serde (feature `serde`): `from_str` deserializes straight from the
   text, with no tree, lending strings without escapes; invalid text gets
   `Document::parse`'s error, and a value that doesn't fit gets its path
-  and position, found after the fact. `from_str_with` (JSONC),
+  and position, found after the fact; each number is checked, measured
+  and read in one pass. `from_str_with` (JSONC),
   `from_slice`, `from_document` and `from_value` (lending any string),
   `to_string`, `to_string_pretty` and `to_item`. serde reads nest at
   most 128 levels (they recurse), an error past that. `Serialize` for
