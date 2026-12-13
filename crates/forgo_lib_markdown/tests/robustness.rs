@@ -1,0 +1,157 @@
+//! Parsing anything: every CommonMark spec example (when fetched) and some
+//! documents of our own, cut short and with one character changed at every
+//! position. No panic, the same HTML every time, and a well-formed tree:
+//! spans inside the text, inside their parent's, in order; lists holding
+//! only items. And inputs built to be slow, in time.
+
+use forgo_lib_markdown::{Block, BlockKind, Document};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+const OURS: &[&str] = &[
+    "# Title\n\nText *with* `code`.\n\n- one\n- two\n\n  more\n\n> quote\n> > deeper\n\n```rust\nfn main() {}\n```\n",
+    "1. a\n   1. b\n      - c\n\n        code\n2. d\n\n<div>\n\nx\n</div>\n\n[ref]: /url 'title'\n",
+    "\t- tab\n\t\t- tabs\n>\t> mixed\n    indented\n***\n___\nSetext\n===\n",
+];
+
+/// Characters that make and break blocks.
+const PROBES: &[char] = &[
+    ' ', '\t', '\n', '\r', '>', '-', '`', '<', '*', '[', '#', '=', '\0',
+];
+
+/// The documents: the spec's examples, if fetched, and ours.
+fn documents() -> Vec<String> {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/commonmark-spec-data/spec.txt");
+    let mut docs: Vec<String> = OURS.iter().map(|s| s.to_string()).collect();
+    match std::fs::read_to_string(path) {
+        Ok(spec) => {
+            let fence = "`".repeat(32);
+            let open = format!("{fence} example");
+            let mut lines = spec.lines();
+            while let Some(line) = lines.next() {
+                if line == open {
+                    let mut md = String::new();
+                    for line in lines.by_ref() {
+                        if line == "." {
+                            break;
+                        }
+                        md.push_str(line);
+                        md.push('\n');
+                    }
+                    docs.push(md.replace('→', "\t"));
+                }
+            }
+        }
+        Err(e) if std::env::var_os("COMMONMARK_SPEC_REQUIRED").is_some() => {
+            panic!("the CommonMark spec is required: {e}")
+        }
+        Err(_) => {}
+    }
+    docs
+}
+
+/// Parse, write, and check the tree.
+fn check(text: &str) {
+    let doc = Document::parse(text);
+    let html = doc.to_html();
+    assert_eq!(Document::parse(text).to_html(), html, "{text:?}");
+    let root = doc.root();
+    assert_eq!(root.span(), 0..text.len());
+    // Without recursion: deep inputs.
+    let mut todo: Vec<Block<'_>> = vec![root];
+    while let Some(block) = todo.pop() {
+        let span = block.span();
+        assert!(
+            span.start <= span.end && span.end <= text.len(),
+            "{text:?}: {span:?}"
+        );
+        assert!(text.is_char_boundary(span.start) && text.is_char_boundary(span.end));
+        let _ = block.content();
+        let mut prev_end = span.start;
+        for child in block.children() {
+            let c = child.span();
+            assert!(
+                c.start >= prev_end && c.end <= span.end,
+                "{text:?}: {c:?} in {span:?}"
+            );
+            prev_end = c.end;
+            assert_eq!(child.parent(), Some(block));
+            let in_list = matches!(block.kind(), BlockKind::List(_));
+            let item = matches!(child.kind(), BlockKind::Item(_));
+            assert_eq!(in_list, item, "{text:?}: lists hold items, and only lists");
+            todo.push(child);
+        }
+    }
+}
+
+#[test]
+fn every_cut_and_change() {
+    let docs = documents();
+    let mut n = 0;
+    for doc in &docs {
+        let cuts: Vec<usize> = (0..=doc.len())
+            .filter(|&i| doc.is_char_boundary(i))
+            .collect();
+        for (k, &i) in cuts.iter().enumerate() {
+            check(&doc[..i]);
+            let probe = PROBES[k % PROBES.len()];
+            // Inserted, and in place of the character there.
+            let mut inserted = doc.clone();
+            inserted.insert(i, probe);
+            check(&inserted);
+            if i < doc.len() {
+                let len = doc[i..].chars().next().map_or(0, char::len_utf8);
+                let mut replaced = doc.clone();
+                replaced.replace_range(i..i + len, &probe.to_string());
+                check(&replaced);
+            }
+            n += 3;
+        }
+    }
+    eprintln!("{} documents, about {n} variants", docs.len());
+}
+
+/// Inputs that are slow to parse if anything is quadratic.
+#[test]
+fn pathological_inputs_parse_in_time() {
+    let cases = [
+        ("nested block quotes", format!("{}a\n", ">".repeat(100_000))),
+        (
+            "nested lists",
+            (0..1000)
+                .map(|i| format!("{}- a\n", "  ".repeat(i)))
+                .collect(),
+        ),
+        (
+            "list markers on one line",
+            format!("{}a\n", "- ".repeat(50_000)),
+        ),
+        (
+            "ordered markers on one line",
+            format!("{}a\n", "1. ".repeat(30_000)),
+        ),
+        ("many lines", "a\n".repeat(200_000)),
+        ("many blank lines", "\n".repeat(200_000)),
+        (
+            "many definitions",
+            (0..20_000).map(|i| format!("[l{i}]: /u{i}\n")).collect(),
+        ),
+        ("long label", format!("[{}]: /u\n", "a".repeat(100_000))),
+        ("unclosed fences", "```\n".repeat(50_000)),
+        ("many HTML starts", "<div>\n".repeat(50_000)),
+        (
+            "quote and list markers",
+            "> - > - > - ".repeat(10_000) + "a\n",
+        ),
+        ("tabs", "\t".repeat(100_000) + "a\n"),
+    ];
+    for (name, text) in cases {
+        let start = Instant::now();
+        let doc = Document::parse(&text);
+        let _ = doc.to_html();
+        let elapsed = start.elapsed();
+        // Generous for debug builds; each takes milliseconds in release.
+        assert!(elapsed < Duration::from_secs(10), "{name}: {elapsed:?}");
+    }
+}

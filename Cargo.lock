@@ -30,6 +30,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "forgo_lib_markdown"
+version = "0.0.0"
+
+[[package]]
 name = "forgo_lib_semver"
 version = "0.0.0"
 dependencies = [

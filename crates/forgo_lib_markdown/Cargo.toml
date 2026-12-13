@@ -1,0 +1,16 @@
+[package]
+name = "forgo_lib_markdown"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "Markdown (CommonMark) for Rust: a tree of blocks that knows where each is written, and HTML. No dependencies, no unsafe."
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+
+[dependencies]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

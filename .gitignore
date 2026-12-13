@@ -53,3 +53,7 @@ crates/forgo_lib_json_bench/inputs/
 # JSONTestSuite at a pinned commit (fetched, not committed). To set up:
 # crates/forgo_lib_json/scripts/fetch-json-test-suite.sh
 crates/forgo_lib_json/tests/json-test-suite-data/
+
+# The CommonMark spec (fetched, not committed; CC-BY-SA 4.0)
+# To set up: crates/forgo_lib_markdown/scripts/fetch-commonmark-spec.sh
+crates/forgo_lib_markdown/tests/commonmark-spec-data/

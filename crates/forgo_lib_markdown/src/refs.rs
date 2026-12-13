@@ -1,0 +1,258 @@
+//! Link reference definitions (`[label]: destination "title"`), read from
+//! the start of a paragraph's text, and link labels compared as CommonMark
+//! compares them.
+
+use std::borrow::Cow;
+
+/// The longest link label, in bytes between its brackets.
+const MAX_LABEL: usize = 999;
+
+/// A definition's parts as written (escapes not yet decoded).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RawDefinition<'a> {
+    pub(crate) label: &'a str,
+    pub(crate) destination: &'a str,
+    pub(crate) title: Option<&'a str>,
+}
+
+/// A definition at the start of `s` (lines joined by `\n`): how many bytes
+/// it takes, through its line ending, and its parts.
+pub(crate) fn definition(s: &str) -> Option<(usize, RawDefinition<'_>)> {
+    let b = s.as_bytes();
+    let (mut i, label) = link_label(s, 0)?;
+    if b.get(i) != Some(&b':') {
+        return None;
+    }
+    i = spaces_and_newline(b, i + 1);
+    let (end, destination) = link_destination(s, i)?;
+    i = end;
+    let before_title = i;
+    let mut title = None;
+    let t = spaces_and_newline(b, i);
+    if t > before_title
+        && let Some((end, raw)) = link_title(s, t)
+    {
+        title = Some(raw);
+        i = end;
+    }
+    let mut end = spaces(b, i);
+    if !at_line_end(b, end) {
+        // A title followed by more text: try the definition without it.
+        title?;
+        title = None;
+        end = spaces(b, before_title);
+        if !at_line_end(b, end) {
+            return None;
+        }
+    }
+    let consumed = if end < b.len() { end + 1 } else { end };
+    Some((
+        consumed,
+        RawDefinition {
+            label,
+            destination,
+            title,
+        },
+    ))
+}
+
+fn spaces(b: &[u8], mut i: usize) -> usize {
+    while matches!(b.get(i), Some(b' ' | b'\t')) {
+        i += 1;
+    }
+    i
+}
+
+/// Spaces and tabs, at most one line ending, and spaces and tabs again.
+fn spaces_and_newline(b: &[u8], i: usize) -> usize {
+    let i = spaces(b, i);
+    if b.get(i) == Some(&b'\n') {
+        spaces(b, i + 1)
+    } else {
+        i
+    }
+}
+
+fn at_line_end(b: &[u8], i: usize) -> bool {
+    matches!(b.get(i), None | Some(b'\n'))
+}
+
+/// A link label at `i` (a `[`): where it ends (after `]`) and what is
+/// between the brackets. It holds no unescaped bracket, at most 999 bytes,
+/// and something other than whitespace.
+pub(crate) fn link_label(s: &str, i: usize) -> Option<(usize, &str)> {
+    let b = s.as_bytes();
+    if b.get(i) != Some(&b'[') {
+        return None;
+    }
+    let mut j = i + 1;
+    loop {
+        match *b.get(j)? {
+            b'[' => return None,
+            b']' => break,
+            b'\\' if b.get(j + 1).is_some_and(u8::is_ascii_punctuation) => j += 2,
+            _ => j += 1,
+        }
+        if j - (i + 1) > MAX_LABEL {
+            return None;
+        }
+    }
+    let label = &s[i + 1..j];
+    if label.trim_matches([' ', '\t', '\n']).is_empty() {
+        return None;
+    }
+    Some((j + 1, label))
+}
+
+/// A link destination at `i`: in angle brackets (no line ending or
+/// unescaped `<` inside), or bare (no spaces or control characters,
+/// parentheses balanced). Where it ends, and the destination without its
+/// brackets.
+pub(crate) fn link_destination(s: &str, i: usize) -> Option<(usize, &str)> {
+    let b = s.as_bytes();
+    if b.get(i) == Some(&b'<') {
+        let mut j = i + 1;
+        loop {
+            match *b.get(j)? {
+                b'>' => return Some((j + 1, &s[i + 1..j])),
+                b'\n' | b'<' => return None,
+                b'\\' if b.get(j + 1).is_some_and(u8::is_ascii_punctuation) => j += 2,
+                _ => j += 1,
+            }
+        }
+    }
+    let mut j = i;
+    let mut depth = 0u32;
+    while let Some(&c) = b.get(j) {
+        match c {
+            b'\\' if b.get(j + 1).is_some_and(u8::is_ascii_punctuation) => j += 2,
+            b'(' => {
+                depth += 1;
+                if depth > 32 {
+                    return None;
+                }
+                j += 1;
+            }
+            b')' => {
+                if depth == 0 {
+                    break;
+                }
+                depth -= 1;
+                j += 1;
+            }
+            c if c <= b' ' || c == 0x7f => break,
+            _ => j += 1,
+        }
+    }
+    (j > i && depth == 0).then(|| (j, &s[i..j]))
+}
+
+/// A link title at `i`: in double quotes, single quotes or parentheses,
+/// with its delimiter escaped inside. Where it ends, and the title
+/// without its delimiters.
+pub(crate) fn link_title(s: &str, i: usize) -> Option<(usize, &str)> {
+    let b = s.as_bytes();
+    let close = match *b.get(i)? {
+        b'"' => b'"',
+        b'\'' => b'\'',
+        b'(' => b')',
+        _ => return None,
+    };
+    let mut j = i + 1;
+    loop {
+        match *b.get(j)? {
+            c if c == close => return Some((j + 1, &s[i + 1..j])),
+            b'(' if close == b')' => return None,
+            b'\\' if b.get(j + 1).is_some_and(u8::is_ascii_punctuation) => j += 2,
+            _ => j += 1,
+        }
+    }
+}
+
+/// A label as labels are matched: surrounding whitespace removed, inner
+/// whitespace one space, and case folded (as the reference implementation
+/// does: lowercased, then uppercased, so `ẞ` matches `SS`).
+pub(crate) fn normalize_label(label: &str) -> String {
+    let mut out = String::with_capacity(label.len());
+    for word in label
+        .split([' ', '\t', '\n', '\r'])
+        .filter(|w| !w.is_empty())
+    {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(word);
+    }
+    out.to_lowercase().to_uppercase()
+}
+
+/// `s` with its backslash escapes decoded (a backslash before ASCII
+/// punctuation stands for it).
+pub(crate) fn unescape(s: &str) -> Cow<'_, str> {
+    if !s.contains('\\') {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\'
+            && let Some(&next) = chars.peek()
+            && next.is_ascii_punctuation()
+        {
+            out.push(next);
+            chars.next();
+        } else {
+            out.push(c);
+        }
+    }
+    Cow::Owned(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Bytes taken, and (label, destination, title).
+    type Parts<'a> = (usize, (&'a str, &'a str, Option<&'a str>));
+
+    fn def(s: &str) -> Option<Parts<'_>> {
+        definition(s).map(|(n, d)| (n, (d.label, d.destination, d.title)))
+    }
+
+    #[test]
+    fn definitions() {
+        assert_eq!(
+            def("[foo]: /url \"title\""),
+            Some((19, ("foo", "/url", Some("title"))))
+        );
+        assert_eq!(
+            def("[foo]:\n/url\n'the title'\nnext"),
+            Some((24, ("foo", "/url", Some("the title"))))
+        );
+        assert_eq!(
+            def("[a]: <my url> (t)\n"),
+            Some((18, ("a", "my url", Some("t"))))
+        );
+        assert_eq!(def("[a]: <>"), Some((7, ("a", "", None))));
+        // A title with more after it: the definition without the title,
+        // if the title is on its own line.
+        assert_eq!(def("[a]: /u\n\"t\" x"), Some((8, ("a", "/u", None))));
+        assert_eq!(def("[a]: /u \"t\" x"), None);
+        assert_eq!(def("[a]:"), None);
+        // Quotes may be part of a bare destination.
+        assert_eq!(def("[a]: /u\"t\""), Some((10, ("a", "/u\"t\"", None))));
+        assert_eq!(def("[ ]: /u"), None);
+        assert_eq!(def("[a]: <b\nc>"), None);
+        assert_eq!(def("[a]: /u(x(y)"), None);
+        assert_eq!(def("[a\\]b]: /u"), Some((10, ("a\\]b", "/u", None))));
+    }
+
+    #[test]
+    fn labels_and_escapes() {
+        assert_eq!(normalize_label("  Foo \n\t bar "), "FOO BAR");
+        assert_eq!(normalize_label("ẞ"), normalize_label("SS"));
+        assert_eq!(unescape(r"\*a\b\\"), r"*a\b\");
+        let long = format!("[{}]: /u", "x".repeat(1000));
+        assert!(definition(&long).is_none());
+    }
+}

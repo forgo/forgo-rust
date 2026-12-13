@@ -1,0 +1,836 @@
+//! The block parser: CommonMark's line-by-line algorithm, as the
+//! reference implementation (cmark) arranges it. Each line first continues
+//! the open blocks it can (a block quote's `>`, a list item's indentation,
+//! ...), then opens new ones, then adds what remains to the innermost
+//! block, or lazily to an open paragraph. Blocks it doesn't continue are
+//! closed. No recursion: nesting costs heap, not stack.
+
+use std::collections::HashMap;
+
+use crate::doc::{
+    BlockData, CodeData, DefinitionData, Document, Kind, LAST_LINE_BLANK, Line, ListData, NONE,
+    OPEN,
+};
+use crate::refs;
+use crate::scan::{self, at, is_space_or_tab};
+
+const TAB_STOP: usize = 4;
+const CODE_INDENT: usize = 4;
+
+/// Parse `text` into its blocks.
+pub(crate) fn parse(text: &str) -> Document {
+    let mut p = Parser::new(text);
+    let b = text.as_bytes();
+    let mut i = if text.starts_with('\u{feff}') { 3 } else { 0 };
+    while i < b.len() {
+        let end = b[i..]
+            .iter()
+            .position(|&c| c == b'\n' || c == b'\r')
+            .map_or(b.len(), |n| i + n);
+        p.process_line(i, end);
+        i = match b.get(end) {
+            Some(b'\r') if b.get(end + 1) == Some(&b'\n') => end + 2,
+            Some(_) => end + 1,
+            None => end,
+        };
+    }
+    p.finish()
+}
+
+struct Parser<'s> {
+    src: &'s str,
+    b: &'s [u8],
+    blocks: Vec<BlockData>,
+    lines: Vec<Line>,
+    side: String,
+    definitions: Vec<DefinitionData>,
+    labels: HashMap<String, u32>,
+    /// The line being parsed: a range of the text, and its number.
+    line_start: usize,
+    line_end: usize,
+    line_number: u32,
+    /// Where the previous line ends: blocks closed by this line end there.
+    prev_line_end: usize,
+    /// How far the line is parsed, in bytes and in columns (tabs to the
+    /// next multiple of four).
+    offset: usize,
+    column: usize,
+    first_nonspace: usize,
+    first_nonspace_column: usize,
+    /// Columns from `offset` to `first_nonspace`.
+    indent: usize,
+    /// Nothing but spaces and tabs from `offset`.
+    blank: bool,
+    /// `offset` is at a tab only some of whose columns are taken.
+    partially_consumed_tab: bool,
+    /// This line opened a fenced code block: the rest of it is the info
+    /// string, not code.
+    fence_opened: bool,
+    /// No thematic break starts in this line before here (a scan for one
+    /// failed here): one line of many list markers stays linear.
+    thematic_break_kill: usize,
+    /// The innermost open block.
+    current: u32,
+}
+
+impl<'s> Parser<'s> {
+    fn new(src: &'s str) -> Parser<'s> {
+        Parser {
+            src,
+            b: src.as_bytes(),
+            blocks: vec![BlockData {
+                kind: Kind::Document,
+                parent: NONE,
+                first: NONE,
+                last: NONE,
+                prev: NONE,
+                next: NONE,
+                start: 0,
+                end: NONE,
+                start_line: 1,
+                lines: (0, 0),
+                flags: OPEN,
+            }],
+            lines: Vec::new(),
+            side: String::new(),
+            definitions: Vec::new(),
+            labels: HashMap::new(),
+            line_start: 0,
+            line_end: 0,
+            line_number: 0,
+            prev_line_end: 0,
+            offset: 0,
+            column: 0,
+            first_nonspace: 0,
+            first_nonspace_column: 0,
+            indent: 0,
+            blank: false,
+            partially_consumed_tab: false,
+            fence_opened: false,
+            thematic_break_kill: 0,
+            current: 0,
+        }
+    }
+
+    fn finish(mut self) -> Document {
+        while self.current != 0 {
+            self.current = self.finalize(self.current);
+        }
+        self.blocks[0].end = self.src.len() as u32;
+        self.finalize(0);
+        // Lists and items end with their last block, not the blank lines
+        // after it. Blocks come after the blocks they are in.
+        for id in (1..self.blocks.len()).rev() {
+            let b = &self.blocks[id];
+            if matches!(b.kind, Kind::List(_) | Kind::Item(_)) && b.last != NONE {
+                let end = self.blocks[b.last as usize].end;
+                self.blocks[id].end = end.max(self.blocks[id].start);
+            }
+        }
+        Document {
+            src: self.src.to_string(),
+            blocks: self.blocks,
+            lines: self.lines,
+            side: self.side,
+            definitions: self.definitions,
+            labels: self.labels,
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // The tree
+    // -----------------------------------------------------------------
+
+    fn kind(&self, id: u32) -> Kind {
+        self.blocks[id as usize].kind
+    }
+
+    fn data(&mut self, id: u32) -> &mut BlockData {
+        &mut self.blocks[id as usize]
+    }
+
+    fn set_blank(&mut self, id: u32, blank: bool) {
+        let flags = &mut self.data(id).flags;
+        if blank {
+            *flags |= LAST_LINE_BLANK;
+        } else {
+            *flags &= !LAST_LINE_BLANK;
+        }
+    }
+
+    fn last_line_blank(&self, id: u32) -> bool {
+        self.blocks[id as usize].flags & LAST_LINE_BLANK != 0
+    }
+
+    /// Add a block of `kind` in `parent`, starting at byte `start`;
+    /// closing `parent` and its parents until one can hold it.
+    fn add_child(&mut self, mut parent: u32, kind: Kind, start: usize) -> u32 {
+        while !can_contain(self.kind(parent), kind) {
+            parent = self.finalize(parent);
+        }
+        let id = self.blocks.len() as u32;
+        let prev = self.blocks[parent as usize].last;
+        let n = self.lines.len() as u32;
+        self.blocks.push(BlockData {
+            kind,
+            parent,
+            first: NONE,
+            last: NONE,
+            prev,
+            next: NONE,
+            start: start as u32,
+            end: NONE,
+            start_line: self.line_number,
+            lines: (n, n),
+            flags: OPEN,
+        });
+        if prev == NONE {
+            self.data(parent).first = id;
+        } else {
+            self.data(prev).next = id;
+        }
+        self.data(parent).last = id;
+        id
+    }
+
+    /// Take block `id` out of the tree (a paragraph that held only link
+    /// reference definitions).
+    fn remove(&mut self, id: u32) {
+        let BlockData {
+            parent, prev, next, ..
+        } = self.blocks[id as usize];
+        if prev == NONE {
+            self.data(parent).first = next;
+        } else {
+            self.data(prev).next = next;
+        }
+        if next == NONE {
+            self.data(parent).last = prev;
+        } else {
+            self.data(next).prev = prev;
+        }
+    }
+
+    /// Close block `id`: settle where it ends, and what it holds. Returns
+    /// its parent.
+    fn finalize(&mut self, id: u32) -> u32 {
+        self.data(id).flags &= !OPEN;
+        let b = &self.blocks[id as usize];
+        let (parent, kind, start) = (b.parent, b.kind, b.start);
+        if self.blocks[id as usize].end == NONE {
+            // Where its last line ends: the line before this one (lists
+            // and items are set to their last block's end at the end).
+            let end = match kind {
+                Kind::CodeBlock(code) if !code.fenced => {
+                    let lines = self.trim_blank_lines(id);
+                    if lines.0 < lines.1 {
+                        self.lines[lines.1 as usize - 1].end
+                    } else {
+                        start
+                    }
+                }
+                _ => self.prev_line_end as u32,
+            };
+            self.data(id).end = end.max(start);
+        }
+        match kind {
+            Kind::Paragraph => {
+                if !self.resolve_definitions(id) {
+                    self.remove(id);
+                }
+            }
+            Kind::List(_) => {
+                let tight = self.is_tight(id);
+                let mut item = self.blocks[id as usize].first;
+                while item != NONE {
+                    if let Kind::Item(data) = &mut self.data(item).kind {
+                        data.tight = tight;
+                    }
+                    item = self.blocks[item as usize].next;
+                }
+                if let Kind::List(data) = &mut self.data(id).kind {
+                    data.tight = tight;
+                }
+            }
+            _ => {}
+        }
+        parent
+    }
+
+    /// An indented code block's lines without the blank ones at its end.
+    fn trim_blank_lines(&mut self, id: u32) -> (u32, u32) {
+        let (a, mut b) = self.blocks[id as usize].lines;
+        while b > a {
+            let line = self.lines[b as usize - 1];
+            let text = &self.b[line.start as usize..line.end as usize];
+            if !text.iter().all(|&c| c == b' ' || c == b'\t') {
+                break;
+            }
+            b -= 1;
+        }
+        self.data(id).lines = (a, b);
+        (a, b)
+    }
+
+    /// Whether a list is tight: no item but the last ends with a blank
+    /// line, and no item holds two blocks with a blank line between them.
+    fn is_tight(&self, list: u32) -> bool {
+        let mut item = self.blocks[list as usize].first;
+        while item != NONE {
+            let next_item = self.blocks[item as usize].next;
+            if self.last_line_blank(item) && next_item != NONE {
+                return false;
+            }
+            let mut sub = self.blocks[item as usize].first;
+            while sub != NONE {
+                let next_sub = self.blocks[sub as usize].next;
+                if (next_item != NONE || next_sub != NONE) && self.ends_with_blank_line(sub) {
+                    return false;
+                }
+                sub = next_sub;
+            }
+            item = next_item;
+        }
+        true
+    }
+
+    /// Whether a block ends with a blank line, looking into the last item
+    /// of lists.
+    fn ends_with_blank_line(&self, mut id: u32) -> bool {
+        while id != NONE {
+            if self.last_line_blank(id) {
+                return true;
+            }
+            id = match self.kind(id) {
+                Kind::List(_) | Kind::Item(_) => self.blocks[id as usize].last,
+                _ => NONE,
+            };
+        }
+        false
+    }
+
+    /// Read the link reference definitions at the start of paragraph
+    /// `id`, and take their lines out of it. Whether anything is left.
+    fn resolve_definitions(&mut self, id: u32) -> bool {
+        let (a, b) = self.blocks[id as usize].lines;
+        if a == b {
+            return false;
+        }
+        if self.b[self.lines[a as usize].start as usize] != b'[' {
+            return true;
+        }
+        // The lines joined, and where each starts in the join.
+        let mut text = String::new();
+        let mut starts = Vec::with_capacity((b - a) as usize);
+        for line in &self.lines[a as usize..b as usize] {
+            starts.push(text.len());
+            text.push_str(&self.src[line.start as usize..line.end as usize]);
+            text.push('\n');
+        }
+        let mut pos = 0;
+        while text[pos..].starts_with('[') {
+            let Some((n, raw)) = refs::definition(&text[pos..]) else {
+                break;
+            };
+            self.add_definition(raw);
+            pos += n;
+        }
+        let taken = starts.iter().take_while(|&&s| s < pos).count() as u32;
+        let a = a + taken;
+        self.data(id).lines.0 = a;
+        if a < b {
+            self.data(id).start = self.lines[a as usize].start;
+        }
+        a < b
+    }
+
+    fn add_definition(&mut self, raw: refs::RawDefinition<'_>) {
+        let id = self.definitions.len() as u32;
+        self.labels
+            .entry(refs::normalize_label(raw.label))
+            .or_insert(id);
+        let label = self.push_side(raw.label);
+        let destination = self.push_side(&refs::unescape(raw.destination));
+        let title = raw.title.map(|t| self.push_side(&refs::unescape(t)));
+        self.definitions.push(DefinitionData {
+            label,
+            destination,
+            title,
+        });
+    }
+
+    fn push_side(&mut self, s: &str) -> (u32, u32) {
+        let start = self.side.len() as u32;
+        self.side.push_str(s);
+        (start, self.side.len() as u32)
+    }
+
+    // -----------------------------------------------------------------
+    // The line
+    // -----------------------------------------------------------------
+
+    #[inline]
+    fn peek(&self, i: usize) -> Option<u8> {
+        (i < self.line_end).then(|| self.b[i])
+    }
+
+    /// The line, and `first_nonspace` in it.
+    fn line(&self) -> (&'s [u8], usize) {
+        (
+            &self.b[self.line_start..self.line_end],
+            self.first_nonspace - self.line_start,
+        )
+    }
+
+    /// Move `count` bytes on, or with `columns`, `count` columns (a tab
+    /// may be taken in part).
+    fn advance_offset(&mut self, mut count: usize, columns: bool) {
+        while count > 0 {
+            let Some(c) = self.peek(self.offset) else {
+                break;
+            };
+            if c == b'\t' {
+                let to_tab = TAB_STOP - self.column % TAB_STOP;
+                if columns {
+                    self.partially_consumed_tab = to_tab > count;
+                    let n = count.min(to_tab);
+                    self.column += n;
+                    if !self.partially_consumed_tab {
+                        self.offset += 1;
+                    }
+                    count -= n;
+                } else {
+                    self.partially_consumed_tab = false;
+                    self.column += to_tab;
+                    self.offset += 1;
+                    count -= 1;
+                }
+            } else {
+                self.partially_consumed_tab = false;
+                self.offset += 1;
+                self.column += 1;
+                count -= 1;
+            }
+        }
+    }
+
+    fn find_first_nonspace(&mut self) {
+        let mut to_tab = TAB_STOP - self.column % TAB_STOP;
+        if self.first_nonspace <= self.offset {
+            self.first_nonspace = self.offset;
+            self.first_nonspace_column = self.column;
+            loop {
+                match self.peek(self.first_nonspace) {
+                    Some(b' ') => {
+                        self.first_nonspace += 1;
+                        self.first_nonspace_column += 1;
+                        to_tab -= 1;
+                        if to_tab == 0 {
+                            to_tab = TAB_STOP;
+                        }
+                    }
+                    Some(b'\t') => {
+                        self.first_nonspace += 1;
+                        self.first_nonspace_column += to_tab;
+                        to_tab = TAB_STOP;
+                    }
+                    _ => break,
+                }
+            }
+        }
+        self.indent = self.first_nonspace_column - self.column;
+        self.blank = self.peek(self.first_nonspace).is_none();
+    }
+
+    fn process_line(&mut self, start: usize, end: usize) {
+        self.line_start = start;
+        self.line_end = end;
+        self.line_number += 1;
+        self.offset = start;
+        self.column = 0;
+        self.first_nonspace = start;
+        self.first_nonspace_column = 0;
+        self.indent = 0;
+        self.blank = false;
+        self.partially_consumed_tab = false;
+        self.fence_opened = false;
+        self.thematic_break_kill = start;
+        let mut all_matched = false;
+        if let Some(last_matched) = self.check_open_blocks(&mut all_matched) {
+            let mut container = last_matched;
+            self.open_new_blocks(&mut container, all_matched);
+            self.add_text(container, last_matched);
+        }
+        self.prev_line_end = end;
+    }
+
+    /// Continue the open blocks this line continues: the last one it
+    /// continues; `None` when the line closes a fenced code block (and is
+    /// done with).
+    fn check_open_blocks(&mut self, all_matched: &mut bool) -> Option<u32> {
+        let mut container = 0;
+        *all_matched = false;
+        loop {
+            let last = self.blocks[container as usize].last;
+            if last == NONE || self.blocks[last as usize].flags & OPEN == 0 {
+                *all_matched = true;
+                break;
+            }
+            container = last;
+            self.find_first_nonspace();
+            let matched = match self.kind(container) {
+                Kind::BlockQuote => self.block_quote_prefix(),
+                Kind::Item(data) => self.item_prefix(container, data),
+                Kind::CodeBlock(code) => self.code_prefix(container, code)?,
+                Kind::HtmlBlock(kind) => kind <= 5 || !self.blank,
+                Kind::Paragraph => !self.blank,
+                // A heading or thematic break is one line.
+                Kind::Heading { .. } | Kind::ThematicBreak => false,
+                Kind::Document | Kind::List(_) => true,
+            };
+            if !matched {
+                break;
+            }
+        }
+        if !*all_matched {
+            container = self.blocks[container as usize].parent;
+        }
+        Some(container)
+    }
+
+    fn block_quote_prefix(&mut self) -> bool {
+        if self.indent <= 3 && self.peek(self.first_nonspace) == Some(b'>') {
+            self.advance_offset(self.indent + 1, true);
+            if is_space_or_tab(self.peek(self.offset)) {
+                self.advance_offset(1, true);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn item_prefix(&mut self, id: u32, data: ListData) -> bool {
+        let width = (data.marker_offset + data.padding) as usize;
+        if self.indent >= width {
+            self.advance_offset(width, true);
+            true
+        } else if self.blank && self.blocks[id as usize].first != NONE {
+            // An item whose first line was blank ends at a blank line.
+            self.advance_offset(self.first_nonspace - self.offset, false);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// `None` when this line is the closing fence.
+    fn code_prefix(&mut self, id: u32, code: CodeData) -> Option<bool> {
+        if !code.fenced {
+            return Some(if self.indent >= CODE_INDENT {
+                self.advance_offset(CODE_INDENT, true);
+                true
+            } else if self.blank {
+                self.advance_offset(self.first_nonspace - self.offset, false);
+                true
+            } else {
+                false
+            });
+        }
+        let (line, fns) = self.line();
+        if self.indent <= 3
+            && at(line, fns) == Some(code.fence_char)
+            && let Some(n) = scan::close_code_fence(line, fns, code.fence_char)
+            && n as u32 >= code.fence_len
+        {
+            self.data(id).end = self.line_end as u32;
+            self.current = self.finalize(id);
+            return None;
+        }
+        // Up to the opening fence's indentation goes.
+        let mut i = code.fence_offset;
+        while i > 0 && is_space_or_tab(self.peek(self.offset)) {
+            self.advance_offset(1, true);
+            i -= 1;
+        }
+        Some(true)
+    }
+
+    /// Open the blocks this line starts.
+    fn open_new_blocks(&mut self, container: &mut u32, all_matched: bool) {
+        let mut maybe_lazy = self.kind(self.current) == Kind::Paragraph;
+        loop {
+            let kind = self.kind(*container);
+            if matches!(kind, Kind::CodeBlock(_) | Kind::HtmlBlock(_)) {
+                break;
+            }
+            self.find_first_nonspace();
+            let indented = self.indent >= CODE_INDENT;
+            let (line, fns) = self.line();
+            let start = self.first_nonspace;
+            let paragraph = kind == Kind::Paragraph;
+            if !indented && at(line, fns) == Some(b'>') {
+                self.advance_offset(self.first_nonspace + 1 - self.offset, false);
+                if is_space_or_tab(self.peek(self.offset)) {
+                    self.advance_offset(1, true);
+                }
+                *container = self.add_child(*container, Kind::BlockQuote, start);
+            } else if !indented && let Some((level, len)) = scan::atx_heading_start(line, fns) {
+                self.advance_offset(self.first_nonspace + len - self.offset, false);
+                *container = self.add_child(
+                    *container,
+                    Kind::Heading {
+                        level,
+                        setext: false,
+                    },
+                    start,
+                );
+            } else if !indented && let Some(len) = scan::open_code_fence(line, fns) {
+                let fence_offset = self.indent as u32;
+                self.advance_offset(self.first_nonspace + len - self.offset, false);
+                let info = self.src[self.offset..self.line_end].trim_matches([' ', '\t']);
+                let info = self.push_side(&refs::unescape(info));
+                let code = CodeData {
+                    fenced: true,
+                    fence_char: line[fns],
+                    fence_len: len as u32,
+                    fence_offset,
+                    info,
+                };
+                *container = self.add_child(*container, Kind::CodeBlock(code), start);
+                self.fence_opened = true;
+            } else if !indented
+                && let Some(html) = scan::html_block_start(line, fns, !paragraph && !maybe_lazy)
+            {
+                // The tag is part of the block's text: the offset stays.
+                *container = self.add_child(*container, Kind::HtmlBlock(html), start);
+            } else if !indented
+                && paragraph
+                && let Some(level) = scan::setext_underline(line, fns)
+            {
+                if self.resolve_definitions(*container) {
+                    let end = self.line_end as u32;
+                    let block = self.data(*container);
+                    block.kind = Kind::Heading {
+                        level,
+                        setext: true,
+                    };
+                    block.end = end;
+                    self.advance_offset(self.line_end - self.offset, false);
+                }
+            } else if !indented
+                && !(paragraph && !all_matched)
+                && self.thematic_break_kill <= self.first_nonspace
+                && match scan::thematic_break(line, fns) {
+                    Ok(()) => true,
+                    Err(at) => {
+                        self.thematic_break_kill = self.line_start + at;
+                        false
+                    }
+                }
+            {
+                *container = self.add_child(*container, Kind::ThematicBreak, start);
+                self.advance_offset(self.line_end - self.offset, false);
+            } else if (!indented || matches!(kind, Kind::List(_)))
+                && self.indent < 4
+                && let Some(marker) = scan::list_marker(line, fns, paragraph)
+            {
+                let marker_offset = self.indent as u32;
+                self.advance_offset(self.first_nonspace + marker.len - self.offset, false);
+                let saved = (self.partially_consumed_tab, self.offset, self.column);
+                while self.column - saved.2 <= 5 && is_space_or_tab(self.peek(self.offset)) {
+                    self.advance_offset(1, true);
+                }
+                let spaces = self.column - saved.2;
+                let padding = if !(1..5).contains(&spaces) || self.peek(self.offset).is_none() {
+                    // Code after the marker, or nothing: the content is
+                    // one space past the marker.
+                    (self.partially_consumed_tab, self.offset, self.column) = saved;
+                    if spaces > 0 {
+                        self.advance_offset(1, true);
+                    }
+                    marker.len + 1
+                } else {
+                    marker.len + spaces
+                };
+                let data = ListData {
+                    ordered: marker.ordered,
+                    char: marker.char,
+                    start: marker.start,
+                    padding: padding as u32,
+                    marker_offset,
+                    tight: true,
+                };
+                let continues = matches!(kind, Kind::List(list)
+                    if list.ordered == data.ordered && list.char == data.char);
+                if !continues {
+                    *container = self.add_child(*container, Kind::List(data), start);
+                }
+                *container = self.add_child(*container, Kind::Item(data), start);
+            } else if indented && !maybe_lazy && !self.blank {
+                // Its indentation is its syntax: the block starts there.
+                let start = self.offset;
+                self.advance_offset(CODE_INDENT, true);
+                let code = CodeData {
+                    fenced: false,
+                    fence_char: 0,
+                    fence_len: 0,
+                    fence_offset: 0,
+                    info: (0, 0),
+                };
+                *container = self.add_child(*container, Kind::CodeBlock(code), start);
+            } else {
+                break;
+            }
+            if accepts_lines(self.kind(*container)) {
+                break;
+            }
+            maybe_lazy = false;
+        }
+    }
+
+    /// Add what remains of the line to `container`, or lazily to the open
+    /// paragraph; close the blocks the line didn't continue.
+    fn add_text(&mut self, mut container: u32, last_matched: u32) {
+        self.find_first_nonspace();
+        let kind = self.kind(container);
+        let last = self.blocks[container as usize].last;
+        if self.blank && last != NONE {
+            self.set_blank(last, true);
+        }
+        // Blank lines in fenced code, after a heading or a thematic break,
+        // and after the marker of an empty item don't count.
+        let blank = self.blank
+            && !matches!(
+                kind,
+                Kind::BlockQuote | Kind::Heading { .. } | Kind::ThematicBreak
+            )
+            && !matches!(kind, Kind::CodeBlock(code) if code.fenced)
+            && !(matches!(kind, Kind::Item(_))
+                && self.blocks[container as usize].first == NONE
+                && self.blocks[container as usize].start_line == self.line_number);
+        self.set_blank(container, blank);
+        let mut up = self.blocks[container as usize].parent;
+        while up != NONE {
+            self.set_blank(up, false);
+            up = self.blocks[up as usize].parent;
+        }
+
+        if self.current != last_matched
+            && container == last_matched
+            && !self.blank
+            && self.kind(self.current) == Kind::Paragraph
+        {
+            // A lazy continuation line.
+            let current = self.current;
+            self.push_line(current, self.first_nonspace, 0);
+            return;
+        }
+        while self.current != last_matched {
+            self.current = self.finalize(self.current);
+        }
+        match kind {
+            Kind::CodeBlock(_) => {
+                if !self.fence_opened {
+                    self.add_line(container);
+                }
+            }
+            Kind::HtmlBlock(html) => {
+                self.add_line(container);
+                let (line, fns) = self.line();
+                if html <= 5 && scan::html_block_end(line, fns, html) {
+                    self.data(container).end = self.line_end as u32;
+                    container = self.finalize(container);
+                }
+            }
+            _ if self.blank => {}
+            Kind::Heading { setext: true, .. } => {}
+            Kind::Heading { .. } => {
+                let end = self.heading_end();
+                self.advance_offset(self.first_nonspace - self.offset, false);
+                let start = self.offset.min(end);
+                self.push_line(container, start, 0);
+                if let Some(line) = self.lines.last_mut() {
+                    line.end = end as u32;
+                }
+            }
+            Kind::Paragraph => {
+                self.advance_offset(self.first_nonspace - self.offset, false);
+                self.add_line(container);
+            }
+            _ => {
+                container = self.add_child(container, Kind::Paragraph, self.first_nonspace);
+                self.advance_offset(self.first_nonspace - self.offset, false);
+                self.add_line(container);
+            }
+        }
+        self.current = container;
+    }
+
+    /// Where an ATX heading's text ends: before trailing spaces, and a
+    /// closing run of `#`s with a space before it.
+    fn heading_end(&self) -> usize {
+        let b = self.b;
+        let trim = |mut end: usize| {
+            while end > self.line_start && matches!(b[end - 1], b' ' | b'\t') {
+                end -= 1;
+            }
+            end
+        };
+        let end = trim(self.line_end);
+        let mut n = end;
+        while n > self.line_start && b[n - 1] == b'#' {
+            n -= 1;
+        }
+        if n < end && n > self.line_start && matches!(b[n - 1], b' ' | b'\t') {
+            trim(n)
+        } else {
+            end
+        }
+    }
+
+    /// Add the rest of the line (a tab partly taken giving its spaces).
+    fn add_line(&mut self, id: u32) {
+        let mut spaces = 0;
+        if self.partially_consumed_tab {
+            self.offset += 1;
+            spaces = (TAB_STOP - self.column % TAB_STOP) as u8;
+        }
+        self.push_line(id, self.offset, spaces);
+    }
+
+    fn push_line(&mut self, id: u32, start: usize, spaces: u8) {
+        let n = self.lines.len() as u32;
+        let block = &mut self.blocks[id as usize];
+        if block.lines.0 == block.lines.1 {
+            // Its first line (again, after definitions taken out).
+            block.lines = (n, n);
+            if matches!(block.kind, Kind::Paragraph) {
+                block.start = start as u32;
+            }
+        }
+        block.lines.1 = n + 1;
+        self.lines.push(Line {
+            start: start as u32,
+            end: self.line_end as u32,
+            spaces,
+        });
+    }
+}
+
+/// Whether a block of kind `parent` can hold one of kind `child`.
+fn can_contain(parent: Kind, child: Kind) -> bool {
+    match parent {
+        Kind::Document | Kind::BlockQuote | Kind::Item(_) => !matches!(child, Kind::Item(_)),
+        Kind::List(_) => matches!(child, Kind::Item(_)),
+        _ => false,
+    }
+}
+
+/// Whether a block takes lines of text (rather than blocks).
+fn accepts_lines(kind: Kind) -> bool {
+    matches!(
+        kind,
+        Kind::Paragraph | Kind::Heading { .. } | Kind::CodeBlock(_)
+    )
+}
