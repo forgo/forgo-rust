@@ -21,6 +21,7 @@ pub(crate) fn write(x: f64, out: &mut String) {
 
 /// `x` (finite) as [`write`] writes it, onto `out`: a fixed 32 bytes
 /// pushed, then cut to the text.
+#[cfg(feature = "serde")]
 pub(crate) fn write_bytes(x: f64, out: &mut Vec<u8>) {
     let mut buf = Buf([0; 80]);
     let len = format(x, &mut buf.0);
@@ -52,7 +53,7 @@ fn format(x: f64, buf: &mut [u8; 80]) -> usize {
         let n = d.ilog10() as usize + 1;
         // Where the decimal point goes, counted in digits from the first.
         let point = exponent + n as i32;
-        if abs < 1e-4 || abs >= 1e16 {
+        if !(1e-4..1e16).contains(&abs) {
             // d.ddde-x: the first digit moves over the point.
             digits(d, buf, at + 1 + n);
             buf[at] = buf[at + 1];

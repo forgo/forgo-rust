@@ -28,6 +28,8 @@ jobs:
         run: cargo make fmt-check-project ${{ matrix.project }}
       - name: Run clippy check
         run: cargo make clippy-check-project ${{ matrix.project }}
+      - name: Run clippy check without features
+        run: cargo make clippy-check-project-no-features ${{ matrix.project }}
       - name: Run documentation check
         run: cargo make doc-check-project ${{ matrix.project }}
 

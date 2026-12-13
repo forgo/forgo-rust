@@ -49,6 +49,11 @@ description = "Run clippy on every target (tests and examples too) and feature (
 command = "cargo"
 args = ["clippy", "-p", "${@}", "--all-targets", "--all-features", "--", "-D", "warnings"]
 
+[tasks.clippy-check-project-no-features]
+description = "Run clippy on every target with no features (the build without serde), treating warnings as errors"
+command = "cargo"
+args = ["clippy", "-p", "${@}", "--all-targets", "--no-default-features", "--", "-D", "warnings"]
+
 [tasks.doc-check-project]
 description = "Build a project's documentation, treating warnings (such as broken links) as errors"
 command = "cargo"

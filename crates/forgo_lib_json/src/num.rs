@@ -170,6 +170,7 @@ fn finish(negative: bool, w: u64, q: i64) -> Option<f64> {
 
 /// A JSON number read in one pass: its grammar checked, its length found
 /// and its value read together.
+#[cfg(feature = "serde")]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Read {
     /// A whole number of at most 19 digits: its sign and magnitude.
@@ -184,6 +185,7 @@ pub(crate) enum Read {
 /// The JSON number at the start of `b`, if one starts there: how long
 /// it is, and what it is. One pass, where checking, measuring and reading
 /// it apart would take three.
+#[cfg(feature = "serde")]
 #[inline(never)]
 pub(crate) fn read_number(b: &[u8]) -> Option<(usize, Read)> {
     let negative = b.first() == Some(&b'-');
@@ -367,6 +369,7 @@ mod tests {
     use super::*;
 
     /// `read_number` against checking, measuring and reading apart.
+    #[cfg(feature = "serde")]
     fn agrees(text: &str) {
         for after in ["", ",", "]", "}", " ", "\n", "x"] {
             let with = format!("{text}{after}");
@@ -391,6 +394,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "serde")]
     fn reads_numbers_in_one_pass_as_apart() {
         for text in [
             "0",
