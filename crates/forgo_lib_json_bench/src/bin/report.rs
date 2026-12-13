@@ -210,22 +210,22 @@ const REASONS: &[Reason] = &[
     Reason {
         metric: "Latency, p99 µs",
         input: "",
-        why: "a document is a copy of the text and several arrays allocated on their own (14 allocations for this 1 KB file, against sonic-rs's 5), and sonic-rs parses faster (see Speed)",
+        why: "a document is a copy of the text and several arrays allocated on their own (11 allocations for this 1 KB file, against sonic-rs's 5), and sonic-rs parses faster (see Speed)",
     },
     Reason {
         metric: "Allocations",
         input: "",
-        why: "a document is a copy of the text and separate arrays (values, arrays, items, objects, members, decoded strings) plus the parser's working stacks, each grown by doubling; sonic-rs builds its tree in a few large blocks",
+        why: "a document is a copy of the text and separate arrays (values, arrays, items, objects, members, decoded strings) plus the parser's working stacks, each grown to what the share of the text parsed so far suggests; sonic-rs builds its tree in a few large blocks",
     },
     Reason {
         metric: "Peak heap",
         input: "",
-        why: "the document keeps its own copy of the text (for error positions, editing, and strings that borrow from it), which jiter and the `json` crate don't, and its arrays grow by doubling, leaving room unused; on the generated inputs, whose values are many and short, its compact arena wins",
+        why: "the document keeps its own copy of the text (for error positions, editing, and strings that borrow from it), which jiter and the `json` crate don't; on the generated inputs, whose values are many and short, its compact arena wins",
     },
     Reason {
         metric: "Heap kept by the result",
         input: "",
-        why: "the document keeps its own copy of the text beside its arena, and the arena's arrays keep the room they grew into; the trees of the others hold only their values",
+        why: "the document keeps its own copy of the text beside its arena (for error positions, editing, and writing strings and numbers as written); the trees of the others hold only their values",
     },
     Reason {
         metric: "Threads, separate documents: MB/s in total",
@@ -240,7 +240,7 @@ const REASONS: &[Reason] = &[
     Reason {
         metric: "Typed load (serde), MB/s",
         input: "",
-        why: "simd-json finds the whole document's structure with SIMD first and parses numbers with its own fast parser; forgo_lib_json parses floats with std's correctly rounded parser (canada.json holds 111,126) and number-keyed maps (citm_catalog.json's) from their text",
+        why: "simd-json finds the whole document's structure with SIMD first; forgo_lib_json reads the text in one pass in safe Rust, eight bytes at a time, each number checked and read together (canada.json holds 111,126 floats)",
     },
     Reason {
         metric: "Typed load, peak heap",
@@ -250,12 +250,12 @@ const REASONS: &[Reason] = &[
     Reason {
         metric: "Write typed values (serde), MB/s",
         input: "",
-        why: "floats are written with std's shortest round-trip formatting, 1.6 to 3.7 times slower per float than the Ryu algorithm serde_json and sonic-rs use (canada.json is all floats), and sonic-rs escapes strings with SIMD",
+        why: "serde_json and sonic-rs write numbers (itoa, Ryu) straight into bytes with `unsafe`, unchecked, and sonic-rs escapes strings with SIMD; forgo_lib_json is safe Rust, so what it gathers as bytes goes into its `String` through a UTF-8 check, once at the end where all of it is ASCII, piece by piece where strings aren't",
     },
     Reason {
         metric: "Write a parsed tree, MB/s",
         input: "",
-        why: "writing walks the document's arena through views and escapes strings eight bytes at a time; sonic-rs writes its tree with SIMD. On canada.json, forgo_lib_json writes each number as its text, with no formatting",
+        why: "sonic-rs writes its tree with SIMD; forgo_lib_json copies each string and number as written in the text (re-escaping only strings that had escapes), one `String` push at a time, in safe Rust",
     },
 ];
 
