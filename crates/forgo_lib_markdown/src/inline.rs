@@ -27,7 +27,7 @@ pub(crate) struct Inlines<'d> {
     pub(crate) links: &'d mut Vec<LinkData>,
     pub(crate) side: &'d mut String,
     pub(crate) definitions: &'d [DefinitionData],
-    pub(crate) labels: &'d HashMap<String, u32>,
+    pub(crate) labels: &'d refs::Labels,
     /// Footnote definitions by normalized label (blocks).
     pub(crate) footnotes: &'d HashMap<String, u32>,
     pub(crate) options: ParseOptions,
@@ -175,7 +175,7 @@ struct Parser<'d> {
     links: &'d mut Vec<LinkData>,
     side: &'d mut String,
     definitions: &'d [DefinitionData],
-    labels: &'d HashMap<String, u32>,
+    labels: &'d refs::Labels,
     delims: Vec<Delim>,
     last_delim: u32,
     brackets: Vec<Bracket>,
@@ -1263,7 +1263,7 @@ impl Parser<'_> {
             None => return None,
         };
         refs::normalize_label_into(&self.content[a..b], &mut self.scratch);
-        let def = *self.labels.get(self.scratch.as_str())?;
+        let def = self.labels.get(self.scratch.as_str(), self.side)?;
         let d = &self.definitions[def as usize];
         let destination = Text::side(d.destination.0, d.destination.1);
         let title = d.title.map_or(Text::default(), |(a, b)| Text::side(a, b));

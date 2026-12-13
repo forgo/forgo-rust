@@ -111,7 +111,7 @@ struct Parser<'s> {
     lines: Vec<Line>,
     side: String,
     definitions: Vec<DefinitionData>,
-    labels: HashMap<String, u32>,
+    labels: refs::Labels,
     /// The line being parsed: a range of the text, and its number.
     line_start: usize,
     line_end: usize,
@@ -178,7 +178,7 @@ impl<'s> Parser<'s> {
             lines: Vec::with_capacity(src.len() / 96 + 8),
             side: String::with_capacity(src.len() / 64 + 16),
             definitions: Vec::new(),
-            labels: HashMap::new(),
+            labels: refs::Labels::default(),
             line_start: 0,
             line_end: 0,
             line_number: 0,
@@ -495,8 +495,9 @@ impl<'s> Parser<'s> {
         let id = self.definitions.len() as u32;
         let mut key = std::mem::take(&mut self.key);
         refs::normalize_label_into(raw.label, &mut key);
-        if !self.labels.contains_key(key.as_str()) {
-            self.labels.insert(key.clone(), id);
+        if self.labels.get(&key, &self.side).is_none() {
+            let range = self.push_side(&key);
+            self.labels.insert(range, id, &self.side);
         }
         self.key = key;
         let label = self.push_side(raw.label);
