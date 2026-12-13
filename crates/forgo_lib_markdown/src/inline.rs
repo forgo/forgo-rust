@@ -13,6 +13,7 @@ use crate::doc::{
 };
 use crate::escape;
 use crate::refs;
+use crate::room::{room, room_text};
 
 /// Code spans opened by longer runs of backticks are text.
 const MAX_BACKTICKS: usize = 1000;
@@ -67,10 +68,15 @@ impl Inlines<'_> {
             last_delim: NONE,
             brackets: Vec::new(),
             links_made: 0,
-            backticks: vec![0; MAX_BACKTICKS + 1],
+            backticks: Vec::new(),
             backticks_scanned: false,
             no_close: [false; 4],
             no_quote: [usize::MAX; 2],
+            todo: Vec::new(),
+            texts: Vec::new(),
+            scratch: String::new(),
+            last_line: std::cell::Cell::new(0),
+            progress: 0,
         };
         for id in 0..self.blocks.len() {
             let block = &self.blocks[id];
@@ -97,6 +103,7 @@ impl Inlines<'_> {
             std::mem::swap(&mut parser.content, &mut content);
             std::mem::swap(&mut parser.map, &mut map);
             let (start, end) = (block.start, block.end);
+            parser.progress = start as usize;
             self.blocks[id].inline_root = if parser.content.is_empty() {
                 NONE
             } else {
@@ -175,7 +182,7 @@ struct Parser<'d> {
     /// Links made so far (see [`Bracket::links`]).
     links_made: u32,
     /// Where the last run of each length of backticks starts (once the
-    /// text has been scanned to its end for one).
+    /// text has been scanned to its end for one; made at the first scan).
     backticks: Vec<u32>,
     backticks_scanned: bool,
     /// No `-->`, `?>`, `]]>` or `>` closes a comment, processing
@@ -183,6 +190,15 @@ struct Parser<'d> {
     no_close: [bool; 4],
     /// No `"` or `'` after these positions.
     no_quote: [usize; 2],
+    /// Working space, kept between blocks: nodes to visit, text nodes,
+    /// and text being put together.
+    todo: Vec<u32>,
+    texts: Vec<u32>,
+    scratch: String,
+    /// The line [`Parser::line_of`] found last.
+    last_line: std::cell::Cell<usize>,
+    /// Where the block being parsed starts: how far through the text.
+    progress: usize,
 }
 
 /// Which `no_close` flag.
@@ -203,7 +219,7 @@ impl Parser<'_> {
         self.no_close = [false; 4];
         self.no_quote = [usize::MAX; 2];
         let root = self.inlines.len() as u32;
-        self.inlines.push(InlineData {
+        self.push_inline(InlineData {
             kind: IKind::Root,
             parent: NONE,
             first: NONE,
@@ -236,10 +252,30 @@ impl Parser<'_> {
     // Positions and nodes
     // -----------------------------------------------------------------
 
+    /// The line of the content that position `pos` is on: most often
+    /// the only one, or the one asked about last.
+    #[inline]
+    fn line_of(&self, pos: usize) -> usize {
+        let map = &self.map;
+        if map.len() == 1 {
+            return 0;
+        }
+        let last = self.last_line.get();
+        let on = |i: usize| {
+            map[i].0 as usize <= pos && map.get(i + 1).is_none_or(|&(c, _)| pos < c as usize)
+        };
+        if last < map.len() && on(last) {
+            return last;
+        }
+        let line = map.partition_point(|&(c, _)| c as usize <= pos) - 1;
+        self.last_line.set(line);
+        line
+    }
+
     /// Where content position `pos` is in the text.
+    #[inline]
     fn source(&self, pos: usize) -> u32 {
-        let line = self.map.partition_point(|&(c, _)| c as usize <= pos) - 1;
-        let (c, s) = self.map[line];
+        let (c, s) = self.map[self.line_of(pos)];
         s + (pos as u32 - c)
     }
 
@@ -248,13 +284,14 @@ impl Parser<'_> {
     fn text(&mut self, a: usize, b: usize) -> Text {
         let line_end = self
             .map
-            .get(self.map.partition_point(|&(c, _)| c as usize <= a))
+            .get(self.line_of(a) + 1)
             .map_or(self.content.len(), |&(c, _)| c as usize - 1);
         if b <= line_end {
             let s = self.source(a);
             Text::source(s, s + (b - a) as u32)
         } else {
             let start = self.side.len() as u32;
+            room_text(self.side, b - a, (self.progress, self.src.len()));
             self.side.push_str(&self.content[a..b]);
             Text::side(start, self.side.len() as u32)
         }
@@ -262,6 +299,7 @@ impl Parser<'_> {
 
     fn side_text(&mut self, s: &str) -> Text {
         let start = self.side.len() as u32;
+        room_text(self.side, s.len(), (self.progress, self.src.len()));
         self.side.push_str(s);
         Text::side(start, self.side.len() as u32)
     }
@@ -270,7 +308,7 @@ impl Parser<'_> {
     fn node(&mut self, kind: IKind, a: usize, b: usize) -> u32 {
         let (start, end) = (self.source(a), self.source(b));
         let id = self.inlines.len() as u32;
-        self.inlines.push(InlineData {
+        self.push_inline(InlineData {
             kind,
             parent: NONE,
             first: NONE,
@@ -281,6 +319,16 @@ impl Parser<'_> {
             end: end.max(start),
         });
         id
+    }
+
+    fn push_inline(&mut self, data: InlineData) {
+        room(self.inlines, 1, (self.progress, self.src.len()));
+        self.inlines.push(data);
+    }
+
+    fn push_link(&mut self, data: LinkData) {
+        room(self.links, 1, (self.progress, self.src.len()));
+        self.links.push(data);
     }
 
     fn data(&mut self, id: u32) -> &mut InlineData {
@@ -373,10 +421,7 @@ impl Parser<'_> {
             b'~' if self.options.strikethrough => self.delim(parent, c),
             b'w' if self.options.autolinks && self.brackets.is_empty() && self.www(parent) => {}
             b':' if self.options.autolinks && self.brackets.is_empty() && self.url(parent) => {}
-            b'~' | b'w' | b':' => {
-                self.pos += 1;
-                self.push_text(parent, self.pos - 1, self.pos);
-            }
+            b'~' | b'w' | b':' => self.plain(parent),
             b'[' => {
                 self.pos += 1;
                 let node = self.push_text(parent, self.pos - 1, self.pos);
@@ -392,27 +437,48 @@ impl Parser<'_> {
                 self.push_bracket(node, true);
             }
             b']' => self.close_bracket(parent),
-            _ => {
-                let start = self.pos;
-                let (end, text_end) = {
-                    let b = self.b();
-                    let mut end = start + 1;
-                    while end < b.len() && !self.special[usize::from(b[end])] {
-                        end += 1;
-                    }
-                    // Spaces before a line ending end nothing.
-                    let mut text_end = end;
-                    if b.get(end) == Some(&b'\n') {
-                        while text_end > start && matches!(b[text_end - 1], b' ' | b'\t') {
-                            text_end -= 1;
+            _ => self.plain(parent),
+        }
+    }
+
+    /// Text from `pos` (at least its first byte) to the next byte that may
+    /// start something else.
+    fn plain(&mut self, parent: u32) {
+        let start = self.pos;
+        let (end, text_end) = {
+            let b = self.b();
+            let mut end = start + 1;
+            if self.options.autolinks {
+                while end < b.len() {
+                    let c = b[end];
+                    if self.special[usize::from(c)] {
+                        // An autolink's `w` or `:` only where one could
+                        // start (see `www` and `url`); else it's text.
+                        match c {
+                            b'w' if !(is_www_boundary(b[end - 1])
+                                && b[end..].starts_with(b"www.")) => {}
+                            b':' if !b[end + 1..].starts_with(b"//") => {}
+                            _ => break,
                         }
                     }
-                    (end, text_end)
-                };
-                self.pos = end;
-                self.push_text(parent, start, text_end);
+                    end += 1;
+                }
+            } else {
+                while end < b.len() && !self.special[usize::from(b[end])] {
+                    end += 1;
+                }
             }
-        }
+            // Spaces before a line ending end nothing.
+            let mut text_end = end;
+            if b.get(end) == Some(&b'\n') {
+                while text_end > start && matches!(b[text_end - 1], b' ' | b'\t') {
+                    text_end -= 1;
+                }
+            }
+            (end, text_end)
+        };
+        self.pos = end;
+        self.push_text(parent, start, text_end);
     }
 
     fn newline(&mut self, parent: u32) {
@@ -462,9 +528,10 @@ impl Parser<'_> {
         match escape::entity(&self.content[start..]) {
             Some((len, decoded)) => {
                 self.pos += len;
-                let mut s = String::new();
-                decoded.push_to(&mut s);
-                let text = self.side_text(&s);
+                let at = self.side.len() as u32;
+                room_text(self.side, 8, (self.progress, self.src.len()));
+                decoded.push_to(self.side);
+                let text = Text::side(at, self.side.len() as u32);
                 let id = self.node(IKind::Text(text), start, start + len);
                 self.append(parent, id);
             }
@@ -486,18 +553,28 @@ impl Parser<'_> {
         };
         // Line endings are spaces; one space at each end goes, unless the
         // code is all spaces.
-        let mut code = self.content[start + n..end - n].replace('\n', " ");
-        if code.len() >= 2
-            && code.starts_with(' ')
-            && code.ends_with(' ')
-            && code.bytes().any(|c| c != b' ')
+        let (mut a, mut b) = (start + n, end - n);
+        let raw = &self.b()[a..b];
+        let space = |c: &u8| matches!(c, b' ' | b'\n');
+        if raw.len() >= 2 && space(&raw[0]) && space(&raw[raw.len() - 1]) && !raw.iter().all(space)
         {
-            code = code[1..code.len() - 1].to_string();
+            a += 1;
+            b -= 1;
         }
-        if self.cell {
-            code = code.replace("\\|", "|");
-        }
-        let text = self.side_text(&code);
+        let code = &self.content[a..b];
+        let text = if !code.contains('\n') && !(self.cell && code.contains("\\|")) {
+            self.text(a, b)
+        } else {
+            room_text(self.side, code.len(), (self.progress, self.src.len()));
+            let at = self.side.len() as u32;
+            let code = code.replace('\n', " ");
+            if self.cell {
+                self.side.push_str(&code.replace("\\|", "|"));
+            } else {
+                self.side.push_str(&code);
+            }
+            Text::side(at, self.side.len() as u32)
+        };
         let id = self.node(IKind::Code(text), start, end);
         self.append(parent, id);
         self.pos = end;
@@ -511,6 +588,9 @@ impl Parser<'_> {
         if self.backticks_scanned && (self.backticks[n] as usize) < self.pos {
             // The text was scanned to its end: no run of `n` after here.
             return None;
+        }
+        if self.backticks.is_empty() {
+            self.backticks = vec![0; MAX_BACKTICKS + 1];
         }
         let b = self.content.as_bytes();
         let mut i = self.pos;
@@ -563,7 +643,7 @@ impl Parser<'_> {
             _ => self.cell_text(address.start, address.end),
         };
         let link = self.links.len() as u32;
-        self.links.push(LinkData {
+        self.push_link(LinkData {
             destination,
             title: Text::default(),
             kind,
@@ -750,7 +830,7 @@ impl Parser<'_> {
             return;
         };
         let link = self.links.len() as u32;
-        self.links.push(LinkData {
+        self.push_link(LinkData {
             destination,
             title,
             kind,
@@ -838,10 +918,7 @@ impl Parser<'_> {
     fn www(&mut self, parent: u32) -> bool {
         let start = self.pos;
         let b = self.content.as_bytes();
-        let before_ok = start == 0 || {
-            let c = b[start - 1];
-            b"*_~(".contains(&c) || is_space(c)
-        };
+        let before_ok = start == 0 || is_www_boundary(b[start - 1]);
         if !before_ok || !b[start..].starts_with(b"www.") {
             return false;
         }
@@ -857,8 +934,11 @@ impl Parser<'_> {
         if end == 0 {
             return false;
         }
-        let address = self.content[start..start + end].to_string();
-        let destination = self.side_text(&format!("http://{address}"));
+        let at = self.side.len() as u32;
+        room_text(self.side, 7 + end, (self.progress, self.src.len()));
+        self.side.push_str("http://");
+        self.side.push_str(&self.content[start..start + end]);
+        let destination = Text::side(at, self.side.len() as u32);
         self.make_autolink(parent, destination, start, start + end);
         true
     }
@@ -921,7 +1001,7 @@ impl Parser<'_> {
     /// A link to `destination` whose text is content `a..b`; moves past it.
     fn make_autolink(&mut self, parent: u32, destination: Text, a: usize, b: usize) {
         let link = self.links.len() as u32;
-        self.links.push(LinkData {
+        self.push_link(LinkData {
             destination,
             title: Text::default(),
             kind: LinkKind::Autolink,
@@ -937,8 +1017,11 @@ impl Parser<'_> {
     /// Email addresses in text outside links, made links (as cmark-gfm's
     /// autolink `postprocess`).
     fn email_autolinks(&mut self, root: u32) {
-        let mut texts = Vec::new();
-        let mut todo = vec![root];
+        let mut texts = std::mem::take(&mut self.texts);
+        let mut todo = std::mem::take(&mut self.todo);
+        texts.clear();
+        todo.clear();
+        todo.push(root);
         while let Some(parent) = todo.pop() {
             let mut id = self.inlines[parent as usize].first;
             while id != NONE {
@@ -951,9 +1034,11 @@ impl Parser<'_> {
                 id = self.inlines[id as usize].next;
             }
         }
-        for id in texts {
+        for &id in &texts {
             self.emails_in(id);
         }
+        self.texts = texts;
+        self.todo = todo;
     }
 
     fn text_str(&self, t: Text) -> String {
@@ -973,10 +1058,17 @@ impl Parser<'_> {
         let IKind::Text(t) = self.inlines[node as usize].kind else {
             return;
         };
-        let s = self.text_str(t);
-        if !s.contains('@') {
+        // Most text has no `@`: look before copying.
+        let range = t.start as usize..(t.start + t.len()) as usize;
+        let piece = if t.is_side() {
+            &self.side[range]
+        } else {
+            &self.src[range]
+        };
+        if !piece.contains('@') {
             return;
         }
+        let s = self.text_str(t);
         let data = s.as_bytes();
         let span_start = self.inlines[node as usize].start;
         let mut current = node;
@@ -1065,7 +1157,7 @@ impl Parser<'_> {
                     self.side_text(address)
                 };
                 let link = self.links.len() as u32;
-                self.links.push(LinkData {
+                self.push_link(LinkData {
                     destination,
                     title: Text::default(),
                     kind: LinkKind::Email,
@@ -1080,7 +1172,7 @@ impl Parser<'_> {
                 };
                 let span = |n: usize| span_start + n as u32;
                 let link_id = self.inlines.len() as u32;
-                self.inlines.push(InlineData {
+                self.push_inline(InlineData {
                     kind: IKind::Link(link),
                     parent: NONE,
                     first: NONE,
@@ -1092,7 +1184,7 @@ impl Parser<'_> {
                 });
                 self.insert_after(current, link_id);
                 let text_id = self.inlines.len() as u32;
-                self.inlines.push(InlineData {
+                self.push_inline(InlineData {
                     kind: IKind::Text(sub(a, b)),
                     parent: NONE,
                     first: NONE,
@@ -1104,7 +1196,7 @@ impl Parser<'_> {
                 });
                 self.append(link_id, text_id);
                 let post = self.inlines.len() as u32;
-                self.inlines.push(InlineData {
+                self.push_inline(InlineData {
                     kind: IKind::Text(sub(b, start + remaining)),
                     parent: NONE,
                     first: NONE,
@@ -1150,20 +1242,25 @@ impl Parser<'_> {
             (None, LinkKind::Collapsed)
         } else if let Some((end, label)) = refs::link_label(&self.content, initial) {
             self.pos = end;
-            (Some(label.to_string()), LinkKind::Reference)
+            let a = label.as_ptr() as usize - self.content.as_ptr() as usize;
+            (Some((a, a + label.len())), LinkKind::Reference)
         } else {
             (None, LinkKind::Shortcut)
         };
-        let label = match label {
+        if self.labels.is_empty() {
+            return None;
+        }
+        let (a, b) = match label {
             Some(label) => label,
             // The link text is the label, unless it holds a bracket (or is
             // too long to be one).
             None if !opener.bracket_after && initial - 1 - opener.position <= 999 => {
-                self.content[opener.position..initial - 1].to_string()
+                (opener.position, initial - 1)
             }
             None => return None,
         };
-        let def = *self.labels.get(&refs::normalize_label(&label))?;
+        refs::normalize_label_into(&self.content[a..b], &mut self.scratch);
+        let def = *self.labels.get(self.scratch.as_str())?;
         let d = &self.definitions[def as usize];
         let destination = Text::side(d.destination.0, d.destination.1);
         let title = d.title.map_or(Text::default(), |(a, b)| Text::side(a, b));
@@ -1175,7 +1272,7 @@ impl Parser<'_> {
         let (b, no_quote) = (self.content.as_bytes(), &mut self.no_quote);
         let d = whitespace(b, i);
         let (dest_end, raw_dest) = if b.get(d) == Some(&b')') {
-            (d, "")
+            (d, &self.content[d..d])
         } else {
             let (end, raw) = refs::link_destination(&self.content, d)?;
             (end, raw)
@@ -1203,14 +1300,16 @@ impl Parser<'_> {
         if b.get(close) != Some(&b')') {
             return None;
         }
-        let destination = escape::unescape(raw_dest).into_owned();
-        let title = raw_title.map(|t| escape::unescape(t).into_owned());
-        self.pos = close + 1;
-        let destination = self.side_text(&destination);
-        let title = match title {
-            Some(t) => self.side_text(&t),
-            None => Text::default(),
+        let base = self.content.as_ptr() as usize;
+        let range = |s: &str| {
+            let a = s.as_ptr() as usize - base;
+            (a, a + s.len())
         };
+        let dest = range(raw_dest);
+        let title = raw_title.map(range);
+        self.pos = close + 1;
+        let destination = self.unescaped(dest);
+        let title = title.map_or(Text::default(), |t| self.unescaped(t));
         Some((destination, title, LinkKind::Inline))
     }
 
@@ -1333,7 +1432,7 @@ impl Parser<'_> {
             IKind::Strong
         };
         let id = self.inlines.len() as u32;
-        self.inlines.push(InlineData {
+        self.push_inline(InlineData {
             kind,
             parent: NONE,
             first: NONE,
@@ -1374,7 +1473,7 @@ impl Parser<'_> {
                 self.inlines[c_node as usize].end,
             );
             let id = self.inlines.len() as u32;
-            self.inlines.push(InlineData {
+            self.push_inline(InlineData {
                 kind: IKind::Strikethrough,
                 parent: NONE,
                 first: NONE,
@@ -1403,7 +1502,9 @@ impl Parser<'_> {
     /// document's text when they are next to each other there, else
     /// copied once (text either side of an escape, say).
     fn merge_text(&mut self, root: u32) {
-        let mut todo = vec![root];
+        let mut todo = std::mem::take(&mut self.todo);
+        todo.clear();
+        todo.push(root);
         while let Some(parent) = todo.pop() {
             let mut id = self.inlines[parent as usize].first;
             while id != NONE {
@@ -1434,15 +1535,29 @@ impl Parser<'_> {
                     let text = if contiguous {
                         Text::join(first, prev)
                     } else {
-                        let mut joined = String::new();
+                        // Gathered aside first: pieces may be in `side`.
+                        self.scratch.clear();
                         let mut n = id;
                         while n != after {
                             if let IKind::Text(t) = self.inlines[n as usize].kind {
-                                joined.push_str(&self.text_str(t));
+                                let range = t.start as usize..(t.start + t.len()) as usize;
+                                let piece = if t.is_side() {
+                                    &self.side[range]
+                                } else {
+                                    &self.src[range]
+                                };
+                                self.scratch.push_str(piece);
                             }
                             n = self.inlines[n as usize].next;
                         }
-                        self.side_text(&joined)
+                        let at = self.side.len() as u32;
+                        room_text(
+                            self.side,
+                            self.scratch.len(),
+                            (self.progress, self.src.len()),
+                        );
+                        self.side.push_str(&self.scratch);
+                        Text::side(at, self.side.len() as u32)
                     };
                     let end = self.inlines[last as usize].end;
                     let mut n = self.inlines[id as usize].next;
@@ -1458,7 +1573,27 @@ impl Parser<'_> {
                 id = after;
             }
         }
+        self.todo = todo;
     }
+
+    /// Content `a..b` with its escapes and character references decoded:
+    /// a range of the document's text when there are none (and it's on one
+    /// line), else decoded into `side`.
+    fn unescaped(&mut self, (a, b): (usize, usize)) -> Text {
+        let raw = &self.content[a..b];
+        if !raw.contains(['\\', '&']) {
+            return self.text(a, b);
+        }
+        let at = self.side.len() as u32;
+        room_text(self.side, raw.len(), (self.progress, self.src.len()));
+        self.side.push_str(&escape::unescape(raw));
+        Text::side(at, self.side.len() as u32)
+    }
+}
+
+/// Whether `www.` may start an autolink after byte `c`.
+fn is_www_boundary(c: u8) -> bool {
+    b"*_~(".contains(&c) || is_space(c)
 }
 
 /// The next `q` (`"` or `'`) in `b` from `from`, remembering in

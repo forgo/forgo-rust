@@ -408,6 +408,13 @@ pub(crate) fn html_block_end(line: &[u8], i: usize, kind: u8) -> bool {
 /// range in the line, trimmed. `None` if no cell. (As cmark-gfm's
 /// `row_from_string` reads one line.)
 pub(crate) fn table_row(line: &[u8], i: usize) -> Option<Vec<(usize, usize)>> {
+    let mut cells = Vec::new();
+    table_row_into(line, i, &mut cells).then_some(cells)
+}
+
+/// [`table_row`] into `cells` (cleared first): whether it is one.
+pub(crate) fn table_row_into(line: &[u8], i: usize, cells: &mut Vec<(usize, usize)>) -> bool {
+    cells.clear();
     // A pipe and the spaces after it.
     let cell_end = |at: usize| -> usize {
         if line.get(at) == Some(&b'|') {
@@ -430,7 +437,6 @@ pub(crate) fn table_row(line: &[u8], i: usize) -> Option<Vec<(usize, usize)>> {
         }
         j - at
     };
-    let mut cells = Vec::new();
     let mut offset = i + cell_end(i);
     let mut more = true;
     while offset < line.len() && more {
@@ -455,12 +461,21 @@ pub(crate) fn table_row(line: &[u8], i: usize) -> Option<Vec<(usize, usize)>> {
             more = false;
         }
     }
-    (offset == line.len() && !cells.is_empty()).then_some(cells)
+    offset == line.len() && !cells.is_empty()
 }
 
 /// A table's delimiter row from `i`: each cell's alignment (0 none, 1
 /// left, 2 center, 3 right), if every cell is `:?-+:?`.
 pub(crate) fn table_delimiter_row(line: &[u8], i: usize) -> Option<Vec<u8>> {
+    // Most lines have other characters: no need to look for cells.
+    let rest = &line[i.min(line.len())..];
+    if !rest.contains(&b'-')
+        || !rest
+            .iter()
+            .all(|c| matches!(c, b'|' | b'-' | b':' | b' ' | b'\t'))
+    {
+        return None;
+    }
     let cells = table_row(line, i)?;
     cells
         .iter()

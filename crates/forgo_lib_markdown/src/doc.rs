@@ -489,7 +489,7 @@ impl Document {
     /// `lines` as one slice of the text, when they are written that way:
     /// each (with no spaces from a tab before it) followed by `\n` and the
     /// next; and, for `literal` text, the last by `\n` too.
-    fn contiguous(&self, lines: &[Line], literal: bool) -> Option<&str> {
+    pub(crate) fn contiguous(&self, lines: &[Line], literal: bool) -> Option<&str> {
         let (first, last) = (lines.first()?, lines.last()?);
         let b = self.src.as_bytes();
         let joined = lines.windows(2).all(|w| {

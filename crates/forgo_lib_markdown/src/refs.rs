@@ -172,6 +172,14 @@ pub(crate) fn link_title(s: &str, i: usize) -> Option<(usize, &str)> {
 /// does: lowercased, then uppercased, so `ẞ` matches `SS`).
 pub(crate) fn normalize_label(label: &str) -> String {
     let mut out = String::with_capacity(label.len());
+    normalize_label_into(label, &mut out);
+    out
+}
+
+/// [`normalize_label`] into `out` (cleared first): without allocating when
+/// the label is ASCII and `out` has room.
+pub(crate) fn normalize_label_into(label: &str, out: &mut String) {
+    out.clear();
     for word in label
         .split([' ', '\t', '\n', '\r'])
         .filter(|w| !w.is_empty())
@@ -181,7 +189,11 @@ pub(crate) fn normalize_label(label: &str) -> String {
         }
         out.push_str(word);
     }
-    out.to_lowercase().to_uppercase()
+    if out.is_ascii() {
+        out.make_ascii_uppercase();
+    } else {
+        *out = out.to_lowercase().to_uppercase();
+    }
 }
 
 #[cfg(test)]

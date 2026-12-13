@@ -15,7 +15,9 @@ use crate::doc::{
 use crate::escape;
 use crate::front_matter;
 use crate::refs;
+use crate::room::{room, room_text};
 use crate::scan::{self, at, is_space_or_tab};
+use crate::swar;
 
 const TAB_STOP: usize = 4;
 const CODE_INDENT: usize = 4;
@@ -32,10 +34,7 @@ pub(crate) fn parse(text: &str, options: &ParseOptions) -> Document {
         i = found.next;
     }
     while i < b.len() {
-        let end = b[i..]
-            .iter()
-            .position(|&c| c == b'\n' || c == b'\r')
-            .map_or(b.len(), |n| i + n);
+        let end = line_end(b, i);
         p.process_line(i, end);
         i = match b.get(end) {
             Some(b'\r') if b.get(end + 1) == Some(&b'\n') => end + 2,
@@ -44,6 +43,36 @@ pub(crate) fn parse(text: &str, options: &ParseOptions) -> Document {
         };
     }
     p.finish()
+}
+
+/// Bytes that may start a block (after up to three spaces): a block
+/// quote, heading, fence, HTML block, setext underline, thematic break,
+/// list marker, table delimiter row or footnote definition.
+const BLOCK_START: [bool; 256] = {
+    let mut t = [false; 256];
+    let starts = b">#`~<=-_*+|:[0123456789";
+    let mut i = 0;
+    while i < starts.len() {
+        t[starts[i] as usize] = true;
+        i += 1;
+    }
+    t
+};
+
+/// Where the line at `i` ends: its `\n` or `\r`, or the end of `b`.
+/// Eight bytes at a time.
+fn line_end(b: &[u8], mut i: usize) -> usize {
+    while let Some(x) = swar::word(b, i) {
+        let m = swar::eq(x, b'\n') | swar::eq(x, b'\r');
+        if m != 0 {
+            return i + swar::first(m);
+        }
+        i += 8;
+    }
+    b[i..]
+        .iter()
+        .position(|&c| c == b'\n' || c == b'\r')
+        .map_or(b.len(), |n| i + n)
 }
 
 struct Parser<'s> {
@@ -83,6 +112,13 @@ struct Parser<'s> {
     thematic_break_kill: usize,
     /// The innermost open block.
     current: u32,
+    /// Working space: a paragraph's lines joined, where each starts, and a
+    /// normalized label.
+    scratch: String,
+    starts: Vec<usize>,
+    key: String,
+    /// A table row's cells.
+    cells: Vec<(usize, usize)>,
 }
 
 impl<'s> Parser<'s> {
@@ -124,6 +160,10 @@ impl<'s> Parser<'s> {
             fence_opened: false,
             thematic_break_kill: 0,
             current: 0,
+            scratch: String::new(),
+            starts: Vec::new(),
+            key: String::new(),
+            cells: Vec::new(),
         }
     }
 
@@ -216,6 +256,7 @@ impl<'s> Parser<'s> {
         let id = self.blocks.len() as u32;
         let prev = self.blocks[parent as usize].last;
         let n = self.lines.len() as u32;
+        room(&mut self.blocks, 1, (self.line_start, self.b.len()));
         self.blocks.push(BlockData {
             kind,
             parent,
@@ -379,13 +420,23 @@ impl<'s> Parser<'s> {
         if a == b {
             return false;
         }
-        if self.b[self.lines[a as usize].start as usize] != b'[' {
+        let lines = &self.lines[a as usize..b as usize];
+        // A definition's label ends `]:`, on one line.
+        if self.b[lines[0].start as usize] != b'['
+            || !lines.iter().any(|l| {
+                self.b[l.start as usize..l.end as usize]
+                    .windows(2)
+                    .any(|w| w == b"]:")
+            })
+        {
             return true;
         }
         // The lines joined, and where each starts in the join.
-        let mut text = String::new();
-        let mut starts = Vec::with_capacity((b - a) as usize);
-        for line in &self.lines[a as usize..b as usize] {
+        let mut text = std::mem::take(&mut self.scratch);
+        let mut starts = std::mem::take(&mut self.starts);
+        text.clear();
+        starts.clear();
+        for line in lines {
             starts.push(text.len());
             text.push_str(&self.src[line.start as usize..line.end as usize]);
             text.push('\n');
@@ -399,6 +450,8 @@ impl<'s> Parser<'s> {
             pos += n;
         }
         let taken = starts.iter().take_while(|&&s| s < pos).count() as u32;
+        self.scratch = text;
+        self.starts = starts;
         let a = a + taken;
         self.data(id).lines.0 = a;
         if a < b {
@@ -409,9 +462,12 @@ impl<'s> Parser<'s> {
 
     fn add_definition(&mut self, raw: refs::RawDefinition<'_>) {
         let id = self.definitions.len() as u32;
-        self.labels
-            .entry(refs::normalize_label(raw.label))
-            .or_insert(id);
+        let mut key = std::mem::take(&mut self.key);
+        refs::normalize_label_into(raw.label, &mut key);
+        if !self.labels.contains_key(key.as_str()) {
+            self.labels.insert(key.clone(), id);
+        }
+        self.key = key;
         let label = self.push_side(raw.label);
         let destination = self.push_side(&escape::unescape(raw.destination));
         let title = raw.title.map(|t| self.push_side(&escape::unescape(t)));
@@ -424,6 +480,7 @@ impl<'s> Parser<'s> {
 
     fn push_side(&mut self, s: &str) -> (u32, u32) {
         let start = self.side.len() as u32;
+        room_text(&mut self.side, s.len(), (self.line_start, self.b.len()));
         self.side.push_str(s);
         (start, self.side.len() as u32)
     }
@@ -448,6 +505,16 @@ impl<'s> Parser<'s> {
     /// Move `count` bytes on, or with `columns`, `count` columns (a tab
     /// may be taken in part).
     fn advance_offset(&mut self, mut count: usize, columns: bool) {
+        // Without tabs, bytes are columns.
+        let end = (self.offset + count).min(self.line_end);
+        if !self.b[self.offset..end].contains(&b'\t') {
+            if end > self.offset {
+                self.partially_consumed_tab = false;
+            }
+            self.column += end - self.offset;
+            self.offset = end;
+            return;
+        }
         while count > 0 {
             let Some(c) = self.peek(self.offset) else {
                 break;
@@ -550,7 +617,7 @@ impl<'s> Parser<'s> {
                 // A table goes on while its lines are rows.
                 Kind::Table { .. } => {
                     let (line, fns) = self.line();
-                    !self.blank && scan::table_row(line, fns).is_some()
+                    !self.blank && scan::table_row_into(line, fns, &mut self.cells)
                 }
                 Kind::FootnoteDefinition(_) => self.footnote_prefix(),
                 Kind::TableRow { .. } | Kind::TableCell { .. } => false,
@@ -648,6 +715,14 @@ impl<'s> Parser<'s> {
             }
             self.find_first_nonspace();
             let indented = self.indent >= CODE_INDENT;
+            // Most lines start with text: no block can start there.
+            if !indented
+                && !self
+                    .peek(self.first_nonspace)
+                    .is_some_and(|c| BLOCK_START[usize::from(c)])
+            {
+                break;
+            }
             let (line, fns) = self.line();
             let start = self.first_nonspace;
             let paragraph = kind == Kind::Paragraph;
@@ -857,10 +932,12 @@ impl<'s> Parser<'s> {
             _ if self.blank => {}
             Kind::Table { .. } => {
                 let (line, fns) = self.line();
-                if let Some(cells) = scan::table_row(line, fns) {
+                let mut cells = std::mem::take(&mut self.cells);
+                if scan::table_row_into(line, fns, &mut cells) {
                     let span = (self.first_nonspace, self.line_end);
                     self.add_row(container, span, self.line_start, &cells, false);
                 }
+                self.cells = cells;
             }
             Kind::Heading { setext: true, .. } => {}
             Kind::Heading { .. } => {
@@ -977,6 +1054,7 @@ impl<'s> Parser<'s> {
             let cell = self.add_child(row, Kind::TableCell { column }, a as usize);
             let n = self.lines.len() as u32;
             if a < b {
+                room(&mut self.lines, 1, (self.line_start, self.b.len()));
                 self.lines.push(Line {
                     start: a,
                     end: b,
@@ -1017,6 +1095,7 @@ impl<'s> Parser<'s> {
             }
         }
         block.lines.1 = n + 1;
+        room(&mut self.lines, 1, (self.line_start, self.b.len()));
         self.lines.push(Line {
             start: start as u32,
             end: self.line_end as u32,

@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 
 use crate::entities::ENTITIES;
+use crate::swar;
 use crate::unicode::{PUNCTUATION, PUNCTUATION_P};
 
 /// The longest entity name (`CounterClockwiseContourIntegral`), in bytes.
@@ -101,19 +102,40 @@ pub(crate) fn unescape(s: &str) -> Cow<'_, str> {
 
 /// `s` with HTML's special characters escaped (and NUL replaced).
 pub(crate) fn html(s: &str, out: &mut String) {
-    let mut from = 0;
-    for (i, c) in s.bytes().enumerate() {
-        let escaped = match c {
-            b'&' => "&amp;",
-            b'<' => "&lt;",
-            b'>' => "&gt;",
-            b'"' => "&quot;",
-            0 => "\u{fffd}",
-            _ => continue,
+    let b = s.as_bytes();
+    let (mut from, mut i) = (0, 0);
+    loop {
+        // Eight bytes at a time to the next special one, then one by one
+        // at the end.
+        while let Some(x) = swar::word(b, i) {
+            let m = swar::eq(x, b'&')
+                | swar::eq(x, b'<')
+                | swar::eq(x, b'>')
+                | swar::eq(x, b'"')
+                | swar::eq(x, 0);
+            if m != 0 {
+                i += swar::first(m);
+                break;
+            }
+            i += 8;
+        }
+        while i < b.len() && !matches!(b[i], b'&' | b'<' | b'>' | b'"' | 0) {
+            i += 1;
+        }
+        let Some(&c) = b.get(i) else {
+            break;
         };
         out.push_str(&s[from..i]);
-        out.push_str(escaped);
-        from = i + 1;
+        // Each a fixed length, so each copy is a store or two.
+        match c {
+            b'&' => out.push_str("&amp;"),
+            b'<' => out.push_str("&lt;"),
+            b'>' => out.push_str("&gt;"),
+            b'"' => out.push_str("&quot;"),
+            _ => out.push('\u{fffd}'),
+        }
+        i += 1;
+        from = i;
     }
     out.push_str(&s[from..]);
 }
@@ -257,6 +279,20 @@ mod tests {
         let mut out = String::new();
         html("<a href=\"x\">&\0", &mut out);
         assert_eq!(out, "&lt;a href=&quot;x&quot;&gt;&amp;\u{fffd}");
+        // Specials at every position of a word, and in the tail.
+        for at in 0..21 {
+            let mut text = "abcdéfghijklmnopqrst".to_string();
+            if !text.is_char_boundary(at) {
+                continue;
+            }
+            text.insert(at, '<');
+            let mut out = String::new();
+            html(&text, &mut out);
+            assert_eq!(out, text.replace('<', "&lt;"), "{at}");
+        }
+        let mut out = String::new();
+        html("plain text, long enough to take words", &mut out);
+        assert_eq!(out, "plain text, long enough to take words");
         let mut out = String::new();
         href("/a b?c=1&d='e'#f%20ä[]\\", &mut out);
         assert_eq!(out, "/a%20b?c=1&amp;d=&#x27;e&#x27;#f%20%C3%A4%5B%5D%5C");
