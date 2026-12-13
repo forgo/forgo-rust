@@ -215,6 +215,32 @@ impl Error {
         self
     }
 
+    /// The same error, for a document whose text is part of a bigger
+    /// text (the front matter of a Markdown file, say) and starts there
+    /// at `line` and `column` (from 1) and byte `at`: with its position
+    /// counted in the bigger text.
+    ///
+    /// ```
+    /// use forgo_lib_yaml::Document;
+    ///
+    /// let err = Document::parse("a: \"b").unwrap_err();
+    /// assert_eq!((err.line(), err.column()), (Some(1), Some(4)));
+    /// let err = err.embedded_at(3, 5, 40);
+    /// assert_eq!((err.line(), err.column()), (Some(3), Some(8)));
+    /// ```
+    pub fn embedded_at(mut self, line: usize, column: usize, at: usize) -> Error {
+        if let Some(p) = &mut self.0.position {
+            if p.line == 1 {
+                p.column += column.saturating_sub(1);
+            }
+            p.line += line.saturating_sub(1);
+            if let Some(offset) = &mut p.offset {
+                *offset += at;
+            }
+        }
+        self
+    }
+
     /// The kind of problem.
     pub fn kind(&self) -> ErrorKind {
         self.0.kind

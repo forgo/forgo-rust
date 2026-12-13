@@ -4,7 +4,7 @@
 //! spans inside the text, inside their parent's, in order; lists holding
 //! only items. And inputs built to be slow, in time.
 
-use forgo_lib_markdown::{Block, BlockKind, Document, ParseOptions};
+use forgo_lib_markdown::{Block, BlockKind, CodeBlock, Document, HtmlOptions, ParseOptions};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,8 @@ const OURS: &[&str] = &[
     "1. a\n   1. b\n      - c\n\n        code\n2. d\n\n<div>\n\nx\n</div>\n\n[ref]: /url 'title'\n",
     "\t- tab\n\t\t- tabs\n>\t> mixed\n    indented\n***\n___\nSetext\n===\n",
     "| a | b |\n|:-|-:|\n| `c\\|d` | ~~e~~ |\nf\n\n- [ ] task www.x.org\n- [x] done a@b.co\n\nNote[^1].\n\n[^1]: The note\n    more <style>x</style>\n",
+    "---\ntitle: x\n...\n# x\n\n## x\n\n```js\na\n```\n[j](javascript:x)\n",
+    "\u{feff}+++\r\na = 1\r\n+++\r\n<b>x</b>\r\n",
 ];
 
 /// Characters that make and break blocks.
@@ -76,10 +78,11 @@ fn documents() -> Vec<String> {
     docs
 }
 
-/// Parse (as CommonMark, and as GFM), write, and check the tree.
+/// Parse (as CommonMark, as GFM, and with front matter), write, and
+/// check the tree.
 fn check(text: &str) {
     check_with(text, &ParseOptions::default());
-    check_with(text, &ParseOptions::gfm());
+    check_with(text, &ParseOptions::gfm().with_front_matter(true));
 }
 
 fn check_with(text: &str, options: &ParseOptions) {
@@ -90,6 +93,20 @@ fn check_with(text: &str, options: &ParseOptions) {
         html,
         "{text:?}"
     );
+    // Every HTML option at once, and a code block hook.
+    let hook = |code: &CodeBlock<'_>, out: &mut String| {
+        out.push_str(code.language());
+        code.text().len() % 2 == 0
+    };
+    let all = HtmlOptions::safe()
+        .with_heading_id_prefix("h-")
+        .with_hard_breaks(true)
+        .with_highlighter(&hook);
+    let _ = doc.to_html_with(&all);
+    if let Some(front) = doc.front_matter() {
+        assert_eq!(&text[front.text_span()], front.text());
+        assert_eq!(front.block(), doc.root().children().next().unwrap());
+    }
     let root = doc.root();
     assert_eq!(root.span(), 0..text.len());
     // Without recursion: deep inputs.
@@ -102,6 +119,7 @@ fn check_with(text: &str, options: &ParseOptions) {
         );
         assert!(text.is_char_boundary(span.start) && text.is_char_boundary(span.end));
         let _ = block.content();
+        let _ = block.plain_text();
         let mut prev_end = span.start;
         for child in block.children() {
             let c = child.span();
@@ -231,11 +249,18 @@ fn pathological_inputs_parse_in_time() {
         ("unclosed declarations", "<!A".repeat(100_000)),
         ("unclosed attribute quotes", "<a b=\"".repeat(30_000)),
         ("NUL", "abc\0de\0".repeat(10_000)),
+        ("same headings", "# a\n# a-1\n".repeat(20_000)),
+        (
+            "unclosed front matter",
+            "---\n".to_string() + &"a: 1\n".repeat(100_000),
+        ),
     ];
     for (name, text) in cases {
         let start = Instant::now();
-        let doc = Document::parse(&text);
+        let options = ParseOptions::default().with_front_matter(true);
+        let doc = Document::parse_with(&text, &options);
         let _ = doc.to_html();
+        let _ = doc.to_html_with(&HtmlOptions::safe().with_heading_ids(true));
         let elapsed = start.elapsed();
         // Generous for debug builds; each takes milliseconds in release.
         assert!(elapsed < Duration::from_secs(10), "{name}: {elapsed:?}");

@@ -32,6 +32,10 @@ dependencies = [
 [[package]]
 name = "forgo_lib_markdown"
 version = "0.0.0"
+dependencies = [
+ "forgo_lib_toml",
+ "forgo_lib_yaml",
+]
 
 [[package]]
 name = "forgo_lib_semver"

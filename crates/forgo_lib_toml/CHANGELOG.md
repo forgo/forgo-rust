@@ -22,8 +22,10 @@ The first release (not yet published).
   `Path::last_key` names what a wildcard matched.
 - One error type, `Error`, for everything: a kind, a message, and where
   (the line and column in the text; the path of a value, and where it is
-  written; the file), with an I/O error as its source. `Document::read`
-  and `edit_file_in_place` name the file in every error. A key or table
+  written; the file), with an I/O error as its source.
+  `Error::embedded_at` counts the position in a bigger text the document
+  is part of (Markdown front matter, say). `Document::read` and
+  `edit_file_in_place` name the file in every error. A key or table
   defined twice says where the first is, a `[` or `{` that isn't closed
   says where it opens, a bare word or a version where a value goes says
   to quote it, and a dotted key read without quotes says how to quote it.

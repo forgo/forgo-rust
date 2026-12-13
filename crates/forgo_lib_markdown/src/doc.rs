@@ -174,6 +174,11 @@ pub(crate) enum Kind {
         column: u32,
     },
     FootnoteDefinition(FootnoteData),
+    /// Front matter: its text, a range of the document's.
+    FrontMatter {
+        format: crate::FrontMatterFormat,
+        text: (u32, u32),
+    },
 }
 
 /// Still open, taking lines.
@@ -370,6 +375,7 @@ impl<'a> Block<'a> {
             Kind::FootnoteDefinition(f) => BlockKind::FootnoteDefinition {
                 label: self.doc.side_text(f.label),
             },
+            Kind::FrontMatter { format, .. } => BlockKind::FrontMatter { format },
         }
     }
 
@@ -429,26 +435,27 @@ impl<'a> Block<'a> {
 
     /// A leaf block's content: a code or HTML block's text, line by line
     /// as it reads (each line ending in `\n`); a paragraph's or heading's
-    /// lines, joined by `\n`, as Markdown before inline parsing. Empty for
-    /// containers and thematic breaks.
+    /// lines, joined by `\n`, as Markdown before inline parsing; front
+    /// matter's text. Empty for containers and thematic breaks.
     pub fn content(&self) -> Cow<'a, str> {
-        let lines = self.doc.lines_of(self.id);
-        let literal = matches!(
-            self.doc.block(self.id).kind,
-            Kind::CodeBlock(_) | Kind::HtmlBlock(_)
-        );
-        if let [line] = lines
-            && line.spaces == 0
-            && !literal
-        {
-            return Cow::Borrowed(self.doc.line_text(*line).1);
+        let doc = self.doc;
+        let literal = match doc.block(self.id).kind {
+            Kind::CodeBlock(_) | Kind::HtmlBlock(_) => true,
+            Kind::FrontMatter { text, .. } => {
+                return Cow::Borrowed(&doc.src[text.0 as usize..text.1 as usize]);
+            }
+            _ => false,
+        };
+        let lines = doc.lines_of(self.id);
+        if let Some(text) = doc.contiguous(lines, literal) {
+            return Cow::Borrowed(text);
         }
         let mut out = String::new();
         for (i, &line) in lines.iter().enumerate() {
             if i > 0 && !literal {
                 out.push('\n');
             }
-            let (spaces, text) = self.doc.line_text(line);
+            let (spaces, text) = doc.line_text(line);
             out.extend(std::iter::repeat_n(' ', spaces));
             out.push_str(text);
             if literal {
@@ -456,6 +463,89 @@ impl<'a> Block<'a> {
             }
         }
         Cow::Owned(out)
+    }
+
+    /// A paragraph's, heading's or table cell's inline content as plain
+    /// text, as a browser shows its HTML: text and code as they read,
+    /// with links' and emphasis's text; line endings as `\n`; footnote
+    /// references as their numbers; images and raw HTML left out. Empty
+    /// for other blocks.
+    ///
+    /// ```
+    /// use forgo_lib_markdown::Document;
+    ///
+    /// let doc = Document::parse("# A *very* [`fine`](/x) ![logo](l.png) <b>title</b>\n");
+    /// let heading = doc.root().children().next().unwrap();
+    /// assert_eq!(heading.plain_text(), "A very fine  title");
+    /// ```
+    pub fn plain_text(&self) -> String {
+        let mut out = String::new();
+        self.doc.plain_text(self.id, &mut out);
+        out
+    }
+}
+
+impl Document {
+    /// `lines` as one slice of the text, when they are written that way:
+    /// each (with no spaces from a tab before it) followed by `\n` and the
+    /// next; and, for `literal` text, the last by `\n` too.
+    fn contiguous(&self, lines: &[Line], literal: bool) -> Option<&str> {
+        let (first, last) = (lines.first()?, lines.last()?);
+        let b = self.src.as_bytes();
+        let joined = lines.windows(2).all(|w| {
+            w[1].start == w[0].end + 1 && b[w[0].end as usize] == b'\n' && w[1].spaces == 0
+        });
+        let end = last.end as usize + usize::from(literal);
+        (joined && first.spaces == 0 && (!literal || b.get(last.end as usize) == Some(&b'\n')))
+            .then(|| &self.src[first.start as usize..end])
+    }
+
+    /// Block `block`'s inlines as plain text, onto `out`
+    /// ([`Block::plain_text`]).
+    pub(crate) fn plain_text(&self, block: u32, out: &mut String) {
+        let root = self.block(block).inline_root;
+        if root == NONE {
+            return;
+        }
+        let mut id = self.inline(root).first;
+        while id != NONE {
+            let node = self.inline(id);
+            let inside = match node.kind {
+                IKind::Text(t) | IKind::Code(t) => {
+                    out.push_str(self.text_of(t));
+                    false
+                }
+                IKind::SoftBreak | IKind::HardBreak => {
+                    out.push('\n');
+                    false
+                }
+                IKind::FootnoteRef { definition, .. } => {
+                    if let Kind::FootnoteDefinition(f) = self.block(definition).kind {
+                        out.push_str(&f.number.to_string());
+                    }
+                    false
+                }
+                IKind::Root | IKind::Html(_) | IKind::Image(_) => false,
+                IKind::Emphasis | IKind::Strong | IKind::Strikethrough | IKind::Link(_) => true,
+            };
+            if inside && node.first != NONE {
+                id = node.first;
+                continue;
+            }
+            // The next inline: a sibling, or one of an ancestor's.
+            loop {
+                let node = self.inline(id);
+                if node.next != NONE {
+                    id = node.next;
+                    break;
+                }
+                id = node.parent;
+                if id == root {
+                    id = NONE;
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -565,6 +655,12 @@ pub enum BlockKind<'a> {
     FootnoteDefinition {
         /// The label, as written.
         label: &'a str,
+    },
+    /// Front matter, the document's first block: see
+    /// [`Document::front_matter`].
+    FrontMatter {
+        /// YAML or TOML.
+        format: crate::FrontMatterFormat,
     },
 }
 

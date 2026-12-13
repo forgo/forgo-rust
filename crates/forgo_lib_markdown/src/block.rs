@@ -13,6 +13,7 @@ use crate::doc::{
     ListData, NONE, OPEN,
 };
 use crate::escape;
+use crate::front_matter;
 use crate::refs;
 use crate::scan::{self, at, is_space_or_tab};
 
@@ -24,6 +25,12 @@ pub(crate) fn parse(text: &str, options: &ParseOptions) -> Document {
     let mut p = Parser::new(text, *options);
     let b = text.as_bytes();
     let mut i = if text.starts_with('\u{feff}') { 3 } else { 0 };
+    if options.front_matter
+        && let Some(found) = front_matter::scan(text, i)
+    {
+        p.front_matter(i, &found);
+        i = found.next;
+    }
     while i < b.len() {
         let end = b[i..]
             .iter()
@@ -230,6 +237,23 @@ impl<'s> Parser<'s> {
         }
         self.data(parent).last = id;
         id
+    }
+
+    /// Front matter, from `start` to `found.end`: the document's first
+    /// block, already closed.
+    fn front_matter(&mut self, start: usize, found: &front_matter::Found) {
+        self.line_number = 1;
+        let text = (found.text.0 as u32, found.text.1 as u32);
+        let kind = Kind::FrontMatter {
+            format: found.format,
+            text,
+        };
+        let id = self.add_child(0, kind, start);
+        let block = self.data(id);
+        block.end = found.end as u32;
+        block.flags = 0;
+        self.line_number = found.lines;
+        self.prev_line_end = found.end;
     }
 
     /// Take block `id` out of the tree (a paragraph that held only link
@@ -530,8 +554,9 @@ impl<'s> Parser<'s> {
                 }
                 Kind::FootnoteDefinition(_) => self.footnote_prefix(),
                 Kind::TableRow { .. } | Kind::TableCell { .. } => false,
-                // A heading or thematic break is one line.
-                Kind::Heading { .. } | Kind::ThematicBreak => false,
+                // A heading or thematic break is one line; front matter
+                // is closed before the first line.
+                Kind::Heading { .. } | Kind::ThematicBreak | Kind::FrontMatter { .. } => false,
                 Kind::Document | Kind::List(_) => true,
             };
             if !matched {

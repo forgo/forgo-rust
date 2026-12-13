@@ -9,8 +9,8 @@ writes them.
 |---|---|---|
 | CommonMark spec examples | 652 | all 652 written exactly as the spec writes them |
 | GFM extension examples | 52: the GFM spec's 22 for tables, strikethrough, autolinks and the tag filter; cmark-gfm's `extensions.txt`, 30 (those, footnotes, task lists) | all 52 written exactly as cmark-gfm writes them |
-| Robustness | the spec's and GFM's examples and our own documents, cut short and with one character changed at every position (about 66,000), each read as CommonMark and as GFM | no panics; the same HTML every time; well-formed trees |
-| Slow inputs | 48 built to be slow (deep nesting, long lines of markers, cmark's pathological inline cases, unclosed comments and quotes repeated; wide tables, `www.` and `@` repeated, many footnotes) | each parses in milliseconds |
+| Robustness | the spec's and GFM's examples and our own documents, cut short and with one character changed at every position (about 66,000), each read as CommonMark and as GFM with front matter, and written with every HTML option | no panics; the same HTML every time; well-formed trees |
+| Slow inputs | 50 built to be slow (deep nesting, long lines of markers, cmark's pathological inline cases, unclosed comments and quotes repeated; wide tables, `www.` and `@` repeated, many footnotes; repeated heading ids, unclosed front matter) | each parses in milliseconds |
 
 ## The CommonMark spec
 
@@ -58,6 +58,23 @@ not part of this crate.
   columns of indentation or an empty line; emphasis and host names see
   punctuation as each spec does (CommonMark 0.31.2's P and S categories
   for emphasis, GFM's P categories for autolink host names).
+- **Front matter** isn't in either spec. It follows Jekyll and Hugo: at
+  the very start (after a byte order mark), a line of exactly `---` or
+  `+++` (spaces and tabs may follow), up to the first line that is the
+  same (or `...` after `---`); without one, there is no front matter.
+- **Heading ids** follow github-slugger (checked against its generated
+  pattern for every code point): lowercase (Unicode's full mapping),
+  keep Alphabetic, marks, decimal digits, connector punctuation, `-` and
+  space, then spaces as `-`; a repeat gets `-1`, `-2`, ... skipping ids
+  already given. Its tables are older than Unicode 16, so characters
+  assigned since are kept here and dropped there. The text is the
+  heading's as a browser shows it: images and raw HTML tags left out.
+- **Safe URLs** are cmark's: `javascript:`, `vbscript:`, `file:` and
+  `data:` (but `data:image/png`, `gif`, `jpeg` and `webp`), any case,
+  checked after escapes and references are decoded; the `href` escaping
+  percent-encodes spaces and control characters, so none can hide a
+  scheme from a browser. Raw HTML left out is
+  `<!-- raw HTML omitted -->`, as cmark writes it.
 - **A thematic break** ends at its line. (The reference implementation
   keeps it open, so a blank line after one in a list item doesn't make
   the list loose; the spec's definition of a loose list says it does.)

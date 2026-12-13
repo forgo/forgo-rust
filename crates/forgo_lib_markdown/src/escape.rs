@@ -153,6 +153,24 @@ pub(crate) fn href(s: &str, out: &mut String) {
     out.push_str(&s[from..]);
 }
 
+/// Whether a link to `url` is one browsers would run, or that reaches
+/// outside the web: `javascript:`, `vbscript:`, `file:`, or `data:` but
+/// for PNG, GIF, JPEG and WebP images (as cmark's safe mode has it). The
+/// URL is checked as it is written to `href` (where spaces and control
+/// characters are escaped, so they can't hide a scheme).
+pub(crate) fn is_unsafe_url(url: &str) -> bool {
+    let b = url.as_bytes();
+    let starts = |at: usize, s: &str| {
+        b.len() >= at + s.len() && b[at..at + s.len()].eq_ignore_ascii_case(s.as_bytes())
+    };
+    if starts(0, "data:") {
+        return !["image/png", "image/gif", "image/jpeg", "image/webp"]
+            .iter()
+            .any(|image| starts(5, image));
+    }
+    starts(0, "javascript:") || starts(0, "vbscript:") || starts(0, "file:")
+}
+
 /// Unicode whitespace as CommonMark defines it: the space separators
 /// (Zs), tab, line feed, form feed and carriage return.
 pub(crate) fn is_whitespace(c: char) -> bool {
@@ -242,6 +260,34 @@ mod tests {
         let mut out = String::new();
         href("/a b?c=1&d='e'#f%20ä[]\\", &mut out);
         assert_eq!(out, "/a%20b?c=1&amp;d=&#x27;e&#x27;#f%20%C3%A4%5B%5D%5C");
+    }
+
+    #[test]
+    fn unsafe_urls() {
+        for url in [
+            "javascript:alert(1)",
+            "JavaScript:x",
+            "vbscript:x",
+            "file:///etc/passwd",
+            "data:text/html,<script>",
+            "DATA:image/svg+xml,x",
+            "data:",
+        ] {
+            assert!(is_unsafe_url(url), "{url}");
+        }
+        for url in [
+            "https://example.com",
+            "/javascript:x",
+            "data:image/png;base64,AAAA",
+            "Data:Image/JPEG;base64,x",
+            "data:image/webp,x",
+            "mailto:a@b.c",
+            "javascript",
+            " javascript:x",
+            "",
+        ] {
+            assert!(!is_unsafe_url(url), "{url}");
+        }
     }
 
     #[test]

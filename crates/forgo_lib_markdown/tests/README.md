@@ -3,7 +3,7 @@
 ```bash
 scripts/fetch-commonmark-spec.sh    # once
 scripts/fetch-gfm-spec.sh           # once
-cargo test -p forgo_lib_markdown
+cargo test -p forgo_lib_markdown --all-features
 ```
 
 | Target | Inputs | Checks |
@@ -13,8 +13,10 @@ cargo test -p forgo_lib_markdown
 | `gfm` | | tables (kinds, alignment, spans, cells, pipes), task lists, strikethrough, autolinks (kinds, spans, not in links), footnotes (numbering, definitions, back links), the tag filter, each extension on its own and off by default |
 | `blocks` | | kinds, spans and lines; headings; tight and loose lists; nesting; code blocks (info strings, tabs, trailing blank lines); HTML blocks; link reference definitions; line endings, byte order mark, NUL; the `{:?}` outline |
 | `inlines` | | inline kinds and nesting, spans, links of every kind, images, code, raw HTML, breaks, escapes and character references, text pieces joined |
-| `robustness` | the spec's and GFM's examples and four documents of our own, cut short and with one character changed at every position (about 66,000), each read as CommonMark and as GFM; 48 inputs built to be slow | no panic; the same HTML twice; spans inside the text, inside their parent's and in order; lists hold only items, tables only rows, with a cell per column; each slow input in time |
-| unit (`src/`) | | the block scanners, HTML block starts and ends, link reference definitions and label matching, character references, escaping, the Unicode classes |
+| `front_matter` | | YAML and TOML fences, closing with `...`, empty and at the end; off by default and in GFM; no closing fence; only at the start; CRLF and a byte order mark; spans and lines after it; with the features, values, edits written back in place, and errors positioned in the Markdown |
+| `html` | | `HtmlOptions`: raw HTML kept, escaped, left out (with the tag filter); unsafe URLs however spelled (references, autolinks, entities); heading ids (repeats, nesting, prefix, empty, Unicode, links and footnotes) and `Slugger`; hard breaks; highlighters (closures and types, falling back); `plain_text`; `safe()` |
+| `robustness` | the spec's and GFM's examples and six documents of our own, cut short and with one character changed at every position (about 66,000), each read as CommonMark and as GFM with front matter; 50 inputs built to be slow | no panic; the same HTML twice; every HTML option at once; spans inside the text, inside their parent's and in order; lists hold only items, tables only rows, with a cell per column; each slow input in time |
+| unit (`src/`) | | the block scanners, HTML block starts and ends, link reference definitions and label matching, character references, escaping, unsafe URLs, the Unicode classes, front matter fences, heading ids |
 | doctests | README and API docs | the examples |
 
 **`commonmark_spec`** needs `tests/commonmark-spec-data/`, made by
