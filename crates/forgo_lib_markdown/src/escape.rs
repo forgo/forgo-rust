@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 
 use crate::entities::ENTITIES;
-use crate::unicode::PUNCTUATION;
+use crate::unicode::{PUNCTUATION, PUNCTUATION_P};
 
 /// The longest entity name (`CounterClockwiseContourIntegral`), in bytes.
 const MAX_ENTITY_NAME: usize = 31;
@@ -166,11 +166,21 @@ pub(crate) fn is_whitespace(c: char) -> bool {
 /// Unicode punctuation as CommonMark 0.31 defines it: the punctuation (P)
 /// and symbol (S) general categories.
 pub(crate) fn is_punctuation(c: char) -> bool {
+    in_ranges(c, &PUNCTUATION)
+}
+
+/// Punctuation as GFM's autolinks (CommonMark 0.29) see it: ASCII
+/// punctuation and the P categories, symbols not included.
+pub(crate) fn is_punctuation_p(c: char) -> bool {
+    in_ranges(c, &PUNCTUATION_P)
+}
+
+fn in_ranges(c: char, ranges: &[(u32, u32)]) -> bool {
     if c.is_ascii() {
         return c.is_ascii_punctuation();
     }
     let c = u32::from(c);
-    PUNCTUATION
+    ranges
         .binary_search_by(|&(a, b)| {
             if b < c {
                 std::cmp::Ordering::Less
@@ -239,6 +249,8 @@ mod tests {
         assert!(is_punctuation('!') && is_punctuation('£') && is_punctuation('“'));
         assert!(is_punctuation('€') && is_punctuation('¬') && is_punctuation('〈'));
         assert!(!is_punctuation('a') && !is_punctuation('é') && !is_punctuation(' '));
+        assert!(is_punctuation_p('“') && is_punctuation_p('!') && !is_punctuation_p('£'));
+        assert!(!is_punctuation_p('🍄') && is_punctuation('🍄'));
         assert!(is_whitespace('\u{a0}') && is_whitespace('\u{3000}') && is_whitespace('\t'));
         assert!(!is_whitespace('\u{85}') && !is_whitespace('\u{200b}') && !is_whitespace('x'));
     }

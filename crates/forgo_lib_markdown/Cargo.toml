@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.88"
 publish = false
 license = "MIT"
-description = "Markdown (CommonMark) for Rust: a tree of blocks that knows where each is written, and HTML. No dependencies, no unsafe."
+description = "Markdown for Rust: CommonMark and GitHub Flavored Markdown as a tree that knows where everything is written, and HTML. No dependencies, no unsafe."
 repository = "https://github.com/forgo/forgo-rust"
 readme = "README.md"
 

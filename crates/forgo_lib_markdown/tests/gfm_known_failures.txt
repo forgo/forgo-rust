@@ -1,0 +1,3 @@
+# GFM examples (tests/gfm_spec.rs) that don't pass. None: all 52 do.
+# The test fails when a listed example passes (take it out) or any other
+# example fails.

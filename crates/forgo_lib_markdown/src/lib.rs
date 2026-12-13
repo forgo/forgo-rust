@@ -27,14 +27,16 @@ mod entities;
 mod escape;
 mod html;
 mod inline;
+mod options;
 mod refs;
 mod scan;
 mod unicode;
 
 pub use doc::{
-    Block, BlockKind, Children, Definition, Document, Inline, InlineKind, Inlines, Link, LinkKind,
-    List,
+    Align, Block, BlockKind, Children, Definition, Document, Inline, InlineKind, Inlines, Link,
+    LinkKind, List,
 };
+pub use options::ParseOptions;
 
 impl Document {
     /// Parse Markdown. Every text is Markdown, so this doesn't fail.
@@ -49,7 +51,14 @@ impl Document {
     /// assert_eq!(heading.content(), "Setext");
     /// ```
     pub fn parse(text: &str) -> Document {
-        block::parse(text)
+        block::parse(text, &ParseOptions::default())
+    }
+
+    /// Parse Markdown with extensions: GitHub's tables, strikethrough,
+    /// task lists, autolinks, footnotes and tag filter
+    /// ([`ParseOptions::gfm`]), each on its own.
+    pub fn parse_with(text: &str, options: &ParseOptions) -> Document {
+        block::parse(text, options)
     }
 
     /// The document as HTML, as the CommonMark spec writes it.
