@@ -154,22 +154,29 @@ impl<'s> Parser<'s> {
             b: src.as_bytes(),
             options,
             aligns: Vec::new(),
-            blocks: vec![BlockData {
-                kind: Kind::Document,
-                parent: NONE,
-                first: NONE,
-                last: NONE,
-                prev: NONE,
-                next: NONE,
-                start: 0,
-                end: NONE,
-                start_line: 1,
-                lines: (0, 0),
-                inline_root: NONE,
-                flags: OPEN,
-            }],
-            lines: Vec::new(),
-            side: String::new(),
+            // Starting sizes that typical text fills (they grow by
+            // progress from there): small documents grow once or not
+            // at all.
+            blocks: {
+                let mut v = Vec::with_capacity(src.len() / 128 + 8);
+                v.push(BlockData {
+                    kind: Kind::Document,
+                    parent: NONE,
+                    first: NONE,
+                    last: NONE,
+                    prev: NONE,
+                    next: NONE,
+                    start: 0,
+                    end: NONE,
+                    start_line: 1,
+                    lines: (0, 0),
+                    inline_root: NONE,
+                    flags: OPEN,
+                });
+                v
+            },
+            lines: Vec::with_capacity(src.len() / 96 + 8),
+            side: String::with_capacity(src.len() / 64 + 16),
             definitions: Vec::new(),
             labels: HashMap::new(),
             line_start: 0,
@@ -219,8 +226,8 @@ impl<'s> Parser<'s> {
             }
         }
         // Inlines last: links may refer to definitions further on.
-        let mut inlines = Vec::new();
-        let mut links = Vec::new();
+        let mut inlines = Vec::with_capacity(self.src.len() / 48 + 8);
+        let mut links = Vec::with_capacity(self.src.len() / 256 + 4);
         crate::inline::Inlines {
             src: self.src,
             blocks: &mut self.blocks,

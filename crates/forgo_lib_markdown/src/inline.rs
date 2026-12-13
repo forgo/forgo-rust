@@ -182,7 +182,8 @@ struct Parser<'d> {
     /// Links made so far (see [`Bracket::links`]).
     links_made: u32,
     /// Where the last run of each length of backticks starts (once the
-    /// text has been scanned to its end for one; made at the first scan).
+    /// text has been scanned to its end for one), up to the longest run
+    /// seen.
     backticks: Vec<u32>,
     backticks_scanned: bool,
     /// No `-->`, `?>`, `]]>` or `>` closes a comment, processing
@@ -585,12 +586,11 @@ impl Parser<'_> {
         if n > MAX_BACKTICKS {
             return None;
         }
-        if self.backticks_scanned && (self.backticks[n] as usize) < self.pos {
+        // (A length never seen reads as 0: before here.)
+        let last = self.backticks.get(n).map_or(0, |&p| p as usize);
+        if self.backticks_scanned && last < self.pos {
             // The text was scanned to its end: no run of `n` after here.
             return None;
-        }
-        if self.backticks.is_empty() {
-            self.backticks = vec![0; MAX_BACKTICKS + 1];
         }
         let b = self.content.as_bytes();
         let mut i = self.pos;
@@ -603,6 +603,9 @@ impl Parser<'_> {
             }
             let run = b[i..].iter().take_while(|&&c| c == b'`').count();
             if run <= MAX_BACKTICKS {
+                if run >= self.backticks.len() {
+                    self.backticks.resize(run + 1, 0);
+                }
                 self.backticks[run] = i as u32;
             }
             i += run;

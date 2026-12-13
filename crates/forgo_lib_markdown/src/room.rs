@@ -4,8 +4,8 @@
 
 /// Make room in `v` for `extra` more. A full vector grows to what the
 /// share of the text parsed so far (`progress`: bytes parsed, of how many)
-/// suggests the whole needs, and an eighth more: at least by half, at most
-/// fourfold.
+/// suggests the whole needs, and an eighth more: at least by a quarter, at
+/// most fourfold.
 #[inline(always)]
 pub(crate) fn room<T>(v: &mut Vec<T>, extra: usize, progress: (usize, usize)) {
     if v.capacity() - v.len() < extra {
@@ -44,7 +44,7 @@ fn grown(len: usize, extra: usize, (parsed, size): (usize, usize)) -> usize {
     };
     guess
         .min(4 * len + 64)
-        .max(len + len / 2 + 16)
+        .max(len + len / 4 + 16)
         .max(len + extra)
 }
 
@@ -56,8 +56,8 @@ mod tests {
     fn grows_by_progress() {
         // A quarter parsed with 100: the whole needs about 450.
         assert_eq!(grown(100, 1, (250, 1000)), 450);
-        // At least by half, at most fourfold, always enough.
-        assert_eq!(grown(100, 1, (990, 1000)), 166);
+        // At least by a quarter, at most fourfold, always enough.
+        assert_eq!(grown(100, 1, (990, 1000)), 141);
         assert_eq!(grown(100, 1, (1, 1000)), 464);
         assert_eq!(grown(0, 1, (0, 1000)), 16);
         assert_eq!(grown(10, 500, (500, 1000)), 510);
