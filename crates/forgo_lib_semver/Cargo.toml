@@ -15,4 +15,4 @@ categories = ["parser-implementations", "development-tools", "no-std"]
 
 [dev-dependencies]
 # Reads the recorded node-semver behaviour (JSON) in tests/npm.rs.
-forgo_lib_yaml = { path = "../forgo_lib_yaml" }
+forgo_lib_json = { path = "../forgo_lib_json" }

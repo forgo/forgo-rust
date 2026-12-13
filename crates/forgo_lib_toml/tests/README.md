@@ -23,5 +23,5 @@ The script downloads the suite's archive at the pinned commit, checks the
 number of cases for each version, and keeps only its `tests/` directory
 and its license. The suite is MIT-licensed.
 
-`toml_test` reads the expected JSON with forgo_lib_yaml (JSON is YAML
-1.2), a dev-dependency.
+`toml_test` reads the expected JSON with forgo_lib_json, a
+dev-dependency.

@@ -242,188 +242,33 @@ pub fn float_text(s: &str) -> Data {
 }
 
 // ---------------------------------------------------------------------------
-// JSON reader for `in.json`: concatenated values, empty file = no documents
+// The suite's `in.json`: concatenated values (an empty file, no documents),
+// read with forgo_lib_json
 // ---------------------------------------------------------------------------
 
 pub fn parse_json_many(text: &str) -> Result<Vec<Data>, String> {
-    let mut p = Json {
-        s: text.as_bytes(),
-        i: 0,
-    };
-    let mut out = Vec::new();
-    loop {
-        p.ws();
-        if p.i >= p.s.len() {
-            return Ok(out);
-        }
-        out.push(p.value()?);
-    }
+    let docs = forgo_lib_json::Document::parse_many(text).map_err(|e| format!("json: {e}"))?;
+    Ok(docs.iter().map(|doc| from_json(doc.root())).collect())
 }
 
-struct Json<'a> {
-    s: &'a [u8],
-    i: usize,
-}
-
-impl Json<'_> {
-    fn err<T>(&self, msg: &str) -> Result<T, String> {
-        Err(format!("json: {msg} at byte {}", self.i))
-    }
-
-    fn ws(&mut self) {
-        while self.i < self.s.len() && matches!(self.s[self.i], b' ' | b'\t' | b'\n' | b'\r') {
-            self.i += 1;
-        }
-    }
-
-    fn lit(&mut self, word: &str, v: Data) -> Result<Data, String> {
-        if self.s[self.i..].starts_with(word.as_bytes()) {
-            self.i += word.len();
-            Ok(v)
-        } else {
-            self.err("bad literal")
-        }
-    }
-
-    fn value(&mut self) -> Result<Data, String> {
-        self.ws();
-        match self.s.get(self.i) {
-            None => self.err("unexpected end"),
-            Some(b'n') => self.lit("null", Data::Null),
-            Some(b't') => self.lit("true", Data::Bool(true)),
-            Some(b'f') => self.lit("false", Data::Bool(false)),
-            Some(b'"') => Ok(Data::Str(self.string()?)),
-            Some(b'[') => {
-                self.i += 1;
-                let mut items = Vec::new();
-                self.ws();
-                if self.s.get(self.i) == Some(&b']') {
-                    self.i += 1;
-                    return Ok(Data::Seq(items));
-                }
-                loop {
-                    items.push(self.value()?);
-                    self.ws();
-                    match self.s.get(self.i) {
-                        Some(b',') => self.i += 1,
-                        Some(b']') => {
-                            self.i += 1;
-                            return Ok(Data::Seq(items));
-                        }
-                        _ => return self.err("expected , or ]"),
-                    }
-                }
-            }
-            Some(b'{') => {
-                self.i += 1;
-                let mut entries = Vec::new();
-                self.ws();
-                if self.s.get(self.i) == Some(&b'}') {
-                    self.i += 1;
-                    return Ok(Data::Map(entries));
-                }
-                loop {
-                    self.ws();
-                    let k = self.string()?;
-                    self.ws();
-                    if self.s.get(self.i) != Some(&b':') {
-                        return self.err("expected :");
-                    }
-                    self.i += 1;
-                    let v = self.value()?;
-                    entries.push((Data::Str(k), v));
-                    self.ws();
-                    match self.s.get(self.i) {
-                        Some(b',') => self.i += 1,
-                        Some(b'}') => {
-                            self.i += 1;
-                            return Ok(Data::Map(entries));
-                        }
-                        _ => return self.err("expected , or }"),
-                    }
-                }
-            }
-            Some(_) => self.number(),
-        }
-    }
-
-    fn number(&mut self) -> Result<Data, String> {
-        let start = self.i;
-        while self.i < self.s.len()
-            && matches!(
-                self.s[self.i],
-                b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9'
-            )
-        {
-            self.i += 1;
-        }
-        let t = std::str::from_utf8(&self.s[start..self.i]).unwrap_or("");
-        if let Ok(i) = t.parse::<i128>() {
-            return Ok(Data::Int(i));
-        }
-        t.parse::<f64>()
-            .map(Data::Float)
-            .or_else(|_| self.err("bad number"))
-    }
-
-    fn hex4(&mut self) -> Result<u32, String> {
-        let h = self
-            .s
-            .get(self.i..self.i + 4)
-            .ok_or("json: short \\u escape")?;
-        self.i += 4;
-        u32::from_str_radix(std::str::from_utf8(h).map_err(|e| e.to_string())?, 16)
-            .map_err(|e| e.to_string())
-    }
-
-    fn string(&mut self) -> Result<String, String> {
-        if self.s.get(self.i) != Some(&b'"') {
-            return self.err("expected string");
-        }
-        self.i += 1;
-        let mut out = Vec::new();
-        loop {
-            let Some(&c) = self.s.get(self.i) else {
-                return self.err("unterminated string");
-            };
-            self.i += 1;
-            match c {
-                b'"' => return String::from_utf8(out).map_err(|e| e.to_string()),
-                b'\\' => {
-                    let Some(&e) = self.s.get(self.i) else {
-                        return self.err("bad escape");
-                    };
-                    self.i += 1;
-                    let ch = match e {
-                        b'"' => '"',
-                        b'\\' => '\\',
-                        b'/' => '/',
-                        b'b' => '\u{8}',
-                        b'f' => '\u{c}',
-                        b'n' => '\n',
-                        b'r' => '\r',
-                        b't' => '\t',
-                        b'u' => {
-                            let hi = self.hex4()?;
-                            let cp = if (0xD800..0xDC00).contains(&hi)
-                                && self.s[self.i..].starts_with(b"\\u")
-                            {
-                                self.i += 2;
-                                let lo = self.hex4()?;
-                                0x10000 + ((hi - 0xD800) << 10) + (lo.wrapping_sub(0xDC00) & 0x3FF)
-                            } else {
-                                hi
-                            };
-                            char::from_u32(cp).unwrap_or('\u{FFFD}')
-                        }
-                        _ => return self.err("bad escape"),
-                    };
-                    let mut buf = [0; 4];
-                    out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
-                }
-                c => out.push(c),
-            }
-        }
+/// A JSON value as `Data`: a number an integer if it reads as one (within
+/// `i128`), else a float.
+fn from_json(v: forgo_lib_json::Value<'_>) -> Data {
+    use forgo_lib_json::Value;
+    match v {
+        Value::Null => Data::Null,
+        Value::Bool(b) => Data::Bool(b),
+        Value::Number(n) => n
+            .as_str()
+            .parse::<i128>()
+            .map_or_else(|_| Data::Float(n.as_f64()), Data::Int),
+        Value::String(s) => Data::Str(s.to_string()),
+        Value::Array(a) => Data::Seq(a.iter().map(from_json).collect()),
+        Value::Object(o) => Data::Map(
+            o.iter()
+                .map(|(k, v)| (Data::Str(k.to_string()), from_json(v)))
+                .collect(),
+        ),
     }
 }
 

@@ -14,9 +14,9 @@
 //! Without the data the test is skipped, unless `SEMVER_NODE_REQUIRED=1`
 //! (as in CI), when it fails.
 
+use forgo_lib_json::{Document, Value};
 use forgo_lib_semver::Version;
 use forgo_lib_semver::npm::{self, CoerceOptions, IdentifierBase, NpmOptions};
-use forgo_lib_yaml::{Document, Elem, Node, Scalar};
 use std::cmp::Ordering;
 use std::path::Path;
 
@@ -32,20 +32,19 @@ enum J {
 }
 
 impl J {
-    fn of(e: &Elem) -> J {
-        match e.node() {
-            Node::Scalar(Scalar::Null) => J::Null,
-            Node::Scalar(Scalar::Bool(b)) => J::Bool(*b),
-            Node::Scalar(Scalar::Num { text }) => J::Num(text.to_string()),
-            Node::Scalar(Scalar::Str(s)) => J::Str(s.to_string()),
-            Node::Seq(items) => J::Arr(items.iter().map(J::of).collect()),
-            Node::Map(entries) => J::Obj(
+    fn of(v: Value<'_>) -> J {
+        match v {
+            Value::Null => J::Null,
+            Value::Bool(b) => J::Bool(b),
+            Value::Number(n) => J::Num(n.as_str().to_string()),
+            Value::String(s) => J::Str(s.to_string()),
+            Value::Array(items) => J::Arr(items.iter().map(J::of).collect()),
+            Value::Object(entries) => J::Obj(
                 entries
                     .iter()
-                    .map(|(k, v)| (k.as_str().unwrap_or_default().to_string(), J::of(v)))
+                    .map(|(k, v)| (k.to_string(), J::of(v)))
                     .collect(),
             ),
-            Node::Alias(_) => panic!("no aliases in JSON"),
         }
     }
 
@@ -452,7 +451,7 @@ fn data() -> Option<String> {
 fn npm_matches_node_semver() {
     let Some(text) = data() else { return };
     let doc = Document::parse(&text).expect("calls.json is JSON");
-    let root = J::of(doc.root().elem());
+    let root = J::of(doc.root());
 
     // 1. Every recorded call.
     let J::Arr(calls) = root.get("calls").expect("calls") else {
