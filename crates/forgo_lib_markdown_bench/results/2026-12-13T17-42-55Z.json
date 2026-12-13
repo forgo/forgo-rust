@@ -1,0 +1,1905 @@
+{
+  "bench": "forgo_lib_markdown",
+  "commit": "ad01ac11f2bd",
+  "dirty": true,
+  "started": "2026-12-13T17:42:55Z",
+  "seconds": 126.501441334,
+  "quick": true,
+  "profile": "release",
+  "machine": {
+    "os": "macos",
+    "arch": "aarch64",
+    "model": "Mac14,6",
+    "cpu": "Apple M2 Max",
+    "p_cores": 8,
+    "e_cores": 4,
+    "logical_cpus": 12,
+    "memory_gib": 32.0,
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)"
+  },
+  "sections": [
+    {
+      "name": "html",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          2.66,
+          1.67,
+          1.37
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          2.29,
+          1.67,
+          1.38
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "gfm",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          2.29,
+          1.67,
+          1.38
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          2.2,
+          1.72,
+          1.41
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "walk",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          2.2,
+          1.72,
+          1.41
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          2.36,
+          1.8,
+          1.45
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "latency",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          2.36,
+          1.8,
+          1.45
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          2.36,
+          1.8,
+          1.45
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "memory",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          2.36,
+          1.8,
+          1.45
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          2.31,
+          1.81,
+          1.45
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "threads",
+      "max_load": 1.0,
+      "before": {
+        "load": [
+          2.31,
+          1.81,
+          1.45
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          2.94,
+          1.96,
+          1.51
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    }
+  ],
+  "cells": [
+    {
+      "section": "html",
+      "crate": "forgo_lib_markdown",
+      "input": "spec.txt",
+      "values": [
+        [
+          203.8909933728804
+        ],
+        [
+          204.15102322007377
+        ],
+        [
+          204.46289844765857
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_markdown (again)",
+      "input": "spec.txt",
+      "values": [
+        [
+          200.02373384672708
+        ],
+        [
+          198.58487127145474
+        ],
+        [
+          204.1543374293196
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "pulldown-cmark",
+      "input": "spec.txt",
+      "values": [
+        [
+          315.03754147022875
+        ],
+        [
+          313.64041983597497
+        ],
+        [
+          316.77646878420643
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "comrak",
+      "input": "spec.txt",
+      "values": [
+        [
+          135.46634667995008
+        ],
+        [
+          135.99290780141845
+        ],
+        [
+          135.18874617730054
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "markdown",
+      "input": "spec.txt",
+      "values": [
+        [
+          6.462265495349985
+        ],
+        [
+          6.371707499203712
+        ],
+        [
+          6.457942184951699
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_markdown",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          142.99404987420678
+        ],
+        [
+          140.41491758450408
+        ],
+        [
+          137.72360947623343
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_markdown (again)",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          142.7856211343745
+        ],
+        [
+          129.9727578471485
+        ],
+        [
+          140.98661144442022
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "pulldown-cmark",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          174.71065897871662
+        ],
+        [
+          169.57682696288532
+        ],
+        [
+          174.36922258822167
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "comrak",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          107.4345286001177
+        ],
+        [
+          107.21049193614735
+        ],
+        [
+          107.57221840295341
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "markdown",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          3.6908506900558287
+        ],
+        [
+          3.690902898770627
+        ],
+        [
+          3.683225518234862
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_markdown",
+      "input": "awesome-rust",
+      "values": [
+        [
+          181.1984387990176
+        ],
+        [
+          179.48241148482282
+        ],
+        [
+          178.9817319149286
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_markdown (again)",
+      "input": "awesome-rust",
+      "values": [
+        [
+          176.0179839218127
+        ],
+        [
+          176.45379937010392
+        ],
+        [
+          179.07333266680436
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "pulldown-cmark",
+      "input": "awesome-rust",
+      "values": [
+        [
+          269.85228605453443
+        ],
+        [
+          271.1596289156727
+        ],
+        [
+          259.73261772315755
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "comrak",
+      "input": "awesome-rust",
+      "values": [
+        [
+          165.73232800671562
+        ],
+        [
+          164.47409601022682
+        ],
+        [
+          159.65647545860438
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "markdown",
+      "input": "awesome-rust",
+      "values": [
+        [
+          10.823343013567143
+        ],
+        [
+          10.915329412644239
+        ],
+        [
+          10.952874085995171
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_markdown",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          140.09402282514625
+        ],
+        [
+          140.59610304747943
+        ],
+        [
+          140.11959167190454
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_markdown (again)",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          140.74231950076285
+        ],
+        [
+          141.11597391360516
+        ],
+        [
+          128.03781995832475
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "pulldown-cmark",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          176.17355255253503
+        ],
+        [
+          175.66803450297297
+        ],
+        [
+          175.1633777105618
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "comrak",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          80.39871885349118
+        ],
+        [
+          78.58554397696928
+        ],
+        [
+          80.83408176511887
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "markdown",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          0.6970671910116067
+        ],
+        [
+          0.7018265489858254
+        ],
+        [
+          0.6984340202562747
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_markdown",
+      "input": "README 1 KB",
+      "values": [
+        [
+          142.44015264785736
+        ],
+        [
+          141.64129132718577
+        ],
+        [
+          142.25498332880989
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_markdown (again)",
+      "input": "README 1 KB",
+      "values": [
+        [
+          141.6975984106474
+        ],
+        [
+          141.90272278441003
+        ],
+        [
+          141.68503576927841
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "pulldown-cmark",
+      "input": "README 1 KB",
+      "values": [
+        [
+          195.1608882044623
+        ],
+        [
+          198.87178948450787
+        ],
+        [
+          195.06325060708213
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "comrak",
+      "input": "README 1 KB",
+      "values": [
+        [
+          85.29518374484763
+        ],
+        [
+          87.75994690588985
+        ],
+        [
+          86.3116132703342
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "markdown",
+      "input": "README 1 KB",
+      "values": [
+        [
+          9.855063664473324
+        ],
+        [
+          9.630283663770221
+        ],
+        [
+          9.802055235772649
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "gfm",
+      "crate": "forgo_lib_markdown",
+      "input": "awesome-rust",
+      "values": [
+        [
+          157.90221637234924
+        ],
+        [
+          153.48817142266776
+        ],
+        [
+          157.6303765066848
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "gfm",
+      "crate": "pulldown-cmark",
+      "input": "awesome-rust",
+      "values": [
+        [
+          268.4469773906703
+        ],
+        [
+          259.20079997959147
+        ],
+        [
+          269.1388731400319
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "gfm",
+      "crate": "comrak",
+      "input": "awesome-rust",
+      "values": [
+        [
+          147.19526775549224
+        ],
+        [
+          148.86650771217913
+        ],
+        [
+          137.28806788399024
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "gfm",
+      "crate": "markdown",
+      "input": "awesome-rust",
+      "values": [
+        [
+          9.401765639730801
+        ],
+        [
+          9.236987142906754
+        ],
+        [
+          9.314595181545288
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "gfm",
+      "crate": "forgo_lib_markdown",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          94.21731743769924
+        ],
+        [
+          93.70778959838407
+        ],
+        [
+          91.96322295293236
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "gfm",
+      "crate": "pulldown-cmark",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          160.79891530880641
+        ],
+        [
+          158.47575876694395
+        ],
+        [
+          150.9732919799649
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "gfm",
+      "crate": "comrak",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          56.68155247110959
+        ],
+        [
+          56.35474590740834
+        ],
+        [
+          55.88700589697736
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "gfm",
+      "crate": "markdown",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          0.3716162699175375
+        ],
+        [
+          0.3657599238646767
+        ],
+        [
+          0.36281088618418095
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "gfm",
+      "crate": "forgo_lib_markdown",
+      "input": "README 1 KB",
+      "values": [
+        [
+          100.71816442948061
+        ],
+        [
+          104.55373977397896
+        ],
+        [
+          103.83708459445565
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "gfm",
+      "crate": "pulldown-cmark",
+      "input": "README 1 KB",
+      "values": [
+        [
+          178.94705643244833
+        ],
+        [
+          182.51820252368972
+        ],
+        [
+          186.11542410335096
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "gfm",
+      "crate": "comrak",
+      "input": "README 1 KB",
+      "values": [
+        [
+          62.777123678543916
+        ],
+        [
+          64.75407458823817
+        ],
+        [
+          65.23173603771647
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "gfm",
+      "crate": "markdown",
+      "input": "README 1 KB",
+      "values": [
+        [
+          7.668593858189017
+        ],
+        [
+          7.920547049698302
+        ],
+        [
+          7.8773040325822805
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "forgo_lib_markdown",
+      "input": "spec.txt",
+      "values": [
+        [
+          308.5953202288897
+        ],
+        [
+          306.7280353251432
+        ],
+        [
+          302.4793848248782
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "pulldown-cmark",
+      "input": "spec.txt",
+      "values": [
+        [
+          454.38110035053353
+        ],
+        [
+          454.51652703080424
+        ],
+        [
+          462.07213663855083
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "comrak",
+      "input": "spec.txt",
+      "values": [
+        [
+          184.79360700496485
+        ],
+        [
+          182.79768440596095
+        ],
+        [
+          182.94102102427544
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "markdown",
+      "input": "spec.txt",
+      "values": [
+        [
+          6.228018298268612
+        ],
+        [
+          6.396578541038165
+        ],
+        [
+          6.391537215046921
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "forgo_lib_markdown",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          180.01099073928452
+        ],
+        [
+          180.04166062143977
+        ],
+        [
+          180.74249220557175
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "pulldown-cmark",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          201.52008841833594
+        ],
+        [
+          198.51491131294858
+        ],
+        [
+          200.316356552115
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "comrak",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          127.2650159363541
+        ],
+        [
+          129.6058018900893
+        ],
+        [
+          126.83569184113178
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "markdown",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          3.5601623756901266
+        ],
+        [
+          3.684034871134556
+        ],
+        [
+          3.676090094075289
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "forgo_lib_markdown",
+      "input": "awesome-rust",
+      "values": [
+        [
+          245.24224245962006
+        ],
+        [
+          261.6229918356597
+        ],
+        [
+          263.2134948790405
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "pulldown-cmark",
+      "input": "awesome-rust",
+      "values": [
+        [
+          327.7062779682307
+        ],
+        [
+          338.1883598909863
+        ],
+        [
+          338.7353861211001
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "comrak",
+      "input": "awesome-rust",
+      "values": [
+        [
+          196.03847207206414
+        ],
+        [
+          203.2134886994108
+        ],
+        [
+          202.60054214281956
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "markdown",
+      "input": "awesome-rust",
+      "values": [
+        [
+          9.485966098365658
+        ],
+        [
+          10.447641685707437
+        ],
+        [
+          10.743841801015817
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "forgo_lib_markdown",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          153.08521692003018
+        ],
+        [
+          150.3312647112178
+        ],
+        [
+          154.27994511194544
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "pulldown-cmark",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          196.74833045696707
+        ],
+        [
+          188.665552144032
+        ],
+        [
+          195.0159034520427
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "comrak",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          98.73568642217921
+        ],
+        [
+          97.35977203228678
+        ],
+        [
+          98.07852493106363
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "markdown",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          0.6836295262069617
+        ],
+        [
+          0.6880164823356164
+        ],
+        [
+          0.6871449224420169
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "forgo_lib_markdown",
+      "input": "README 1 KB",
+      "values": [
+        [
+          154.65178421161622
+        ],
+        [
+          154.36226360255503
+        ],
+        [
+          144.8187022214233
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "pulldown-cmark",
+      "input": "README 1 KB",
+      "values": [
+        [
+          227.77198739628824
+        ],
+        [
+          228.89510745836316
+        ],
+        [
+          222.47741494511362
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "comrak",
+      "input": "README 1 KB",
+      "values": [
+        [
+          112.58936006328585
+        ],
+        [
+          112.17537636989573
+        ],
+        [
+          111.82993031081793
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "walk",
+      "crate": "markdown",
+      "input": "README 1 KB",
+      "values": [
+        [
+          9.545185937506089
+        ],
+        [
+          9.700974284519122
+        ],
+        [
+          9.352639425537065
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "forgo_lib_markdown",
+      "input": "README 1 KB",
+      "values": [
+        [
+          54.459,
+          7.375000000000001,
+          7.75,
+          9.5,
+          11.917000000000002
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "pulldown-cmark",
+      "input": "README 1 KB",
+      "values": [
+        [
+          46.0,
+          5.333,
+          5.458,
+          6.7090000000000005,
+          10.125
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "comrak",
+      "input": "README 1 KB",
+      "values": [
+        [
+          80.875,
+          11.958000000000002,
+          12.375000000000002,
+          15.625,
+          18.958000000000002
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "markdown",
+      "input": "README 1 KB",
+      "values": [
+        [
+          242.458,
+          101.417,
+          103.708,
+          113.417,
+          131.41700000000003
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_markdown",
+      "input": "spec.txt",
+      "values": [
+        [
+          2670.0,
+          1045500.0,
+          1067536.0,
+          789217.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "pulldown-cmark",
+      "input": "spec.txt",
+      "values": [
+        [
+          76.0,
+          931223.0,
+          944640.0,
+          1310735.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "comrak",
+      "input": "spec.txt",
+      "values": [
+        [
+          12385.0,
+          2522247.0,
+          2609296.0,
+          2226753.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "markdown",
+      "input": "spec.txt",
+      "values": [
+        [
+          87219.0,
+          19840080.0,
+          20033024.0,
+          1397862.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_markdown",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          57572.0,
+          7105917.0,
+          7172768.0,
+          5923600.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "pulldown-cmark",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          1462.0,
+          8107027.0,
+          8143360.0,
+          5243107.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "comrak",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          81667.0,
+          11393539.0,
+          11698464.0,
+          9230743.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "markdown",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          691810.0,
+          111946624.0,
+          115414688.0,
+          14708806.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_markdown",
+      "input": "awesome-rust",
+      "values": [
+        [
+          15222.0,
+          3481429.0,
+          3489792.0,
+          2894431.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "pulldown-cmark",
+      "input": "awesome-rust",
+      "values": [
+        [
+          21.0,
+          2652918.0,
+          2656064.0,
+          2621454.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "comrak",
+      "input": "awesome-rust",
+      "values": [
+        [
+          25076.0,
+          5572121.0,
+          5744752.0,
+          4744621.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "markdown",
+      "input": "awesome-rust",
+      "values": [
+        [
+          297348.0,
+          43304576.0,
+          44845824.0,
+          4983553.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_markdown",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          153291.0,
+          39538702.0,
+          39570720.0,
+          34294572.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "pulldown-cmark",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          5153.0,
+          32519364.0,
+          32546080.0,
+          41967460.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "comrak",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          306465.0,
+          73100850.0,
+          74997824.0,
+          66808812.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "markdown",
+      "input": "mixed 2 MB",
+      "values": [
+        [
+          2167902.0,
+          405425692.0,
+          420118448.0,
+          62876679.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_markdown",
+      "input": "README 1 KB",
+      "values": [
+        [
+          90.0,
+          12988.0,
+          13520.0,
+          9445.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "pulldown-cmark",
+      "input": "README 1 KB",
+      "values": [
+        [
+          11.0,
+          19800.0,
+          20000.0,
+          10240.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "comrak",
+      "input": "README 1 KB",
+      "values": [
+        [
+          148.0,
+          18705.0,
+          20880.0,
+          16005.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "markdown",
+      "input": "README 1 KB",
+      "values": [
+        [
+          1031.0,
+          184924.0,
+          191792.0,
+          22274.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_markdown",
+      "input": "spec.txt × 1",
+      "values": [
+        [
+          203.44362187682495
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "pulldown-cmark",
+      "input": "spec.txt × 1",
+      "values": [
+        [
+          307.9978898303709
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "comrak",
+      "input": "spec.txt × 1",
+      "values": [
+        [
+          132.7506333655137
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "markdown",
+      "input": "spec.txt × 1",
+      "values": [
+        [
+          6.3648121581028345
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_markdown",
+      "input": "spec.txt × 2",
+      "values": [
+        [
+          388.22739480752017
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "pulldown-cmark",
+      "input": "spec.txt × 2",
+      "values": [
+        [
+          591.2357299630753
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "comrak",
+      "input": "spec.txt × 2",
+      "values": [
+        [
+          252.9344179936782
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "markdown",
+      "input": "spec.txt × 2",
+      "values": [
+        [
+          11.335720250722316
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_markdown",
+      "input": "spec.txt × 4",
+      "values": [
+        [
+          729.6036606950016
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "pulldown-cmark",
+      "input": "spec.txt × 4",
+      "values": [
+        [
+          1113.275088262807
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "comrak",
+      "input": "spec.txt × 4",
+      "values": [
+        [
+          485.35206618363867
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "markdown",
+      "input": "spec.txt × 4",
+      "values": [
+        [
+          22.36217072935188
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_markdown",
+      "input": "spec.txt × 8",
+      "values": [
+        [
+          1430.7070208616847
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "pulldown-cmark",
+      "input": "spec.txt × 8",
+      "values": [
+        [
+          2109.465340497243
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "comrak",
+      "input": "spec.txt × 8",
+      "values": [
+        [
+          904.5768812247402
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "markdown",
+      "input": "spec.txt × 8",
+      "values": [
+        [
+          36.36011287136926
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_markdown",
+      "input": "spec.txt × 12",
+      "values": [
+        [
+          1779.4396743960697
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "pulldown-cmark",
+      "input": "spec.txt × 12",
+      "values": [
+        [
+          2525.0048145484193
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "comrak",
+      "input": "spec.txt × 12",
+      "values": [
+        [
+          1064.12327094602
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "markdown",
+      "input": "spec.txt × 12",
+      "values": [
+        [
+          44.02354785502853
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_markdown",
+      "input": "README 1 KB × 1",
+      "values": [
+        [
+          130.6447536335
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "pulldown-cmark",
+      "input": "README 1 KB × 1",
+      "values": [
+        [
+          186.63143055447418
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "comrak",
+      "input": "README 1 KB × 1",
+      "values": [
+        [
+          82.43693230356178
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "markdown",
+      "input": "README 1 KB × 1",
+      "values": [
+        [
+          9.358824690017354
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_markdown",
+      "input": "README 1 KB × 2",
+      "values": [
+        [
+          242.72197147703915
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "pulldown-cmark",
+      "input": "README 1 KB × 2",
+      "values": [
+        [
+          345.07810802683423
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "comrak",
+      "input": "README 1 KB × 2",
+      "values": [
+        [
+          156.60182358398106
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "markdown",
+      "input": "README 1 KB × 2",
+      "values": [
+        [
+          17.219870950412165
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_markdown",
+      "input": "README 1 KB × 4",
+      "values": [
+        [
+          434.7168874185535
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "pulldown-cmark",
+      "input": "README 1 KB × 4",
+      "values": [
+        [
+          667.9913679037402
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "comrak",
+      "input": "README 1 KB × 4",
+      "values": [
+        [
+          291.58675269871395
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "markdown",
+      "input": "README 1 KB × 4",
+      "values": [
+        [
+          31.502092621090924
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_markdown",
+      "input": "README 1 KB × 8",
+      "values": [
+        [
+          729.893697695032
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "pulldown-cmark",
+      "input": "README 1 KB × 8",
+      "values": [
+        [
+          1314.1052545019643
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "comrak",
+      "input": "README 1 KB × 8",
+      "values": [
+        [
+          515.2866674165045
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "markdown",
+      "input": "README 1 KB × 8",
+      "values": [
+        [
+          54.20659436959141
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_markdown",
+      "input": "README 1 KB × 12",
+      "values": [
+        [
+          880.5500855000613
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "pulldown-cmark",
+      "input": "README 1 KB × 12",
+      "values": [
+        [
+          1556.1433483987068
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "comrak",
+      "input": "README 1 KB × 12",
+      "values": [
+        [
+          643.7634047437751
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "markdown",
+      "input": "README 1 KB × 12",
+      "values": [
+        [
+          64.8251383909332
+        ]
+      ],
+      "failure": null
+    }
+  ]
+}

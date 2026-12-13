@@ -1,0 +1,50 @@
+# Benchmarks and comparisons of forgo_lib_markdown with the other Rust
+# Markdown crates.
+#
+# Not a member of the root workspace (see the root Cargo.toml `exclude`):
+# it has its own [workspace] and Cargo.lock, so the crates it compares
+# against never appear in the main lockfile. forgo_lib_markdown itself
+# stays dependency-free.
+#
+#   cargo run --release --manifest-path crates/forgo_lib_markdown_bench/Cargo.toml --bin quick
+#
+# See README.md.
+
+[package]
+name = "forgo_lib_markdown_bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+forgo_lib_markdown = { path = "../forgo_lib_markdown" }
+forgo_bench_harness = { path = "../forgo_bench_harness" }
+comrak = { version = "=1.4.0", default-features = false }
+markdown = "=1.0.0"
+pulldown-cmark = { version = "=0.13.6", default-features = false, features = ["html"] }
+
+[[test]]
+name = "harness"
+
+[[test]]
+name = "compliance"
+
+# Cargo's release defaults, written out so every benchmark crate builds the
+# same way, plus line tables for profilers.
+[profile.release]
+opt-level = 3
+debug = 1
+lto = false
+codegen-units = 16
+incremental = false
+panic = "unwind"
+
+# The same with fat LTO, to check that the rankings don't depend on it:
+# `cargo run --profile release-lto --bin report -- run`.
+[profile.release-lto]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
