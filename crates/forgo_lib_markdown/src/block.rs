@@ -7,9 +7,10 @@
 
 use std::collections::HashMap;
 
+use crate::ParseOptions;
 use crate::doc::{
-    BlockData, CodeData, DefinitionData, Document, Kind, LAST_LINE_BLANK, Line, ListData, NONE,
-    OPEN,
+    BlockData, CodeData, DefinitionData, Document, FootnoteData, Kind, LAST_LINE_BLANK, Line,
+    ListData, NONE, OPEN,
 };
 use crate::escape;
 use crate::refs;
@@ -19,8 +20,8 @@ const TAB_STOP: usize = 4;
 const CODE_INDENT: usize = 4;
 
 /// Parse `text` into its blocks.
-pub(crate) fn parse(text: &str) -> Document {
-    let mut p = Parser::new(text);
+pub(crate) fn parse(text: &str, options: &ParseOptions) -> Document {
+    let mut p = Parser::new(text, *options);
     let b = text.as_bytes();
     let mut i = if text.starts_with('\u{feff}') { 3 } else { 0 };
     while i < b.len() {
@@ -41,6 +42,9 @@ pub(crate) fn parse(text: &str) -> Document {
 struct Parser<'s> {
     src: &'s str,
     b: &'s [u8],
+    options: ParseOptions,
+    /// Table columns' alignments.
+    aligns: Vec<u8>,
     blocks: Vec<BlockData>,
     lines: Vec<Line>,
     side: String,
@@ -75,10 +79,12 @@ struct Parser<'s> {
 }
 
 impl<'s> Parser<'s> {
-    fn new(src: &'s str) -> Parser<'s> {
+    fn new(src: &'s str, options: ParseOptions) -> Parser<'s> {
         Parser {
             src,
             b: src.as_bytes(),
+            options,
+            aligns: Vec::new(),
             blocks: vec![BlockData {
                 kind: Kind::Document,
                 parent: NONE,
@@ -129,6 +135,16 @@ impl<'s> Parser<'s> {
                 self.blocks[id].end = end.max(self.blocks[id].start);
             }
         }
+        // Footnote definitions by label: the first of each.
+        let mut footnotes = HashMap::new();
+        for (id, b) in self.blocks.iter().enumerate() {
+            if let Kind::FootnoteDefinition(f) = b.kind {
+                let label = &self.side[f.label.0 as usize..f.label.1 as usize];
+                footnotes
+                    .entry(refs::normalize_label(label))
+                    .or_insert(id as u32);
+            }
+        }
         // Inlines last: links may refer to definitions further on.
         let mut inlines = Vec::new();
         let mut links = Vec::new();
@@ -141,6 +157,8 @@ impl<'s> Parser<'s> {
             side: &mut self.side,
             definitions: &self.definitions,
             labels: &self.labels,
+            footnotes: &footnotes,
+            options: self.options,
         }
         .parse_all();
         Document {
@@ -152,6 +170,8 @@ impl<'s> Parser<'s> {
             labels: self.labels,
             inlines,
             links,
+            options: self.options,
+            aligns: self.aligns,
         }
     }
 
@@ -503,6 +523,13 @@ impl<'s> Parser<'s> {
                 Kind::CodeBlock(code) => self.code_prefix(container, code)?,
                 Kind::HtmlBlock(kind) => kind <= 5 || !self.blank,
                 Kind::Paragraph => !self.blank,
+                // A table goes on while its lines are rows.
+                Kind::Table { .. } => {
+                    let (line, fns) = self.line();
+                    !self.blank && scan::table_row(line, fns).is_some()
+                }
+                Kind::FootnoteDefinition(_) => self.footnote_prefix(),
+                Kind::TableRow { .. } | Kind::TableCell { .. } => false,
                 // A heading or thematic break is one line.
                 Kind::Heading { .. } | Kind::ThematicBreak => false,
                 Kind::Document | Kind::List(_) => true,
@@ -526,6 +553,17 @@ impl<'s> Parser<'s> {
             true
         } else {
             false
+        }
+    }
+
+    /// A footnote definition goes on with four columns of indentation,
+    /// or an empty line.
+    fn footnote_prefix(&mut self) -> bool {
+        if self.indent >= 4 {
+            self.advance_offset(4, true);
+            true
+        } else {
+            self.line_start == self.line_end
         }
     }
 
@@ -638,6 +676,13 @@ impl<'s> Parser<'s> {
                     self.advance_offset(self.line_end - self.offset, false);
                 }
             } else if !indented
+                && paragraph
+                && self.options.tables
+                && let Some(table) = self.open_table(*container, line, fns)
+            {
+                *container = table;
+                self.advance_offset(self.line_end - self.offset, false);
+            } else if !indented
                 && !(paragraph && !all_matched)
                 && self.thematic_break_kill <= self.first_nonspace
                 && match scan::thematic_break(line, fns) {
@@ -650,6 +695,19 @@ impl<'s> Parser<'s> {
             {
                 *container = self.add_child(*container, Kind::ThematicBreak, start);
                 self.advance_offset(self.line_end - self.offset, false);
+            } else if !indented
+                && self.options.footnotes
+                && let Some((len, label)) = scan::footnote_definition(line, fns)
+            {
+                let label =
+                    self.push_side(&self.src[self.line_start + label.0..self.line_start + label.1]);
+                self.advance_offset(self.first_nonspace + len - self.offset, false);
+                let data = FootnoteData {
+                    label,
+                    number: 0,
+                    refs: 0,
+                };
+                *container = self.add_child(*container, Kind::FootnoteDefinition(data), start);
             } else if (!indented || matches!(kind, Kind::List(_)))
                 && self.indent < 4
                 && let Some(marker) = scan::list_marker(line, fns, paragraph)
@@ -672,14 +730,23 @@ impl<'s> Parser<'s> {
                 } else {
                     marker.len + spaces
                 };
-                let data = ListData {
+                let mut data = ListData {
                     ordered: marker.ordered,
                     char: marker.char,
                     start: marker.start,
                     padding: padding as u32,
                     marker_offset,
                     tight: true,
+                    task: 0,
                 };
+                // A task list item: `[ ]` or `[x]` first, then a space.
+                if self.options.task_lists {
+                    let (line, _) = self.line();
+                    if let Some(checked) = scan::task_marker(line, self.offset - self.line_start) {
+                        data.task = if checked { 2 } else { 1 };
+                        self.advance_offset(3, false);
+                    }
+                }
                 let continues = matches!(kind, Kind::List(list)
                     if list.ordered == data.ordered && list.char == data.char);
                 if !continues {
@@ -722,7 +789,7 @@ impl<'s> Parser<'s> {
         let blank = self.blank
             && !matches!(
                 kind,
-                Kind::BlockQuote | Kind::Heading { .. } | Kind::ThematicBreak
+                Kind::BlockQuote | Kind::Heading { .. } | Kind::ThematicBreak | Kind::Table { .. }
             )
             && !matches!(kind, Kind::CodeBlock(code) if code.fenced)
             && !(matches!(kind, Kind::Item(_))
@@ -763,6 +830,13 @@ impl<'s> Parser<'s> {
                 }
             }
             _ if self.blank => {}
+            Kind::Table { .. } => {
+                let (line, fns) = self.line();
+                if let Some(cells) = scan::table_row(line, fns) {
+                    let span = (self.first_nonspace, self.line_end);
+                    self.add_row(container, span, self.line_start, &cells, false);
+                }
+            }
             Kind::Heading { setext: true, .. } => {}
             Kind::Heading { .. } => {
                 let end = self.heading_end();
@@ -808,6 +882,95 @@ impl<'s> Parser<'s> {
         }
     }
 
+    /// A table, if this line (at `fns`) is a delimiter row whose cells are
+    /// as many as those of paragraph `id`'s last line, its header. The
+    /// paragraph keeps the lines before the header.
+    fn open_table(&mut self, id: u32, line: &[u8], fns: usize) -> Option<u32> {
+        let aligns = scan::table_delimiter_row(line, fns)?;
+        let (a, b) = self.blocks[id as usize].lines;
+        if a == b {
+            return None;
+        }
+        let header = self.lines[b as usize - 1];
+        let header_text = &self.b[header.start as usize..header.end as usize];
+        let cells = scan::table_row(header_text, 0)?;
+        if cells.len() != aligns.len() {
+            return None;
+        }
+        // The paragraph without its last line.
+        let end = if a < b - 1 {
+            Some(self.lines[b as usize - 2].end)
+        } else {
+            None
+        };
+        let block = self.data(id);
+        block.lines.1 = b - 1;
+        block.end = end.unwrap_or(block.start);
+        // (`current` stays the closed paragraph, the last block this line
+        // matched; adding the row makes the table current.)
+        let parent = self.finalize(id);
+        let first = self.aligns.len() as u32;
+        self.aligns.extend_from_slice(&aligns);
+        let table = self.add_child(
+            parent,
+            Kind::Table {
+                aligns: (first, self.aligns.len() as u32),
+            },
+            header.start as usize,
+        );
+        self.add_row(
+            table,
+            (header.start as usize, header.end as usize),
+            header.start as usize,
+            &cells,
+            true,
+        );
+        self.data(table).end = self.line_end as u32;
+        Some(table)
+    }
+
+    /// Add a row to `table`: cells at ranges of a line starting at byte
+    /// `line_start`, as many as the table has columns (the ones past them
+    /// dropped, the missing ones empty). The row starts at `start`.
+    fn add_row(
+        &mut self,
+        table: u32,
+        (start, row_end): (usize, usize),
+        line_start: usize,
+        cells: &[(usize, usize)],
+        header: bool,
+    ) {
+        let Kind::Table { aligns } = self.kind(table) else {
+            return;
+        };
+        let row = self.add_child(table, Kind::TableRow { header }, start);
+        let mut end = start as u32;
+        for column in 0..aligns.1 - aligns.0 {
+            let (a, b) = cells.get(column as usize).map_or((end, end), |&(a, b)| {
+                ((line_start + a) as u32, (line_start + b) as u32)
+            });
+            let cell = self.add_child(row, Kind::TableCell { column }, a as usize);
+            let n = self.lines.len() as u32;
+            if a < b {
+                self.lines.push(Line {
+                    start: a,
+                    end: b,
+                    spaces: 0,
+                });
+            }
+            let lines = (n, self.lines.len() as u32);
+            let c = self.data(cell);
+            c.lines = lines;
+            c.end = b;
+            c.flags &= !OPEN;
+            end = end.max(b);
+        }
+        let r = self.data(row);
+        r.end = row_end as u32;
+        r.flags &= !OPEN;
+        self.data(table).end = row_end as u32;
+    }
+
     /// Add the rest of the line (a tab partly taken giving its spaces).
     fn add_line(&mut self, id: u32) {
         let mut spaces = 0;
@@ -840,8 +1003,15 @@ impl<'s> Parser<'s> {
 /// Whether a block of kind `parent` can hold one of kind `child`.
 fn can_contain(parent: Kind, child: Kind) -> bool {
     match parent {
-        Kind::Document | Kind::BlockQuote | Kind::Item(_) => !matches!(child, Kind::Item(_)),
+        Kind::Document | Kind::BlockQuote | Kind::Item(_) | Kind::FootnoteDefinition(_) => {
+            !matches!(
+                child,
+                Kind::Item(_) | Kind::TableRow { .. } | Kind::TableCell { .. }
+            )
+        }
         Kind::List(_) => matches!(child, Kind::Item(_)),
+        Kind::Table { .. } => matches!(child, Kind::TableRow { .. }),
+        Kind::TableRow { .. } => matches!(child, Kind::TableCell { .. }),
         _ => false,
     }
 }
@@ -850,6 +1020,6 @@ fn can_contain(parent: Kind, child: Kind) -> bool {
 fn accepts_lines(kind: Kind) -> bool {
     matches!(
         kind,
-        Kind::Paragraph | Kind::Heading { .. } | Kind::CodeBlock(_)
+        Kind::Paragraph | Kind::Heading { .. } | Kind::CodeBlock(_) | Kind::Table { .. }
     )
 }

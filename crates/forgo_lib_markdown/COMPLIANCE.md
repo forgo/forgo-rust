@@ -1,13 +1,16 @@
 # Compliance
 
 forgo_lib_markdown implements Markdown as
-[CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/) specifies it.
+[CommonMark 0.31.2](https://spec.commonmark.org/0.31.2/) specifies it,
+and GitHub Flavored Markdown's extensions as github.com's cmark-gfm
+writes them.
 
 | Check | Inputs | Result |
 |---|---|---|
 | CommonMark spec examples | 652 | all 652 written exactly as the spec writes them |
-| Robustness | the spec's examples and our own documents, cut short and with one character changed at every position (about 47,000) | no panics; the same HTML every time; well-formed trees |
-| Slow inputs | 36 built to be slow (deep nesting, long lines of markers, cmark's pathological inline cases, unclosed comments and quotes repeated) | each parses in milliseconds |
+| GFM extension examples | 52: the GFM spec's 22 for tables, strikethrough, autolinks and the tag filter; cmark-gfm's `extensions.txt`, 30 (those, footnotes, task lists) | all 52 written exactly as cmark-gfm writes them |
+| Robustness | the spec's and GFM's examples and our own documents, cut short and with one character changed at every position (about 66,000), each read as CommonMark and as GFM | no panics; the same HTML every time; well-formed trees |
+| Slow inputs | 48 built to be slow (deep nesting, long lines of markers, cmark's pathological inline cases, unclosed comments and quotes repeated; wide tables, `www.` and `@` repeated, many footnotes) | each parses in milliseconds |
 
 ## The CommonMark spec
 
@@ -17,6 +20,18 @@ at tag 0.31.2 (commit `9103e34`, pinned in
 spec's exactly (no normalizing). All 652 pass, in every section.
 `tests/commonmark_known_failures.txt` would list any that don't (the
 test fails if a listed one passes, or any other fails); it lists none.
+
+## GitHub Flavored Markdown
+
+`tests/gfm_spec.rs` runs the extension examples of the GFM spec
+(`test/spec.txt` in cmark-gfm 0.29.0.gfm.14, commit `7fe8904`, pinned in
+`scripts/fetch-gfm-spec.sh`: those marked table, strikethrough, autolink
+and tagfilter) and all of cmark-gfm's `test/extensions.txt`, parsed with
+`ParseOptions::gfm()`, and compares the HTML with cmark-gfm's exactly.
+All 52 pass. GFM's spec builds on CommonMark 0.29, so its core examples
+aren't run: 0.31.2's are, by `commonmark_spec.rs`. (The spec's two task
+list examples are marked disabled, as cmark-gfm's output differs from
+them; `extensions.txt` tests task lists as cmark-gfm writes them.)
 
 The spec's text is licensed CC-BY-SA 4.0; it is fetched for the tests,
 not part of this crate.
@@ -37,6 +52,12 @@ not part of this crate.
   reference implementation decides first).
 - **Collapsed references** are `[]` exactly: `[foo][ ]` is the shortcut
   `[foo]` and the text `[ ]`, since `[ ]` isn't a link label.
+- **GFM's extensions** behave as cmark-gfm's (its C source, read
+  alongside its tests): `![^` is `!` and a footnote reference; autolinks
+  aren't made inside link text; a footnote definition goes on with four
+  columns of indentation or an empty line; emphasis and host names see
+  punctuation as each spec does (CommonMark 0.31.2's P and S categories
+  for emphasis, GFM's P categories for autolink host names).
 - **A thematic break** ends at its line. (The reference implementation
   keeps it open, so a blank line after one in a list item doesn't make
   the list loose; the spec's definition of a loose list says it does.)

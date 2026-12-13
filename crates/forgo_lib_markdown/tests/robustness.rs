@@ -4,7 +4,7 @@
 //! spans inside the text, inside their parent's, in order; lists holding
 //! only items. And inputs built to be slow, in time.
 
-use forgo_lib_markdown::{Block, BlockKind, Document};
+use forgo_lib_markdown::{Block, BlockKind, Document, ParseOptions};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,7 @@ const OURS: &[&str] = &[
     "# Title\n\nText *with* `code`.\n\n- one\n- two\n\n  more\n\n> quote\n> > deeper\n\n```rust\nfn main() {}\n```\n",
     "1. a\n   1. b\n      - c\n\n        code\n2. d\n\n<div>\n\nx\n</div>\n\n[ref]: /url 'title'\n",
     "\t- tab\n\t\t- tabs\n>\t> mixed\n    indented\n***\n___\nSetext\n===\n",
+    "| a | b |\n|:-|-:|\n| `c\\|d` | ~~e~~ |\nf\n\n- [ ] task www.x.org\n- [x] done a@b.co\n\nNote[^1].\n\n[^1]: The note\n    more <style>x</style>\n",
 ];
 
 /// Characters that make and break blocks.
@@ -19,11 +20,35 @@ const PROBES: &[char] = &[
     ' ', '\t', '\n', '\r', '>', '-', '`', '<', '*', '[', '#', '=', '\0',
 ];
 
-/// The documents: the spec's examples, if fetched, and ours.
+/// The documents: the spec's examples (and GFM's), if fetched, and ours.
 fn documents() -> Vec<String> {
-    let path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/commonmark-spec-data/spec.txt");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
     let mut docs: Vec<String> = OURS.iter().map(|s| s.to_string()).collect();
+    for gfm in ["gfm-spec-data/spec.txt", "gfm-spec-data/extensions.txt"] {
+        let Ok(text) = std::fs::read_to_string(dir.join(gfm)) else {
+            continue;
+        };
+        let fence = "`".repeat(32);
+        let mut lines = text.lines();
+        while let Some(line) = lines.next() {
+            let Some(kind) = line.strip_prefix(&format!("{fence} example")) else {
+                continue;
+            };
+            let mut md = String::new();
+            for line in lines.by_ref() {
+                if line == "." {
+                    break;
+                }
+                md.push_str(line);
+                md.push('\n');
+            }
+            // The extension examples only (the core ones are CommonMark's).
+            if gfm.ends_with("extensions.txt") || !kind.trim().is_empty() {
+                docs.push(md.replace('→', "\t"));
+            }
+        }
+    }
+    let path = dir.join("commonmark-spec-data/spec.txt");
     match std::fs::read_to_string(path) {
         Ok(spec) => {
             let fence = "`".repeat(32);
@@ -51,11 +76,20 @@ fn documents() -> Vec<String> {
     docs
 }
 
-/// Parse, write, and check the tree.
+/// Parse (as CommonMark, and as GFM), write, and check the tree.
 fn check(text: &str) {
-    let doc = Document::parse(text);
+    check_with(text, &ParseOptions::default());
+    check_with(text, &ParseOptions::gfm());
+}
+
+fn check_with(text: &str, options: &ParseOptions) {
+    let doc = Document::parse_with(text, options);
     let html = doc.to_html();
-    assert_eq!(Document::parse(text).to_html(), html, "{text:?}");
+    assert_eq!(
+        Document::parse_with(text, options).to_html(),
+        html,
+        "{text:?}"
+    );
     let root = doc.root();
     assert_eq!(root.span(), 0..text.len());
     // Without recursion: deep inputs.
@@ -80,6 +114,16 @@ fn check(text: &str) {
             let in_list = matches!(block.kind(), BlockKind::List(_));
             let item = matches!(child.kind(), BlockKind::Item(_));
             assert_eq!(in_list, item, "{text:?}: lists hold items, and only lists");
+            let in_table = matches!(block.kind(), BlockKind::Table { .. });
+            let row = matches!(child.kind(), BlockKind::TableRow { .. });
+            assert_eq!(in_table, row, "{text:?}: tables hold rows, and only tables");
+            if let BlockKind::Table { columns } = block.kind() {
+                assert_eq!(
+                    child.children().count(),
+                    columns,
+                    "{text:?}: a cell per column"
+                );
+            }
             todo.push(child);
         }
     }
@@ -195,5 +239,44 @@ fn pathological_inputs_parse_in_time() {
         let elapsed = start.elapsed();
         // Generous for debug builds; each takes milliseconds in release.
         assert!(elapsed < Duration::from_secs(10), "{name}: {elapsed:?}");
+    }
+    let gfm_cases = [
+        (
+            "table columns",
+            "|a".repeat(20_000) + "|\n" + &"|-".repeat(20_000) + "|\n",
+        ),
+        (
+            "rows wider than the header",
+            "|a|\n|-|\n".to_string() + &format!("{}\n", "|b".repeat(50_000)).repeat(20),
+        ),
+        (
+            "many table rows",
+            "|a|b|\n|-|-|\n".to_string() + &"|c|d|\n".repeat(50_000),
+        ),
+        ("tildes", "~a ".repeat(50_000) + &"~~b~ ".repeat(20_000)),
+        ("www repeated", "www.a.com ".repeat(30_000)),
+        ("www with no end", "www.".to_string() + &"a.".repeat(50_000)),
+        ("schemes", "http://".repeat(50_000)),
+        ("at signs", "a@".repeat(50_000)),
+        ("emails", "a.b@c.de ".repeat(30_000)),
+        ("long local parts", ("x".repeat(1000) + "@").repeat(200)),
+        (
+            "footnote references",
+            "[^n]".repeat(50_000) + "\n\n[^n]: note\n",
+        ),
+        (
+            "footnote definitions",
+            (0..20_000).map(|i| format!("[^{i}]: n\n")).collect(),
+        ),
+    ];
+    for (name, text) in gfm_cases {
+        let start = Instant::now();
+        let doc = Document::parse_with(&text, &ParseOptions::gfm());
+        let _ = doc.to_html();
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(10),
+            "{name} (GFM): {elapsed:?}"
+        );
     }
 }

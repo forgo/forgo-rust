@@ -63,9 +63,16 @@ pub(crate) enum IKind {
     Html(Text),
     Emphasis,
     Strong,
+    Strikethrough,
     /// A link or image: [`Document::links`].
     Link(u32),
     Image(u32),
+    /// A footnote reference: the definition (a block), and which of its
+    /// references this is (from 1).
+    FootnoteRef {
+        definition: u32,
+        index: u32,
+    },
 }
 
 /// An inline in the arena.
@@ -112,6 +119,19 @@ pub(crate) struct ListData {
     /// Columns before the marker.
     pub(crate) marker_offset: u32,
     pub(crate) tight: bool,
+    /// A task list item's checkbox: 0 none, 1 unchecked, 2 checked.
+    pub(crate) task: u8,
+}
+
+/// A footnote definition's label, and its number in the order of first
+/// references (0 when nothing refers to it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FootnoteData {
+    /// As written, in [`Document::side`].
+    pub(crate) label: (u32, u32),
+    pub(crate) number: u32,
+    /// How many references it has.
+    pub(crate) refs: u32,
 }
 
 /// A code block's kind and fence.
@@ -141,6 +161,19 @@ pub(crate) enum Kind {
     CodeBlock(CodeData),
     /// An HTML block of start condition 1 to 7.
     HtmlBlock(u8),
+    /// A table: its columns' alignments, a range of
+    /// [`Document::aligns`].
+    Table {
+        aligns: (u32, u32),
+    },
+    TableRow {
+        header: bool,
+    },
+    /// A cell, in column `column` of its table.
+    TableCell {
+        column: u32,
+    },
+    FootnoteDefinition(FootnoteData),
 }
 
 /// Still open, taking lines.
@@ -208,6 +241,9 @@ pub struct Document {
     pub(crate) labels: HashMap<String, u32>,
     pub(crate) inlines: Vec<InlineData>,
     pub(crate) links: Vec<LinkData>,
+    pub(crate) options: crate::ParseOptions,
+    /// Table columns' alignments (0 none, 1 left, 2 center, 3 right).
+    pub(crate) aligns: Vec<u8>,
 }
 
 impl Document {
@@ -311,6 +347,29 @@ impl<'a> Block<'a> {
                 info: self.doc.side_text(code.info),
             },
             Kind::HtmlBlock(_) => BlockKind::HtmlBlock,
+            Kind::Table { aligns } => BlockKind::Table {
+                columns: (aligns.1 - aligns.0) as usize,
+            },
+            Kind::TableRow { header } => BlockKind::TableRow { header },
+            Kind::TableCell { column } => {
+                let row = self.doc.block(self.id).parent;
+                let table = self.doc.block(row).parent;
+                let align = match self.doc.block(table).kind {
+                    Kind::Table { aligns } => self.doc.aligns[(aligns.0 + column) as usize],
+                    _ => 0,
+                };
+                BlockKind::TableCell {
+                    align: match align {
+                        1 => Align::Left,
+                        2 => Align::Center,
+                        3 => Align::Right,
+                        _ => Align::None,
+                    },
+                }
+            }
+            Kind::FootnoteDefinition(f) => BlockKind::FootnoteDefinition {
+                label: self.doc.side_text(f.label),
+            },
         }
     }
 
@@ -487,6 +546,40 @@ pub enum BlockKind<'a> {
     },
     /// HTML, kept as written.
     HtmlBlock,
+    /// A table (GFM): its rows, the header first.
+    Table {
+        /// How many columns (its header's cells).
+        columns: usize,
+    },
+    /// A row of a table: its cells, one per column.
+    TableRow {
+        /// The header row.
+        header: bool,
+    },
+    /// A table cell: its inlines are its content.
+    TableCell {
+        /// Its column's alignment.
+        align: Align,
+    },
+    /// A footnote definition (GFM): `[^label]:` and its blocks.
+    FootnoteDefinition {
+        /// The label, as written.
+        label: &'a str,
+    },
+}
+
+/// A table column's alignment, from its delimiter row.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Align {
+    /// `---`
+    None,
+    /// `:--`
+    Left,
+    /// `:-:`
+    Center,
+    /// `--:`
+    Right,
 }
 
 /// A list's (or list item's) marker and spacing.
@@ -514,6 +607,15 @@ impl List {
     /// paragraphs are written without `<p>`). For a list item, its list's.
     pub fn is_tight(&self) -> bool {
         self.0.tight
+    }
+
+    /// A task list item's checkbox (GFM): `Some(checked)`.
+    pub fn task(&self) -> Option<bool> {
+        match self.0.task {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
     }
 }
 
@@ -589,8 +691,16 @@ impl<'a> Inline<'a> {
             IKind::Html(t) => InlineKind::Html(doc.text_of(t)),
             IKind::Emphasis => InlineKind::Emphasis,
             IKind::Strong => InlineKind::Strong,
+            IKind::Strikethrough => InlineKind::Strikethrough,
             IKind::Link(l) => InlineKind::Link(Link::new(doc, l)),
             IKind::Image(l) => InlineKind::Image(Link::new(doc, l)),
+            IKind::FootnoteRef { definition, .. } => match doc.block(definition).kind {
+                Kind::FootnoteDefinition(f) => InlineKind::FootnoteReference {
+                    label: doc.side_text(f.label),
+                    number: f.number,
+                },
+                _ => unreachable!("references are to definitions"),
+            },
         }
     }
 
@@ -672,6 +782,16 @@ pub enum InlineKind<'a> {
     Emphasis,
     /// `**` or `__` around it.
     Strong,
+    /// `~~` or `~` around it (GFM).
+    Strikethrough,
+    /// A footnote reference (GFM): `[^label]`, to a definition.
+    FootnoteReference {
+        /// Its definition's label, as written there.
+        label: &'a str,
+        /// The note's number: notes are numbered in the order they are
+        /// first referred to.
+        number: u32,
+    },
     /// A link; its text is its children.
     Link(Link<'a>),
     /// An image; its description is its children.

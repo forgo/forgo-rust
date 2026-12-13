@@ -144,11 +144,11 @@ fn escapes_and_references() {
         })
         .collect();
     assert_eq!(joined, "*not* & © AB &bogus; \\q");
-    // An escaped character's span holds its backslash; the text after it
-    // in the document joins it.
+    // Text either side of escapes and references is one text, its span
+    // the whole of it as written.
     let first = inlines(&doc)[0];
-    assert_eq!(first.kind(), InlineKind::Text("*not"));
-    assert_eq!(&text[first.span()], "\\*not");
+    assert_eq!(inlines(&doc).len(), 1);
+    assert_eq!(&text[first.span()], text.trim_end());
     // In headings too, across a block quote's lines.
     let doc = Document::parse("> # A *b*\n> c [d\n> e](f)\n");
     let quote = doc.root().children().next().unwrap();

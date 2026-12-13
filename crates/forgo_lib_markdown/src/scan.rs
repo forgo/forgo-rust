@@ -403,6 +403,118 @@ pub(crate) fn html_block_end(line: &[u8], i: usize, kind: u8) -> bool {
     }
 }
 
+/// A table row from `i`: its cells, separated by `|` (`\\|` is a pipe,
+/// not a separator), leading and trailing pipes optional; each cell's
+/// range in the line, trimmed. `None` if no cell. (As cmark-gfm's
+/// `row_from_string` reads one line.)
+pub(crate) fn table_row(line: &[u8], i: usize) -> Option<Vec<(usize, usize)>> {
+    // A pipe and the spaces after it.
+    let cell_end = |at: usize| -> usize {
+        if line.get(at) == Some(&b'|') {
+            1 + line[at + 1..]
+                .iter()
+                .take_while(|&&c| c == b' ' || c == b'\t')
+                .count()
+        } else {
+            0
+        }
+    };
+    let cell = |at: usize| -> usize {
+        let mut j = at;
+        while j < line.len() {
+            match line[j] {
+                b'|' => break,
+                b'\\' if line.get(j + 1) == Some(&b'|') => j += 2,
+                _ => j += 1,
+            }
+        }
+        j - at
+    };
+    let mut cells = Vec::new();
+    let mut offset = i + cell_end(i);
+    let mut more = true;
+    while offset < line.len() && more {
+        let n = cell(offset);
+        let pipe = cell_end(offset + n);
+        if n > 0 || pipe > 0 {
+            let (mut a, mut b) = (offset, offset + n);
+            while a < b && matches!(line[a], b' ' | b'\t') {
+                a += 1;
+            }
+            while b > a && matches!(line[b - 1], b' ' | b'\t') {
+                b -= 1;
+            }
+            cells.push((a, b));
+        }
+        offset += n + pipe;
+        if pipe == 0 {
+            // The last cell: only spaces may follow.
+            while matches!(line.get(offset), Some(b' ' | b'\t')) {
+                offset += 1;
+            }
+            more = false;
+        }
+    }
+    (offset == line.len() && !cells.is_empty()).then_some(cells)
+}
+
+/// A table's delimiter row from `i`: each cell's alignment (0 none, 1
+/// left, 2 center, 3 right), if every cell is `:?-+:?`.
+pub(crate) fn table_delimiter_row(line: &[u8], i: usize) -> Option<Vec<u8>> {
+    let cells = table_row(line, i)?;
+    cells
+        .iter()
+        .map(|&(a, b)| {
+            let cell = &line[a..b];
+            let left = cell.first() == Some(&b':');
+            let right = cell.len() > 1 && cell.last() == Some(&b':');
+            let dashes = &cell[usize::from(left)..cell.len() - usize::from(right)];
+            if dashes.is_empty() || dashes.iter().any(|&c| c != b'-') {
+                return None;
+            }
+            Some(match (left, right) {
+                (false, false) => 0,
+                (true, false) => 1,
+                (true, true) => 2,
+                (false, true) => 3,
+            })
+        })
+        .collect()
+}
+
+/// A footnote definition's opening at `i` (`[^label]:` and the spaces
+/// after it; no space or tab in the label): its length, and the label's
+/// range.
+pub(crate) fn footnote_definition(line: &[u8], i: usize) -> Option<(usize, (usize, usize))> {
+    if !line[i..].starts_with(b"[^") {
+        return None;
+    }
+    let label = i + 2;
+    let n = line[label..]
+        .iter()
+        .take_while(|&&c| !matches!(c, b']' | b' ' | b'\t' | b'\r' | b'\n' | 0))
+        .count();
+    if n == 0 || !line[label + n..].starts_with(b"]:") {
+        return None;
+    }
+    let mut end = label + n + 2;
+    while matches!(line.get(end), Some(b' ' | b'\t')) {
+        end += 1;
+    }
+    Some((end - i, (label, label + n)))
+}
+
+/// A task list item's marker at `i`: `[ ]`, `[x]` or `[X]`, then a space or
+/// tab. Whether it is checked.
+pub(crate) fn task_marker(line: &[u8], i: usize) -> Option<bool> {
+    let checked = match line.get(i..i + 3)? {
+        b"[ ]" => false,
+        b"[x]" | b"[X]" => true,
+        _ => return None,
+    };
+    matches!(line.get(i + 3), Some(b' ' | b'\t')).then_some(checked)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,6 +542,40 @@ mod tests {
         assert!(list_marker(b"-", 0, true).is_none());
         assert!(list_marker(b"-a", 0, false).is_none());
         assert!(list_marker(b"1234567890. x", 0, false).is_none());
+    }
+
+    #[test]
+    fn tables() {
+        let cells = |s: &str| {
+            table_row(s.as_bytes(), 0).map(|v| {
+                v.iter()
+                    .map(|&(a, b)| s[a..b].to_string())
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(cells("| a | b |"), Some(vec!["a".into(), "b".into()]));
+        assert_eq!(cells("a | b"), Some(vec!["a".into(), "b".into()]));
+        assert_eq!(
+            cells("| a || c |  "),
+            Some(vec!["a".into(), "".into(), "c".into()])
+        );
+        assert_eq!(cells(r"| a \| b |"), Some(vec![r"a \| b".into()]));
+        assert_eq!(cells("x"), Some(vec!["x".into()]));
+        assert_eq!(cells("|"), None);
+        assert_eq!(
+            table_delimiter_row(b"| :-- | --- | :-: | --: |", 0),
+            Some(vec![1, 0, 2, 3])
+        );
+        assert_eq!(table_delimiter_row(b"--- |", 0), Some(vec![0]));
+        assert_eq!(table_delimiter_row(b"| - | x |", 0), None);
+        assert_eq!(table_delimiter_row(b"| : |", 0), None);
+        assert_eq!(footnote_definition(b"[^a-b]:  x", 0), Some((9, (2, 5))));
+        assert_eq!(footnote_definition(b"[^a b]: x", 0), None);
+        assert_eq!(footnote_definition(b"[^]: x", 0), None);
+        assert_eq!(task_marker(b"[x] a", 0), Some(true));
+        assert_eq!(task_marker(b"[ ]\ta", 0), Some(false));
+        assert_eq!(task_marker(b"[ ]", 0), None);
+        assert_eq!(task_marker(b"[@] a", 0), None);
     }
 
     #[test]

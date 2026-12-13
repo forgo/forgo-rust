@@ -7,6 +7,7 @@
 
 use std::collections::HashMap;
 
+use crate::ParseOptions;
 use crate::doc::{
     BlockData, DefinitionData, IKind, InlineData, Kind, LinkData, LinkKind, NONE, Text,
 };
@@ -26,13 +27,34 @@ pub(crate) struct Inlines<'d> {
     pub(crate) side: &'d mut String,
     pub(crate) definitions: &'d [DefinitionData],
     pub(crate) labels: &'d HashMap<String, u32>,
+    /// Footnote definitions by normalized label (blocks).
+    pub(crate) footnotes: &'d HashMap<String, u32>,
+    pub(crate) options: ParseOptions,
 }
 
 impl Inlines<'_> {
     pub(crate) fn parse_all(self) {
         let mut content = String::new();
         let mut map = Vec::new();
+        let mut special = [false; 256];
+        for c in *b"\n`\\&<*_[]!" {
+            special[usize::from(c)] = true;
+        }
+        if self.options.strikethrough {
+            special[usize::from(b'~')] = true;
+        }
+        if self.options.autolinks {
+            special[usize::from(b':')] = true;
+            special[usize::from(b'w')] = true;
+        }
         let mut parser = Parser {
+            src: self.src,
+            options: self.options,
+            special,
+            cell: false,
+            footnotes: self.footnotes,
+            footnote_state: HashMap::new(),
+            footnote_count: 0,
             content: String::new(),
             map: Vec::new(),
             pos: 0,
@@ -50,10 +72,15 @@ impl Inlines<'_> {
             no_close: [false; 4],
             no_quote: [usize::MAX; 2],
         };
-        for block in self.blocks.iter_mut() {
-            if !matches!(block.kind, Kind::Paragraph | Kind::Heading { .. }) {
+        for id in 0..self.blocks.len() {
+            let block = &self.blocks[id];
+            if !matches!(
+                block.kind,
+                Kind::Paragraph | Kind::Heading { .. } | Kind::TableCell { .. }
+            ) {
                 continue;
             }
+            parser.cell = matches!(block.kind, Kind::TableCell { .. });
             content.clear();
             map.clear();
             let (a, b) = block.lines;
@@ -69,9 +96,21 @@ impl Inlines<'_> {
             content.truncate(trimmed);
             std::mem::swap(&mut parser.content, &mut content);
             std::mem::swap(&mut parser.map, &mut map);
-            block.inline_root = parser.parse(block.start, block.end);
+            let (start, end) = (block.start, block.end);
+            self.blocks[id].inline_root = if parser.content.is_empty() {
+                NONE
+            } else {
+                parser.parse(start, end)
+            };
             std::mem::swap(&mut parser.content, &mut content);
             std::mem::swap(&mut parser.map, &mut map);
+        }
+        // Footnotes' numbers, in the order they are first referred to.
+        for (&definition, &(number, refs)) in &parser.footnote_state {
+            if let Kind::FootnoteDefinition(f) = &mut self.blocks[definition as usize].kind {
+                f.number = number;
+                f.refs = refs;
+            }
         }
     }
 }
@@ -109,6 +148,17 @@ struct Bracket {
 }
 
 struct Parser<'d> {
+    src: &'d str,
+    options: ParseOptions,
+    /// Bytes that may start an inline construct.
+    special: [bool; 256],
+    /// Parsing a table cell: `\\|` is a pipe even in code and HTML.
+    cell: bool,
+    footnotes: &'d HashMap<String, u32>,
+    /// Per footnote definition referred to: its number, and its
+    /// references so far.
+    footnote_state: HashMap<u32, (u32, u32)>,
+    footnote_count: u32,
     /// The block's lines joined by `\n`, and where each line starts in it
     /// and in the text.
     content: String,
@@ -168,6 +218,9 @@ impl Parser<'_> {
         }
         self.process_emphasis(0);
         self.merge_text(root);
+        if self.options.autolinks {
+            self.email_autolinks(root);
+        }
         root
     }
 
@@ -317,12 +370,23 @@ impl Parser<'_> {
             b'&' => self.entity(parent),
             b'<' => self.pointy(parent),
             b'*' | b'_' => self.delim(parent, c),
+            b'~' if self.options.strikethrough => self.delim(parent, c),
+            b'w' if self.options.autolinks && self.brackets.is_empty() && self.www(parent) => {}
+            b':' if self.options.autolinks && self.brackets.is_empty() && self.url(parent) => {}
+            b'~' | b'w' | b':' => {
+                self.pos += 1;
+                self.push_text(parent, self.pos - 1, self.pos);
+            }
             b'[' => {
                 self.pos += 1;
                 let node = self.push_text(parent, self.pos - 1, self.pos);
                 self.push_bracket(node, false);
             }
-            b'!' if self.b().get(self.pos + 1) == Some(&b'[') => {
+            // With footnotes, `![^` is `!` and a reference (as cmark-gfm
+            // reads it), not an image.
+            b'!' if self.b().get(self.pos + 1) == Some(&b'[')
+                && !(self.options.footnotes && self.b().get(self.pos + 2) == Some(&b'^')) =>
+            {
                 self.pos += 2;
                 let node = self.push_text(parent, self.pos - 2, self.pos);
                 self.push_bracket(node, true);
@@ -333,7 +397,7 @@ impl Parser<'_> {
                 let (end, text_end) = {
                     let b = self.b();
                     let mut end = start + 1;
-                    while end < b.len() && !is_special(b[end]) {
+                    while end < b.len() && !self.special[usize::from(b[end])] {
                         end += 1;
                     }
                     // Spaces before a line ending end nothing.
@@ -430,6 +494,9 @@ impl Parser<'_> {
         {
             code = code[1..code.len() - 1].to_string();
         }
+        if self.cell {
+            code = code.replace("\\|", "|");
+        }
         let text = self.side_text(&code);
         let id = self.node(IKind::Code(text), start, end);
         self.append(parent, id);
@@ -476,7 +543,7 @@ impl Parser<'_> {
         } else if let Some(end) = autolink_email(b, start + 1) {
             self.autolink(parent, start, end, LinkKind::Email);
         } else if let Some(end) = self.raw_html(start) {
-            let text = self.text(start, end);
+            let text = self.cell_text(start, end);
             let id = self.node(IKind::Html(text), start, end);
             self.append(parent, id);
             self.pos = end;
@@ -493,7 +560,7 @@ impl Parser<'_> {
                 let mailto = format!("mailto:{}", &self.content[address.clone()]);
                 self.side_text(&mailto)
             }
-            _ => self.text(address.start, address.end),
+            _ => self.cell_text(address.start, address.end),
         };
         let link = self.links.len() as u32;
         self.links.push(LinkData {
@@ -503,8 +570,20 @@ impl Parser<'_> {
         });
         let id = self.node(IKind::Link(link), start, end);
         self.append(parent, id);
-        self.push_text(id, address.start, address.end);
+        let text = self.cell_text(address.start, address.end);
+        let child = self.node(IKind::Text(text), address.start, address.end);
+        self.append(id, child);
         self.pos = end;
+    }
+
+    /// Content `a..b` as text; in a table cell, `\\|` as `|`.
+    fn cell_text(&mut self, a: usize, b: usize) -> Text {
+        if self.cell && self.content[a..b].contains("\\|") {
+            let s = self.content[a..b].replace("\\|", "|");
+            self.side_text(&s)
+        } else {
+            self.text(a, b)
+        }
     }
 
     /// Raw HTML at `at` (a `<`): where it ends.
@@ -614,7 +693,8 @@ impl Parser<'_> {
             (left, right)
         };
         let node = self.push_text(parent, start, self.pos);
-        if can_open || can_close {
+        // Strikethrough is one tilde or two; longer runs are text.
+        if (can_open || can_close) && (c != b'~' || n <= 2) {
             let id = self.delims.len() as u32;
             self.delims.push(Delim {
                 node,
@@ -661,8 +741,11 @@ impl Parser<'_> {
             return;
         }
         let Some((destination, title, kind)) = self.link_target(opener, initial) else {
-            self.brackets.pop();
             self.pos = initial;
+            if self.footnote_ref(opener, initial) {
+                return;
+            }
+            self.brackets.pop();
             self.push_text(parent, start, initial);
             return;
         };
@@ -699,6 +782,355 @@ impl Parser<'_> {
 
     fn source_start(&self, id: u32) -> u32 {
         self.inlines[id as usize].start
+    }
+
+    /// `[^label]` with no link made of it: a footnote reference, if a
+    /// footnote definition has the label.
+    fn footnote_ref(&mut self, opener: Bracket, initial: usize) -> bool {
+        if !self.options.footnotes
+            || opener.image
+            || self.content.as_bytes().get(opener.position) != Some(&b'^')
+        {
+            return false;
+        }
+        let label = &self.content[opener.position + 1..initial - 1];
+        if label.is_empty() {
+            return false;
+        }
+        let Some(&definition) = self.footnotes.get(&refs::normalize_label(label)) else {
+            return false;
+        };
+        let count = &mut self.footnote_count;
+        let state = self.footnote_state.entry(definition).or_insert_with(|| {
+            *count += 1;
+            (*count, 0)
+        });
+        state.1 += 1;
+        let index = state.1;
+        // The emphasis inside the label is spent; the bracket and the
+        // label's text go.
+        self.process_emphasis(opener.position);
+        let id = self.node(IKind::FootnoteRef { definition, index }, 0, initial);
+        self.data(id).start = self.source_start(opener.node);
+        self.insert_after(opener.node, id);
+        let mut gone = opener.node;
+        while gone != NONE && gone != id {
+            let next = self.inlines[gone as usize].next;
+            self.unlink(gone);
+            gone = if next == id { NONE } else { next };
+        }
+        let mut after = self.inlines[id as usize].next;
+        while after != NONE {
+            let next = self.inlines[after as usize].next;
+            self.unlink(after);
+            after = next;
+        }
+        self.brackets.pop();
+        true
+    }
+
+    // -----------------------------------------------------------------
+    // GFM autolinks
+    // -----------------------------------------------------------------
+
+    /// `www.` at `pos`, after the start, whitespace or `*_~(`: a link to
+    /// `http://` and it. (As cmark-gfm's `www_match`.)
+    fn www(&mut self, parent: u32) -> bool {
+        let start = self.pos;
+        let b = self.content.as_bytes();
+        let before_ok = start == 0 || {
+            let c = b[start - 1];
+            b"*_~(".contains(&c) || is_space(c)
+        };
+        if !before_ok || !b[start..].starts_with(b"www.") {
+            return false;
+        }
+        let domain = check_domain(&self.content[start..], false);
+        if domain == 0 {
+            return false;
+        }
+        let mut end = domain;
+        while start + end < b.len() && !is_space(b[start + end]) && b[start + end] != b'<' {
+            end += 1;
+        }
+        let end = autolink_delim(&b[start..], end);
+        if end == 0 {
+            return false;
+        }
+        let address = self.content[start..start + end].to_string();
+        let destination = self.side_text(&format!("http://{address}"));
+        self.make_autolink(parent, destination, start, start + end);
+        true
+    }
+
+    /// `://` at `pos` after `http`, `https` or `ftp`: a link to the
+    /// address. (As cmark-gfm's `url_match`; the scheme, already text,
+    /// moves into the link.)
+    fn url(&mut self, parent: u32) -> bool {
+        let start = self.pos;
+        let b = self.content.as_bytes();
+        if b.len() - start < 4 || b[start + 1] != b'/' || b[start + 2] != b'/' {
+            return false;
+        }
+        let mut rewind = 0;
+        while rewind < start && b[start - rewind - 1].is_ascii_alphabetic() {
+            rewind += 1;
+        }
+        let scheme_start = start - rewind;
+        let safe = ["http://", "https://", "ftp://"].iter().any(|scheme| {
+            let candidate = &self.content[scheme_start..];
+            candidate.len() > scheme.len()
+                && candidate.as_bytes()[..scheme.len()].eq_ignore_ascii_case(scheme.as_bytes())
+                && is_host_char(&candidate[scheme.len()..])
+        });
+        if !safe {
+            return false;
+        }
+        let domain = check_domain(&self.content[start + 3..], true);
+        if domain == 0 {
+            return false;
+        }
+        let mut end = 3 + domain;
+        while start + end < b.len() && !is_space(b[start + end]) && b[start + end] != b'<' {
+            end += 1;
+        }
+        let end = autolink_delim(&b[start..], end);
+        if end == 0 {
+            return false;
+        }
+        // The scheme leaves the text before it.
+        let last = self.inlines[parent as usize].last;
+        if last != NONE
+            && let IKind::Text(t) = self.inlines[last as usize].kind
+            && !t.is_side()
+            && t.end == self.source(start)
+        {
+            let n = rewind.min(t.len() as usize) as u32;
+            let node = self.data(last);
+            node.kind = IKind::Text(Text::source(t.start, t.end - n));
+            node.end -= n;
+            if n == t.len() {
+                self.unlink(last);
+            }
+        }
+        let destination = self.text(scheme_start, start + end);
+        self.make_autolink(parent, destination, scheme_start, start + end);
+        true
+    }
+
+    /// A link to `destination` whose text is content `a..b`; moves past it.
+    fn make_autolink(&mut self, parent: u32, destination: Text, a: usize, b: usize) {
+        let link = self.links.len() as u32;
+        self.links.push(LinkData {
+            destination,
+            title: Text::default(),
+            kind: LinkKind::Autolink,
+        });
+        let id = self.node(IKind::Link(link), a, b);
+        self.append(parent, id);
+        let text = self.text(a, b);
+        let child = self.node(IKind::Text(text), a, b);
+        self.append(id, child);
+        self.pos = b;
+    }
+
+    /// Email addresses in text outside links, made links (as cmark-gfm's
+    /// autolink `postprocess`).
+    fn email_autolinks(&mut self, root: u32) {
+        let mut texts = Vec::new();
+        let mut todo = vec![root];
+        while let Some(parent) = todo.pop() {
+            let mut id = self.inlines[parent as usize].first;
+            while id != NONE {
+                match self.inlines[id as usize].kind {
+                    IKind::Text(_) => texts.push(id),
+                    IKind::Link(_) => {}
+                    _ if self.inlines[id as usize].first != NONE => todo.push(id),
+                    _ => {}
+                }
+                id = self.inlines[id as usize].next;
+            }
+        }
+        for id in texts {
+            self.emails_in(id);
+        }
+    }
+
+    fn text_str(&self, t: Text) -> String {
+        let range = t.start as usize..(t.start + t.len()) as usize;
+        if t.is_side() {
+            self.side[range].to_string()
+        } else {
+            self.src_text(range)
+        }
+    }
+
+    fn src_text(&self, range: std::ops::Range<usize>) -> String {
+        self.src[range].to_string()
+    }
+
+    fn emails_in(&mut self, node: u32) {
+        let IKind::Text(t) = self.inlines[node as usize].kind else {
+            return;
+        };
+        let s = self.text_str(t);
+        if !s.contains('@') {
+            return;
+        }
+        let data = s.as_bytes();
+        let span_start = self.inlines[node as usize].start;
+        let mut current = node;
+        let (mut start, mut offset, mut remaining) = (0usize, 0usize, data.len());
+        'next: while offset < remaining {
+            let Some(at) = data[start + offset..start + remaining]
+                .iter()
+                .position(|&c| c == b'@')
+            else {
+                break;
+            };
+            let mut max_rewind = at;
+            loop {
+                let base = start + offset;
+                let (mut auto_mailto, mut xmpp, mut rewind) = (true, false, 0);
+                while rewind < max_rewind {
+                    let c = data[base + max_rewind - rewind - 1];
+                    if c.is_ascii_alphanumeric() || b".+-_".contains(&c) {
+                        rewind += 1;
+                        continue;
+                    }
+                    if c == b':' {
+                        let at_ = base + max_rewind;
+                        if valid_protocol(b"mailto:", data, at_, rewind, max_rewind) {
+                            auto_mailto = false;
+                            rewind += 1;
+                            continue;
+                        }
+                        if valid_protocol(b"xmpp:", data, at_, rewind, max_rewind) {
+                            auto_mailto = false;
+                            xmpp = true;
+                            rewind += 1;
+                            continue;
+                        }
+                    }
+                    break;
+                }
+                if rewind == 0 {
+                    offset += max_rewind + 1;
+                    continue 'next;
+                }
+                let avail = remaining - offset - max_rewind;
+                let at_ = base + max_rewind;
+                let (mut link_end, mut np) = (1, 0);
+                while link_end < avail {
+                    let c = data[at_ + link_end];
+                    if c.is_ascii_alphanumeric() {
+                        link_end += 1;
+                        continue;
+                    }
+                    if c == b'@' {
+                        // Another `@`: try again from it.
+                        offset += max_rewind + 1;
+                        max_rewind = link_end - 1;
+                        break;
+                    } else if c == b'.'
+                        && link_end < avail - 1
+                        && data[at_ + link_end + 1].is_ascii_alphanumeric()
+                    {
+                        np += 1;
+                    } else if c == b'/' && xmpp {
+                    } else if c != b'-' && c != b'_' {
+                        break;
+                    }
+                    link_end += 1;
+                }
+                if link_end < avail && data[at_ + link_end] == b'@' {
+                    continue;
+                }
+                let last = data[at_ + link_end - 1];
+                if link_end < 2 || np == 0 || (!last.is_ascii_alphabetic() && last != b'.') {
+                    offset += max_rewind + link_end;
+                    continue 'next;
+                }
+                let link_end = autolink_delim(&data[at_..], link_end);
+                if link_end == 0 {
+                    offset += max_rewind + 1;
+                    continue 'next;
+                }
+                // Split: text before, the link, text after.
+                let (a, b) = (at_ - rewind, at_ + link_end);
+                let address = &s[a..b];
+                let destination = if auto_mailto {
+                    self.side_text(&format!("mailto:{address}"))
+                } else {
+                    self.side_text(address)
+                };
+                let link = self.links.len() as u32;
+                self.links.push(LinkData {
+                    destination,
+                    title: Text::default(),
+                    kind: LinkKind::Email,
+                });
+                let sub = |from: usize, to: usize| {
+                    let (s, e) = (t.start + from as u32, t.start + to as u32);
+                    if t.is_side() {
+                        Text::side(s, e)
+                    } else {
+                        Text::source(s, e)
+                    }
+                };
+                let span = |n: usize| span_start + n as u32;
+                let link_id = self.inlines.len() as u32;
+                self.inlines.push(InlineData {
+                    kind: IKind::Link(link),
+                    parent: NONE,
+                    first: NONE,
+                    last: NONE,
+                    prev: NONE,
+                    next: NONE,
+                    start: span(a),
+                    end: span(b),
+                });
+                self.insert_after(current, link_id);
+                let text_id = self.inlines.len() as u32;
+                self.inlines.push(InlineData {
+                    kind: IKind::Text(sub(a, b)),
+                    parent: NONE,
+                    first: NONE,
+                    last: NONE,
+                    prev: NONE,
+                    next: NONE,
+                    start: span(a),
+                    end: span(b),
+                });
+                self.append(link_id, text_id);
+                let post = self.inlines.len() as u32;
+                self.inlines.push(InlineData {
+                    kind: IKind::Text(sub(b, start + remaining)),
+                    parent: NONE,
+                    first: NONE,
+                    last: NONE,
+                    prev: NONE,
+                    next: NONE,
+                    start: span(b),
+                    end: span(start + remaining),
+                });
+                self.insert_after(link_id, post);
+                let cur = self.data(current);
+                cur.kind = IKind::Text(sub(start, a));
+                cur.end = span(a);
+                if a == start {
+                    self.unlink(current);
+                }
+                current = post;
+                start = b;
+                remaining = data.len() - b;
+                offset = 0;
+                if remaining == 0 {
+                    self.unlink(post);
+                }
+                continue 'next;
+            }
+        }
     }
 
     /// What follows a link text closed at `initial` (just after `]`): an
@@ -803,7 +1235,7 @@ impl Parser<'_> {
     fn process_emphasis(&mut self, bottom: usize) {
         // Per closer kind (`_` or `*`, can it open, length mod 3): below
         // here, no opener matches it.
-        let mut openers_bottom = [bottom; 12];
+        let mut openers_bottom = [bottom; 18];
         let mut closer = NONE;
         let mut candidate = self.last_delim;
         while candidate != NONE && self.delims[candidate as usize].position >= bottom {
@@ -816,8 +1248,11 @@ impl Parser<'_> {
                 closer = c.next;
                 continue;
             }
-            let index = if c.char == b'_' { 0 } else { 6 }
-                + if c.can_open { 3 } else { 0 }
+            let index = match c.char {
+                b'_' => 0,
+                b'*' => 6,
+                _ => 12,
+            } + if c.can_open { 3 } else { 0 }
                 + (c.orig % 3) as usize;
             let mut opener = c.prev;
             let mut found = false;
@@ -835,7 +1270,9 @@ impl Parser<'_> {
                 }
                 opener = o.prev;
             }
-            if found {
+            if found && c.char == b'~' {
+                closer = self.insert_strikethrough(opener, closer);
+            } else if found {
                 closer = self.insert_emphasis(opener, closer);
             } else {
                 openers_bottom[index] = c.position;
@@ -922,30 +1359,103 @@ impl Parser<'_> {
         }
     }
 
-    /// Join text siblings that are next to each other in the document's
-    /// text (a `[` left as text and the words after it, say).
+    /// Strikethrough between `opener` and `closer`, if their runs are the
+    /// same length; either way the delimiters between are spent. The next
+    /// closer to look at. (As cmark-gfm's strikethrough `insert`.)
+    fn insert_strikethrough(&mut self, opener: u32, closer: u32) -> u32 {
+        let (o_node, c_node) = (
+            self.delims[opener as usize].node,
+            self.delims[closer as usize].node,
+        );
+        let next = self.delims[closer as usize].next;
+        if self.text_len(o_node) == self.text_len(c_node) {
+            let (start, end) = (
+                self.inlines[o_node as usize].start,
+                self.inlines[c_node as usize].end,
+            );
+            let id = self.inlines.len() as u32;
+            self.inlines.push(InlineData {
+                kind: IKind::Strikethrough,
+                parent: NONE,
+                first: NONE,
+                last: NONE,
+                prev: NONE,
+                next: NONE,
+                start,
+                end,
+            });
+            self.adopt(o_node, c_node, id);
+            self.insert_after(o_node, id);
+            self.unlink(o_node);
+            self.unlink(c_node);
+        }
+        let mut d = closer;
+        while d != NONE && d != opener {
+            let prev = self.delims[d as usize].prev;
+            self.remove_delim(d);
+            d = prev;
+        }
+        self.remove_delim(opener);
+        next
+    }
+
+    /// Join each run of text siblings into one text: a range of the
+    /// document's text when they are next to each other there, else
+    /// copied once (text either side of an escape, say).
     fn merge_text(&mut self, root: u32) {
         let mut todo = vec![root];
         while let Some(parent) = todo.pop() {
             let mut id = self.inlines[parent as usize].first;
             while id != NONE {
-                let next = self.inlines[id as usize].next;
-                if let (IKind::Text(a), Some(IKind::Text(b))) = (
-                    self.inlines[id as usize].kind,
-                    (next != NONE).then(|| self.inlines[next as usize].kind),
-                ) && a.follows_into(b)
-                {
-                    let end = self.inlines[next as usize].end;
-                    let n = self.data(id);
-                    n.kind = IKind::Text(Text::join(a, b));
-                    n.end = end;
-                    self.unlink(next);
+                let IKind::Text(first) = self.inlines[id as usize].kind else {
+                    if self.inlines[id as usize].first != NONE {
+                        todo.push(id);
+                    }
+                    id = self.inlines[id as usize].next;
                     continue;
+                };
+                // The run of texts from `id`.
+                let mut last = id;
+                let mut contiguous = true;
+                let mut prev = first;
+                loop {
+                    let next = self.inlines[last as usize].next;
+                    let Some(IKind::Text(t)) =
+                        (next != NONE).then(|| self.inlines[next as usize].kind)
+                    else {
+                        break;
+                    };
+                    contiguous &= prev.follows_into(t);
+                    prev = t;
+                    last = next;
                 }
-                if self.inlines[id as usize].first != NONE {
-                    todo.push(id);
+                let after = self.inlines[last as usize].next;
+                if last != id {
+                    let text = if contiguous {
+                        Text::join(first, prev)
+                    } else {
+                        let mut joined = String::new();
+                        let mut n = id;
+                        while n != after {
+                            if let IKind::Text(t) = self.inlines[n as usize].kind {
+                                joined.push_str(&self.text_str(t));
+                            }
+                            n = self.inlines[n as usize].next;
+                        }
+                        self.side_text(&joined)
+                    };
+                    let end = self.inlines[last as usize].end;
+                    let mut n = self.inlines[id as usize].next;
+                    while n != after {
+                        let next = self.inlines[n as usize].next;
+                        self.unlink(n);
+                        n = next;
+                    }
+                    let node = self.data(id);
+                    node.kind = IKind::Text(text);
+                    node.end = end;
                 }
-                id = next;
+                id = after;
             }
         }
     }
@@ -967,12 +1477,111 @@ fn find_quote(b: &[u8], no_quote: &mut [usize; 2], q: u8, from: usize) -> Option
     }
 }
 
-/// Bytes that may start an inline construct.
-fn is_special(c: u8) -> bool {
-    matches!(
-        c,
-        b'\n' | b'`' | b'\\' | b'&' | b'<' | b'*' | b'_' | b'[' | b']' | b'!'
-    )
+/// ASCII whitespace as cmark's `cmark_isspace` sees it.
+fn is_space(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+}
+
+/// Whether `s` starts with a character a host name may hold: not
+/// whitespace or punctuation (as GFM sees it). Not at a character's
+/// second byte.
+fn is_host_char(s: &str) -> bool {
+    s.chars()
+        .next()
+        .is_some_and(|c| !escape::is_whitespace(c) && !escape::is_punctuation_p(c))
+}
+
+/// How much of `s` is a domain: letters, digits, `-`, `_` and `.`, no `_`
+/// in its last two parts (unless it has more than ten); with `allow_short`,
+/// no `.` needed. 0 if none. (As cmark-gfm's `check_domain`, which looks at
+/// neither end byte.)
+fn check_domain(s: &str, allow_short: bool) -> usize {
+    let data = s.as_bytes();
+    let size = data.len();
+    let (mut np, mut uscore1, mut uscore2) = (0, 0, 0);
+    let mut i = 1;
+    while i + 1 < size {
+        if data[i] == b'\\' && i + 2 < size {
+            i += 1;
+        }
+        if data[i] == b'_' {
+            uscore2 += 1;
+        } else if data[i] == b'.' {
+            uscore1 = uscore2;
+            uscore2 = 0;
+            np += 1;
+        } else if data[i] != b'-' && !(s.is_char_boundary(i) && is_host_char(&s[i..])) {
+            break;
+        }
+        i += 1;
+    }
+    if (uscore1 > 0 || uscore2 > 0) && np <= 10 {
+        return 0;
+    }
+    if allow_short || np > 0 { i } else { 0 }
+}
+
+/// Where an autolink of `data[..end]` really ends: before a `<`, trailing
+/// punctuation, unbalanced closing parentheses, and an entity-like
+/// `&name;`. (As cmark-gfm's `autolink_delim`.)
+fn autolink_delim(data: &[u8], mut end: usize) -> usize {
+    let (mut opening, mut closing) = (0usize, 0usize);
+    for (i, &c) in data[..end].iter().enumerate() {
+        match c {
+            b'<' => {
+                end = i;
+                break;
+            }
+            b'(' => opening += 1,
+            b')' => closing += 1,
+            _ => {}
+        }
+    }
+    while end > 0 {
+        match data[end - 1] {
+            b')' => {
+                if closing <= opening {
+                    return end;
+                }
+                closing -= 1;
+                end -= 1;
+            }
+            b'?' | b'!' | b'.' | b',' | b':' | b'*' | b'_' | b'~' | b'\'' | b'"' => end -= 1,
+            b';' => {
+                let mut new_end = end.saturating_sub(2);
+                while new_end > 0 && data[new_end].is_ascii_alphabetic() {
+                    new_end -= 1;
+                }
+                if new_end + 2 < end && data[new_end] == b'&' {
+                    end = new_end;
+                } else {
+                    end -= 1;
+                }
+            }
+            _ => return end,
+        }
+    }
+    end
+}
+
+/// Whether `protocol` (ending in `:`) ends `rewind` bytes before the `@`
+/// at `at`, at the start or after a character that isn't alphanumeric.
+fn valid_protocol(
+    protocol: &[u8],
+    data: &[u8],
+    at: usize,
+    rewind: usize,
+    max_rewind: usize,
+) -> bool {
+    let len = protocol.len();
+    if len > max_rewind - rewind {
+        return false;
+    }
+    let from = at - rewind - len;
+    if &data[from..from + len] != protocol {
+        return false;
+    }
+    len == max_rewind - rewind || !data[from - 1].is_ascii_alphanumeric()
 }
 
 /// Spaces, tabs and line endings from `i`.

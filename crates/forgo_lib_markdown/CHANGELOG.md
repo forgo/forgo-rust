@@ -32,3 +32,13 @@ The first release (not yet published).
   and `LinkKind`, images), `children()`, `parent()` and `span()`.
 - `Document::to_html`: HTML exactly as the CommonMark spec writes it;
   all 652 of its examples pass.
+- GitHub Flavored Markdown's extensions, with `Document::parse_with` and
+  `ParseOptions` (`gfm()` for all, or each on its own): tables
+  (`BlockKind::Table`, `TableRow`, `TableCell` with its `Align`), task
+  list items (`List::task`), strikethrough (`InlineKind::Strikethrough`),
+  autolinks without `<>` (`www.`, `http://`, `https://`, `ftp://`,
+  emails), footnotes (`BlockKind::FootnoteDefinition`,
+  `InlineKind::FootnoteReference`, numbered by first reference and written
+  at the end), and the tag filter; HTML as cmark-gfm writes it.
+- Runs of text are one `InlineKind::Text`, escapes and references
+  between them included.
