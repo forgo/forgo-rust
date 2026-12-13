@@ -11,6 +11,7 @@
 use crate::doc::{Array, ArrayIter, Document, Node, Number, Object, ObjectIter, Value};
 use crate::error::{Error, ErrorKind, Result};
 use crate::item::{Item, NumberBuf};
+use crate::num::Read;
 use crate::parse::{ParseOptions, hex4, number_len, scan, utf8};
 use crate::path::{Path, Seg};
 use serde_core::de::{
@@ -567,13 +568,23 @@ impl<'de> StrDe<'de> {
     #[inline]
     fn number<V: Visitor<'de>>(&mut self, visitor: V) -> Result<V::Value> {
         let start = self.i;
-        let len = number_len(&self.b[start..]).ok_or_else(|| self.syntax())?;
-        self.i += len;
-        let text = &self.src[start..start + len];
         if self.raw_numbers {
-            return visitor.visit_map(RawNumber(Some(text)));
+            let len = number_len(&self.b[start..]).ok_or_else(|| self.syntax())?;
+            self.i += len;
+            return visitor.visit_map(RawNumber(Some(&self.src[start..start + len])));
         }
-        visit_number(text, visitor)
+        let (len, read) = crate::num::read_number(&self.b[start..]).ok_or_else(|| self.syntax())?;
+        self.i += len;
+        match read {
+            Read::Integer(false, n) => visitor.visit_u64(n),
+            // `-0` is the integer 0.
+            Read::Integer(true, n) if n <= i64::MAX as u64 + 1 => {
+                visitor.visit_i64((n as i64).wrapping_neg())
+            }
+            Read::Integer(true, n) => visitor.visit_f64(-(n as f64)),
+            Read::Float(x) => visitor.visit_f64(x),
+            Read::Text => visit_number(&self.src[start..start + len], visitor),
+        }
     }
 
     /// Open an array or object: one level deeper.
