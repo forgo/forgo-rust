@@ -5,8 +5,91 @@ use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
 
-/// No block (the end of a list of siblings, or no parent).
+/// No block or inline (the end of a list of siblings, or no parent).
 pub(crate) const NONE: u32 = u32::MAX;
+
+/// Text: a range of the document's text, or (with [`Text::SIDE`] in its
+/// end) of its side buffer, where decoded text goes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Text {
+    pub(crate) start: u32,
+    pub(crate) end: u32,
+}
+
+impl Text {
+    const SIDE: u32 = 1 << 31;
+
+    pub(crate) fn source(start: u32, end: u32) -> Text {
+        Text { start, end }
+    }
+
+    pub(crate) fn side(start: u32, end: u32) -> Text {
+        Text {
+            start,
+            end: end | Text::SIDE,
+        }
+    }
+
+    pub(crate) fn is_side(self) -> bool {
+        self.end & Text::SIDE != 0
+    }
+
+    pub(crate) fn len(self) -> u32 {
+        (self.end & !Text::SIDE) - self.start
+    }
+
+    /// Whether `next` continues this text in the document's text.
+    pub(crate) fn follows_into(self, next: Text) -> bool {
+        !self.is_side() && !next.is_side() && self.end == next.start
+    }
+
+    pub(crate) fn join(self, next: Text) -> Text {
+        Text {
+            start: self.start,
+            end: next.end,
+        }
+    }
+}
+
+/// An inline, as the document stores it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IKind {
+    /// A paragraph's or heading's inlines are its children.
+    Root,
+    Text(Text),
+    SoftBreak,
+    HardBreak,
+    Code(Text),
+    Html(Text),
+    Emphasis,
+    Strong,
+    /// A link or image: [`Document::links`].
+    Link(u32),
+    Image(u32),
+}
+
+/// An inline in the arena.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct InlineData {
+    pub(crate) kind: IKind,
+    pub(crate) parent: u32,
+    pub(crate) first: u32,
+    pub(crate) last: u32,
+    pub(crate) prev: u32,
+    pub(crate) next: u32,
+    /// Where it is written in the document's text.
+    pub(crate) start: u32,
+    pub(crate) end: u32,
+}
+
+/// A link's or image's destination and title.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LinkData {
+    pub(crate) destination: Text,
+    /// Empty when it has none.
+    pub(crate) title: Text,
+    pub(crate) kind: LinkKind,
+}
 
 /// A line of a leaf block's content: a range of the text, after `spaces`
 /// spaces that a tab only partly taken by the block's indentation leaves.
@@ -82,6 +165,9 @@ pub(crate) struct BlockData {
     pub(crate) start_line: u32,
     /// Its content lines, a range of [`Document::lines`] (leaf blocks).
     pub(crate) lines: (u32, u32),
+    /// A paragraph's or heading's inlines: their root, in
+    /// [`Document::inlines`].
+    pub(crate) inline_root: u32,
     pub(crate) flags: u8,
 }
 
@@ -120,6 +206,8 @@ pub struct Document {
     pub(crate) definitions: Vec<DefinitionData>,
     /// Normalized label to the first definition of it.
     pub(crate) labels: HashMap<String, u32>,
+    pub(crate) inlines: Vec<InlineData>,
+    pub(crate) links: Vec<LinkData>,
 }
 
 impl Document {
@@ -158,6 +246,20 @@ impl Document {
 
     pub(crate) fn side_text(&self, (start, end): (u32, u32)) -> &str {
         &self.side[start as usize..end as usize]
+    }
+
+    /// The text of `t`.
+    pub(crate) fn text_of(&self, t: Text) -> &str {
+        let range = t.start as usize..(t.end & !Text::SIDE) as usize;
+        if t.is_side() {
+            &self.side[range]
+        } else {
+            &self.src[range]
+        }
+    }
+
+    pub(crate) fn inline(&self, id: u32) -> &InlineData {
+        &self.inlines[id as usize]
     }
 
     pub(crate) fn block(&self, id: u32) -> &BlockData {
@@ -239,6 +341,31 @@ impl<'a> Block<'a> {
     /// The line it starts on (from 1).
     pub fn line(&self) -> usize {
         self.doc.block(self.id).start_line as usize
+    }
+
+    /// A paragraph's or heading's inline content: text, emphasis, links,
+    /// code and the rest, in order. Empty for other blocks.
+    ///
+    /// ```
+    /// use forgo_lib_markdown::{Document, InlineKind};
+    ///
+    /// let doc = Document::parse("Some *emphasis* and `code`.\n");
+    /// let paragraph = doc.root().children().next().unwrap();
+    /// let kinds: Vec<InlineKind> = paragraph.inlines().map(|i| i.kind()).collect();
+    /// assert_eq!(kinds[0], InlineKind::Text("Some "));
+    /// assert_eq!(kinds[1], InlineKind::Emphasis);
+    /// assert_eq!(kinds[3], InlineKind::Code("code"));
+    /// ```
+    pub fn inlines(&self) -> Inlines<'a> {
+        let root = self.doc.block(self.id).inline_root;
+        Inlines {
+            doc: self.doc,
+            next: if root == NONE {
+                NONE
+            } else {
+                self.doc.inline(root).first
+            },
+        }
     }
 
     /// A leaf block's content: a code or HTML block's text, line by line
@@ -439,4 +566,178 @@ impl fmt::Debug for Definition<'_> {
             .field("title", &self.title())
             .finish()
     }
+}
+
+/// An inline: text, a line break, code, raw HTML, emphasis, a link or an
+/// image, in a paragraph or heading.
+#[derive(Clone, Copy)]
+pub struct Inline<'a> {
+    pub(crate) doc: &'a Document,
+    pub(crate) id: u32,
+}
+
+impl<'a> Inline<'a> {
+    /// What kind of inline it is.
+    pub fn kind(&self) -> InlineKind<'a> {
+        let doc = self.doc;
+        match doc.inline(self.id).kind {
+            IKind::Root => unreachable!("roots aren't inlines"),
+            IKind::Text(t) => InlineKind::Text(doc.text_of(t)),
+            IKind::SoftBreak => InlineKind::SoftBreak,
+            IKind::HardBreak => InlineKind::HardBreak,
+            IKind::Code(t) => InlineKind::Code(doc.text_of(t)),
+            IKind::Html(t) => InlineKind::Html(doc.text_of(t)),
+            IKind::Emphasis => InlineKind::Emphasis,
+            IKind::Strong => InlineKind::Strong,
+            IKind::Link(l) => InlineKind::Link(Link::new(doc, l)),
+            IKind::Image(l) => InlineKind::Image(Link::new(doc, l)),
+        }
+    }
+
+    /// The inlines it contains (emphasis, a link's text, an image's
+    /// description).
+    pub fn children(&self) -> Inlines<'a> {
+        Inlines {
+            doc: self.doc,
+            next: self.doc.inline(self.id).first,
+        }
+    }
+
+    /// The inline it is in (`None` at the top of its block).
+    pub fn parent(&self) -> Option<Inline<'a>> {
+        let parent = self.doc.inline(self.id).parent;
+        (self.doc.inline(parent).kind != IKind::Root).then_some(Inline {
+            doc: self.doc,
+            id: parent,
+        })
+    }
+
+    /// Where it is written in the document's text (a byte range: an
+    /// escaped character's with its backslash, a link's with its brackets
+    /// and destination).
+    pub fn span(&self) -> Range<usize> {
+        let i = self.doc.inline(self.id);
+        i.start as usize..i.end as usize
+    }
+}
+
+impl PartialEq for Inline<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.doc, other.doc) && self.id == other.id
+    }
+}
+
+impl fmt::Debug for Inline<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&self.kind(), f)
+    }
+}
+
+/// Inlines in a block or inline, in order.
+#[derive(Clone)]
+pub struct Inlines<'a> {
+    doc: &'a Document,
+    next: u32,
+}
+
+impl<'a> Iterator for Inlines<'a> {
+    type Item = Inline<'a>;
+
+    fn next(&mut self) -> Option<Inline<'a>> {
+        if self.next == NONE {
+            return None;
+        }
+        let id = self.next;
+        self.next = self.doc.inline(id).next;
+        Some(Inline { doc: self.doc, id })
+    }
+}
+
+/// What an [`Inline`] is.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InlineKind<'a> {
+    /// Text, its escapes and character references decoded.
+    Text(&'a str),
+    /// A line ending: a space or a line break, as the reader likes.
+    SoftBreak,
+    /// A line break: two spaces or a backslash before a line ending.
+    HardBreak,
+    /// A code span's code (line endings as spaces, one space trimmed from
+    /// each end when both have one).
+    Code(&'a str),
+    /// Raw HTML, as written.
+    Html(&'a str),
+    /// `*` or `_` around it.
+    Emphasis,
+    /// `**` or `__` around it.
+    Strong,
+    /// A link; its text is its children.
+    Link(Link<'a>),
+    /// An image; its description is its children.
+    Image(Link<'a>),
+}
+
+/// A link's (or image's) destination and title.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Link<'a> {
+    destination: &'a str,
+    title: &'a str,
+    kind: LinkKind,
+}
+
+impl<'a> Link<'a> {
+    fn new(doc: &'a Document, id: u32) -> Link<'a> {
+        let l = doc.links[id as usize];
+        Link {
+            destination: doc.text_of(l.destination),
+            title: doc.text_of(l.title),
+            kind: l.kind,
+        }
+    }
+
+    /// Where it points (escapes and character references decoded; an
+    /// email autolink's with `mailto:`).
+    pub fn destination(&self) -> &'a str {
+        self.destination
+    }
+
+    /// Its title, if it has one.
+    pub fn title(&self) -> Option<&'a str> {
+        (!self.title.is_empty()).then_some(self.title)
+    }
+
+    /// How it is written.
+    pub fn kind(&self) -> LinkKind {
+        self.kind
+    }
+}
+
+impl fmt::Debug for Link<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut s = f.debug_struct("Link");
+        s.field("destination", &self.destination);
+        if let Some(title) = self.title() {
+            s.field("title", &title);
+        }
+        s.field("kind", &self.kind).finish()
+    }
+}
+
+/// How a link is written.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LinkKind {
+    /// `[text](destination "title")`.
+    Inline,
+    /// `[text][label]`, to a definition.
+    Reference,
+    /// `[label][]`.
+    Collapsed,
+    /// `[label]`.
+    Shortcut,
+    /// `<https://example.com>`.
+    Autolink,
+    /// `<someone@example.com>`.
+    Email,
 }

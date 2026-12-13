@@ -2,8 +2,6 @@
 //! the start of a paragraph's text, and link labels compared as CommonMark
 //! compares them.
 
-use std::borrow::Cow;
-
 /// The longest link label, in bytes between its brackets.
 const MAX_LABEL: usize = 999;
 
@@ -186,28 +184,6 @@ pub(crate) fn normalize_label(label: &str) -> String {
     out.to_lowercase().to_uppercase()
 }
 
-/// `s` with its backslash escapes decoded (a backslash before ASCII
-/// punctuation stands for it).
-pub(crate) fn unescape(s: &str) -> Cow<'_, str> {
-    if !s.contains('\\') {
-        return Cow::Borrowed(s);
-    }
-    let mut out = String::with_capacity(s.len());
-    let mut chars = s.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\'
-            && let Some(&next) = chars.peek()
-            && next.is_ascii_punctuation()
-        {
-            out.push(next);
-            chars.next();
-        } else {
-            out.push(c);
-        }
-    }
-    Cow::Owned(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,7 +227,6 @@ mod tests {
     fn labels_and_escapes() {
         assert_eq!(normalize_label("  Foo \n\t bar "), "FOO BAR");
         assert_eq!(normalize_label("ẞ"), normalize_label("SS"));
-        assert_eq!(unescape(r"\*a\b\\"), r"*a\b\");
         let long = format!("[{}]: /u", "x".repeat(1000));
         assert!(definition(&long).is_none());
     }
