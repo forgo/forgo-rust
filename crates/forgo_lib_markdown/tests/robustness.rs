@@ -145,6 +145,48 @@ fn pathological_inputs_parse_in_time() {
             "> - > - > - ".repeat(10_000) + "a\n",
         ),
         ("tabs", "\t".repeat(100_000) + "a\n"),
+        // Inlines: cmark's pathological cases, and unclosed quotes.
+        (
+            "nested strong emphasis",
+            "*a **a ".repeat(10_000) + "b" + &" a** a*".repeat(10_000),
+        ),
+        ("emphasis closers, no openers", "a_ ".repeat(30_000)),
+        ("emphasis openers, no closers", "_a ".repeat(30_000)),
+        ("mismatched openers and closers", "*a_ ".repeat(50_000)),
+        (
+            "closers a multiple of three",
+            "a**b".to_string() + &"c* ".repeat(50_000),
+        ),
+        ("link openers and emphasis closers", "[ a_".repeat(50_000)),
+        ("link closers, no openers", "a]".repeat(50_000)),
+        ("link openers, no closers", "[a".repeat(50_000)),
+        ("[ (]( repeated", "[ (](".repeat(80_000)),
+        ("![[]() repeated", "![[]()".repeat(80_000)),
+        (
+            "nested brackets",
+            "[".repeat(50_000) + "a" + &"]".repeat(50_000),
+        ),
+        (
+            "nested emphasis runs",
+            "*".repeat(50_000) + "a" + &"*".repeat(50_000),
+        ),
+        ("undefined references", "[a]".repeat(50_000)),
+        (
+            "backtick runs",
+            (1..5000).map(|i| format!("e{}", "`".repeat(i))).collect(),
+        ),
+        ("unclosed links A", "[a](<b".repeat(30_000)),
+        ("unclosed links B", "[a](b".repeat(30_000)),
+        ("unclosed titles", "[a](b \"".repeat(30_000)),
+        (
+            "unclosed comments",
+            "</".to_string() + &"<!--".repeat(100_000),
+        ),
+        ("unclosed processing", "<?".repeat(100_000)),
+        ("unclosed CDATA", "<![CDATA[".repeat(50_000)),
+        ("unclosed declarations", "<!A".repeat(100_000)),
+        ("unclosed attribute quotes", "<a b=\"".repeat(30_000)),
+        ("NUL", "abc\0de\0".repeat(10_000)),
     ];
     for (name, text) in cases {
         let start = Instant::now();

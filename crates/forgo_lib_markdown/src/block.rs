@@ -11,6 +11,7 @@ use crate::doc::{
     BlockData, CodeData, DefinitionData, Document, Kind, LAST_LINE_BLANK, Line, ListData, NONE,
     OPEN,
 };
+use crate::escape;
 use crate::refs;
 use crate::scan::{self, at, is_space_or_tab};
 
@@ -89,6 +90,7 @@ impl<'s> Parser<'s> {
                 end: NONE,
                 start_line: 1,
                 lines: (0, 0),
+                inline_root: NONE,
                 flags: OPEN,
             }],
             lines: Vec::new(),
@@ -127,6 +129,20 @@ impl<'s> Parser<'s> {
                 self.blocks[id].end = end.max(self.blocks[id].start);
             }
         }
+        // Inlines last: links may refer to definitions further on.
+        let mut inlines = Vec::new();
+        let mut links = Vec::new();
+        crate::inline::Inlines {
+            src: self.src,
+            blocks: &mut self.blocks,
+            lines: &self.lines,
+            inlines: &mut inlines,
+            links: &mut links,
+            side: &mut self.side,
+            definitions: &self.definitions,
+            labels: &self.labels,
+        }
+        .parse_all();
         Document {
             src: self.src.to_string(),
             blocks: self.blocks,
@@ -134,6 +150,8 @@ impl<'s> Parser<'s> {
             side: self.side,
             definitions: self.definitions,
             labels: self.labels,
+            inlines,
+            links,
         }
     }
 
@@ -182,6 +200,7 @@ impl<'s> Parser<'s> {
             end: NONE,
             start_line: self.line_number,
             lines: (n, n),
+            inline_root: NONE,
             flags: OPEN,
         });
         if prev == NONE {
@@ -350,8 +369,8 @@ impl<'s> Parser<'s> {
             .entry(refs::normalize_label(raw.label))
             .or_insert(id);
         let label = self.push_side(raw.label);
-        let destination = self.push_side(&refs::unescape(raw.destination));
-        let title = raw.title.map(|t| self.push_side(&refs::unescape(t)));
+        let destination = self.push_side(&escape::unescape(raw.destination));
+        let title = raw.title.map(|t| self.push_side(&escape::unescape(t)));
         self.definitions.push(DefinitionData {
             label,
             destination,
@@ -589,7 +608,7 @@ impl<'s> Parser<'s> {
                 let fence_offset = self.indent as u32;
                 self.advance_offset(self.first_nonspace + len - self.offset, false);
                 let info = self.src[self.offset..self.line_end].trim_matches([' ', '\t']);
-                let info = self.push_side(&refs::unescape(info));
+                let info = self.push_side(&escape::unescape(info));
                 let code = CodeData {
                     fenced: true,
                     fence_char: line[fns],

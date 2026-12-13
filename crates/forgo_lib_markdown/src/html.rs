@@ -1,7 +1,8 @@
 //! Writing a document as HTML, as the CommonMark spec's examples write it.
 //! The tree is walked without recursion.
 
-use crate::doc::{Document, Kind, NONE};
+use crate::doc::{Document, IKind, Kind, NONE, Text};
+use crate::escape;
 
 /// `doc` as HTML.
 pub(crate) fn render(doc: &Document) -> String {
@@ -101,14 +102,14 @@ fn enter(doc: &Document, id: u32, out: &mut String) {
             let language = info.split([' ', '\t', '\n', '\r']).next().unwrap_or("");
             if !language.is_empty() {
                 out.push_str(" class=\"language-");
-                escape(language, out);
+                escape::html(language, out);
                 out.push('"');
             }
             out.push('>');
             for &line in doc.lines_of(id) {
                 let (spaces, text) = doc.line_text(line);
                 out.extend(std::iter::repeat_n(' ', spaces));
-                escape(text, out);
+                escape::html(text, out);
                 out.push('\n');
             }
             out.push_str("</code></pre>\n");
@@ -137,37 +138,108 @@ fn leave(doc: &Document, id: u32, out: &mut String) {
     }
 }
 
-/// A paragraph's or heading's text. (Its inline content: until inlines are
-/// parsed, the text as it reads, escaped.)
-fn inline(doc: &Document, id: u32, out: &mut String) {
-    let lines = doc.lines_of(id);
-    let mut text = String::new();
-    for (i, &line) in lines.iter().enumerate() {
-        if i > 0 {
-            text.push('\n');
-        }
-        text.push_str(doc.line_text(line).1);
+/// A paragraph's or heading's inlines, walked without recursion.
+fn inline(doc: &Document, block: u32, out: &mut String) {
+    let root = doc.block(block).inline_root;
+    if root == NONE {
+        return;
     }
-    escape(text.trim_matches([' ', '\t', '\n']), out);
+    let mut id = doc.inline(root).first;
+    if id == NONE {
+        return;
+    }
+    // The image whose description is being written, as its alt text:
+    // inside it, only text.
+    let mut plain = NONE;
+    loop {
+        enter_inline(doc, id, &mut plain, out);
+        let first = doc.inline(id).first;
+        if first != NONE {
+            id = first;
+            continue;
+        }
+        loop {
+            leave_inline(doc, id, &mut plain, out);
+            let next = doc.inline(id).next;
+            if next != NONE {
+                id = next;
+                break;
+            }
+            id = doc.inline(id).parent;
+            if id == root {
+                return;
+            }
+        }
+    }
 }
 
-/// `s` with HTML's special characters escaped (and NUL replaced).
-pub(crate) fn escape(s: &str, out: &mut String) {
-    let mut from = 0;
-    for (i, c) in s.bytes().enumerate() {
-        let escaped = match c {
-            b'&' => "&amp;",
-            b'<' => "&lt;",
-            b'>' => "&gt;",
-            b'"' => "&quot;",
-            0 => "\u{fffd}",
-            _ => continue,
-        };
-        out.push_str(&s[from..i]);
-        out.push_str(escaped);
-        from = i + 1;
+fn enter_inline(doc: &Document, id: u32, plain: &mut u32, out: &mut String) {
+    let kind = doc.inline(id).kind;
+    if *plain != NONE {
+        match kind {
+            IKind::Text(t) | IKind::Code(t) | IKind::Html(t) => escape::html(doc.text_of(t), out),
+            IKind::SoftBreak | IKind::HardBreak => out.push(' '),
+            _ => {}
+        }
+        return;
     }
-    out.push_str(&s[from..]);
+    match kind {
+        IKind::Root => {}
+        IKind::Text(t) => escape::html(doc.text_of(t), out),
+        IKind::SoftBreak => out.push('\n'),
+        IKind::HardBreak => out.push_str("<br />\n"),
+        IKind::Code(t) => {
+            out.push_str("<code>");
+            escape::html(doc.text_of(t), out);
+            out.push_str("</code>");
+        }
+        IKind::Html(t) => raw(doc.text_of(t), out),
+        IKind::Emphasis => out.push_str("<em>"),
+        IKind::Strong => out.push_str("<strong>"),
+        IKind::Link(l) => {
+            let link = doc.links[l as usize];
+            out.push_str("<a href=\"");
+            escape::href(doc.text_of(link.destination), out);
+            out.push('"');
+            title(doc, link.title, out);
+            out.push('>');
+        }
+        IKind::Image(l) => {
+            let link = doc.links[l as usize];
+            out.push_str("<img src=\"");
+            escape::href(doc.text_of(link.destination), out);
+            out.push_str("\" alt=\"");
+            *plain = id;
+        }
+    }
+}
+
+fn leave_inline(doc: &Document, id: u32, plain: &mut u32, out: &mut String) {
+    if *plain != NONE && *plain != id {
+        return;
+    }
+    match doc.inline(id).kind {
+        IKind::Emphasis => out.push_str("</em>"),
+        IKind::Strong => out.push_str("</strong>"),
+        IKind::Link(_) => out.push_str("</a>"),
+        IKind::Image(l) => {
+            out.push('"');
+            title(doc, doc.links[l as usize].title, out);
+            out.push_str(" />");
+            *plain = NONE;
+        }
+        _ => {}
+    }
+}
+
+/// ` title="..."`, when there is a title.
+fn title(doc: &Document, t: Text, out: &mut String) {
+    let title = doc.text_of(t);
+    if !title.is_empty() {
+        out.push_str(" title=\"");
+        escape::html(title, out);
+        out.push('"');
+    }
 }
 
 /// `s` as it is (NUL replaced).

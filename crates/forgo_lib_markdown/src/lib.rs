@@ -23,11 +23,18 @@ pub struct ReadmeDoctests;
 
 mod block;
 mod doc;
+mod entities;
+mod escape;
 mod html;
+mod inline;
 mod refs;
 mod scan;
+mod unicode;
 
-pub use doc::{Block, BlockKind, Children, Definition, Document, List};
+pub use doc::{
+    Block, BlockKind, Children, Definition, Document, Inline, InlineKind, Inlines, Link, LinkKind,
+    List,
+};
 
 impl Document {
     /// Parse Markdown. Every text is Markdown, so this doesn't fail.

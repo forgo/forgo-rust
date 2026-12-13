@@ -20,6 +20,15 @@ The first release (not yet published).
   marker, start and tightness. `Document::definition` finds a link
   reference definition as links match labels; `definitions()` lists
   them. `{:?}` writes a document as an outline.
-- `Document::to_html`: HTML as the CommonMark spec writes it (inline
-  syntax still to come: a paragraph's and heading's text is written as
-  escaped text).
+- Inlines, as the reference implementation parses them: emphasis and
+  strong emphasis (the delimiter algorithm, Unicode punctuation as
+  CommonMark 0.31 defines it), inline and reference links (full,
+  collapsed, shortcut), images, code spans, URI and email autolinks, raw
+  HTML, hard and soft line breaks, backslash escapes, and HTML5's
+  character references. Every scan that could run to the end of a
+  paragraph remembers when it found nothing, so no input is quadratic.
+- `Block::inlines` and `Inline`: an inline's `kind()` (`InlineKind`:
+  text, breaks, code, HTML, emphasis, `Link` with its destination, title
+  and `LinkKind`, images), `children()`, `parent()` and `span()`.
+- `Document::to_html`: HTML exactly as the CommonMark spec writes it;
+  all 652 of its examples pass.

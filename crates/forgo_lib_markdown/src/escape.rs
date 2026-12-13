@@ -1,0 +1,245 @@
+//! Text in and out: entity and numeric character references, backslash
+//! escapes, HTML and URL escaping, and the character classes CommonMark
+//! uses for emphasis.
+
+use std::borrow::Cow;
+
+use crate::entities::ENTITIES;
+use crate::unicode::PUNCTUATION;
+
+/// The longest entity name (`CounterClockwiseContourIntegral`), in bytes.
+const MAX_ENTITY_NAME: usize = 31;
+
+/// A character reference at the start of `s` (a `&`): `&name;`, `&#123;`
+/// or `&#x1F;`. Its length and what it stands for (an invalid code point
+/// stands for U+FFFD).
+pub(crate) fn entity(s: &str) -> Option<(usize, Decoded)> {
+    let b = s.as_bytes();
+    if b.first() != Some(&b'&') {
+        return None;
+    }
+    if b.get(1) == Some(&b'#') {
+        let (digits_at, radix, max) = match b.get(2) {
+            Some(b'x' | b'X') => (3, 16, 6),
+            _ => (2, 10, 7),
+        };
+        let n = b[digits_at..]
+            .iter()
+            .take_while(|c| (*c).is_ascii_hexdigit() && (radix == 16 || c.is_ascii_digit()))
+            .count();
+        if n == 0 || n > max || b.get(digits_at + n) != Some(&b';') {
+            return None;
+        }
+        let code = u32::from_str_radix(&s[digits_at..digits_at + n], radix).ok()?;
+        let c = match char::from_u32(code) {
+            Some(c) if code != 0 => c,
+            _ => '\u{fffd}',
+        };
+        return Some((digits_at + n + 1, Decoded::Char(c)));
+    }
+    let n = b[1..]
+        .iter()
+        .take(MAX_ENTITY_NAME + 1)
+        .take_while(|c| c.is_ascii_alphanumeric())
+        .count();
+    if n == 0 || n > MAX_ENTITY_NAME || b.get(1 + n) != Some(&b';') {
+        return None;
+    }
+    let name = &s[1..1 + n];
+    let i = ENTITIES.binary_search_by(|(e, _)| e.cmp(&name)).ok()?;
+    Some((n + 2, Decoded::Str(ENTITIES[i].1)))
+}
+
+/// What a character reference stands for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Decoded {
+    Char(char),
+    Str(&'static str),
+}
+
+impl Decoded {
+    pub(crate) fn push_to(self, out: &mut String) {
+        match self {
+            Decoded::Char(c) => out.push(c),
+            Decoded::Str(s) => out.push_str(s),
+        }
+    }
+}
+
+/// `s` with its backslash escapes and character references decoded, in
+/// one pass (so `\&amp;` is `&amp;`, not `&`).
+pub(crate) fn unescape(s: &str) -> Cow<'_, str> {
+    if !s.contains(['\\', '&']) {
+        return Cow::Borrowed(s);
+    }
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let (mut i, mut from) = (0, 0);
+    while i < b.len() {
+        match b[i] {
+            b'\\' if b.get(i + 1).is_some_and(u8::is_ascii_punctuation) => {
+                out.push_str(&s[from..i]);
+                out.push(char::from(b[i + 1]));
+                i += 2;
+                from = i;
+            }
+            b'&' => match entity(&s[i..]) {
+                Some((len, decoded)) => {
+                    out.push_str(&s[from..i]);
+                    decoded.push_to(&mut out);
+                    i += len;
+                    from = i;
+                }
+                None => i += 1,
+            },
+            _ => i += 1,
+        }
+    }
+    out.push_str(&s[from..]);
+    Cow::Owned(out)
+}
+
+/// `s` with HTML's special characters escaped (and NUL replaced).
+pub(crate) fn html(s: &str, out: &mut String) {
+    let mut from = 0;
+    for (i, c) in s.bytes().enumerate() {
+        let escaped = match c {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            0 => "\u{fffd}",
+            _ => continue,
+        };
+        out.push_str(&s[from..i]);
+        out.push_str(escaped);
+        from = i + 1;
+    }
+    out.push_str(&s[from..]);
+}
+
+/// Whether byte `c` may stand in an `href` as it is: letters, digits, and
+/// `-_.+!*(),%#@?=;:/$~` (as the reference implementation keeps them).
+fn href_safe(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || b"-_.+!*(),%#@?=;:/$~".contains(&c)
+}
+
+/// `s` as a URL in an HTML attribute: `&` and `'` as entities, other
+/// unsafe bytes (spaces, quotes, brackets, backslashes, non-ASCII) as
+/// `%XX`, and the rest (with existing `%XX`) as written.
+pub(crate) fn href(s: &str, out: &mut String) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut from = 0;
+    for (i, c) in s.bytes().enumerate() {
+        if href_safe(c) {
+            continue;
+        }
+        // A run of safe bytes is ASCII, so it starts on a character
+        // boundary (an empty one may not: inside a character's bytes).
+        if from < i {
+            out.push_str(&s[from..i]);
+        }
+        match c {
+            b'&' => out.push_str("&amp;"),
+            b'\'' => out.push_str("&#x27;"),
+            c => {
+                out.push('%');
+                out.push(char::from(HEX[usize::from(c >> 4)]));
+                out.push(char::from(HEX[usize::from(c & 0xf)]));
+            }
+        }
+        from = i + 1;
+    }
+    out.push_str(&s[from..]);
+}
+
+/// Unicode whitespace as CommonMark defines it: the space separators
+/// (Zs), tab, line feed, form feed and carriage return.
+pub(crate) fn is_whitespace(c: char) -> bool {
+    matches!(
+        c,
+        ' ' | '\t' | '\n' | '\u{c}' | '\r' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+    )
+}
+
+/// Unicode punctuation as CommonMark 0.31 defines it: the punctuation (P)
+/// and symbol (S) general categories.
+pub(crate) fn is_punctuation(c: char) -> bool {
+    if c.is_ascii() {
+        return c.is_ascii_punctuation();
+    }
+    let c = u32::from(c);
+    PUNCTUATION
+        .binary_search_by(|&(a, b)| {
+            if b < c {
+                std::cmp::Ordering::Less
+            } else if a > c {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decode(s: &str) -> Option<(usize, String)> {
+        entity(s).map(|(n, d)| {
+            let mut out = String::new();
+            d.push_to(&mut out);
+            (n, out)
+        })
+    }
+
+    #[test]
+    fn character_references() {
+        assert_eq!(decode("&amp; x"), Some((5, "&".into())));
+        assert_eq!(decode("&ouml;"), Some((6, "ö".into())));
+        assert_eq!(decode("&ngE;"), Some((5, "\u{2267}\u{338}".into())));
+        assert_eq!(decode("&#35;"), Some((5, "#".into())));
+        assert_eq!(decode("&#X22;"), Some((6, "\"".into())));
+        assert_eq!(decode("&#0;"), Some((4, "\u{fffd}".into())));
+        assert_eq!(decode("&#xD800;"), Some((8, "\u{fffd}".into())));
+        assert_eq!(decode("&#1234567;"), Some((10, "\u{fffd}".into())));
+        assert_eq!(decode("&#12345678;"), None);
+        assert_eq!(decode("&#x;"), None);
+        assert_eq!(decode("&#87a;"), None);
+        assert_eq!(decode("&copy"), None);
+        assert_eq!(decode("&MadeUpEntity;"), None);
+        assert_eq!(decode("&;"), None);
+        assert_eq!(
+            decode("&CounterClockwiseContourIntegral;").map(|d| d.0),
+            Some(33)
+        );
+    }
+
+    #[test]
+    fn unescaping() {
+        assert_eq!(unescape(r"a\*b&amp;c&ouml;"), "a*b&cö");
+        assert_eq!(unescape(r"\&amp; \a"), r"&amp; \a");
+        assert_eq!(unescape("plain"), "plain");
+    }
+
+    #[test]
+    fn escaping() {
+        let mut out = String::new();
+        html("<a href=\"x\">&\0", &mut out);
+        assert_eq!(out, "&lt;a href=&quot;x&quot;&gt;&amp;\u{fffd}");
+        let mut out = String::new();
+        href("/a b?c=1&d='e'#f%20ä[]\\", &mut out);
+        assert_eq!(out, "/a%20b?c=1&amp;d=&#x27;e&#x27;#f%20%C3%A4%5B%5D%5C");
+    }
+
+    #[test]
+    fn character_classes() {
+        assert!(is_punctuation('!') && is_punctuation('£') && is_punctuation('“'));
+        assert!(is_punctuation('€') && is_punctuation('¬') && is_punctuation('〈'));
+        assert!(!is_punctuation('a') && !is_punctuation('é') && !is_punctuation(' '));
+        assert!(is_whitespace('\u{a0}') && is_whitespace('\u{3000}') && is_whitespace('\t'));
+        assert!(!is_whitespace('\u{85}') && !is_whitespace('\u{200b}') && !is_whitespace('x'));
+    }
+}

@@ -7,10 +7,11 @@ cargo test -p forgo_lib_markdown
 
 | Target | Inputs | Checks |
 |---|---|---|
-| `commonmark_spec` | the CommonMark spec 0.31.2 (fetched): its 652 examples | each example's HTML, exactly; `commonmark_known_failures.txt` lists those that need inline parsing, and the test fails when one passes or any other fails |
+| `commonmark_spec` | the CommonMark spec 0.31.2 (fetched): its 652 examples | each example's HTML, exactly (all pass); `commonmark_known_failures.txt` would list any that don't, and the test fails when one passes or any other fails |
 | `blocks` | | kinds, spans and lines; headings; tight and loose lists; nesting; code blocks (info strings, tabs, trailing blank lines); HTML blocks; link reference definitions; line endings, byte order mark, NUL; the `{:?}` outline |
-| `robustness` | the spec's examples and three documents of our own, cut short and with one character changed at every position (about 47,000); 12 inputs built to be slow | no panic; the same HTML twice; spans inside the text, inside their parent's and in order; lists hold only items; each slow input in time |
-| unit (`src/`) | | the block scanners, HTML block starts and ends, link reference definitions and label matching |
+| `inlines` | | inline kinds and nesting, spans, links of every kind, images, code, raw HTML, breaks, escapes and character references, text pieces joined |
+| `robustness` | the spec's examples and three documents of our own, cut short and with one character changed at every position (about 47,000); 36 inputs built to be slow | no panic; the same HTML twice; spans inside the text, inside their parent's and in order; lists hold only items; each slow input in time |
+| unit (`src/`) | | the block scanners, HTML block starts and ends, link reference definitions and label matching, character references, escaping, the Unicode classes |
 | doctests | README and API docs | the examples |
 
 **`commonmark_spec`** needs `tests/commonmark-spec-data/`, made by
