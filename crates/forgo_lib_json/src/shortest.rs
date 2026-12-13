@@ -4,7 +4,7 @@
 //! in drachennest, in safe Rust.
 
 use crate::pow10::{POW10, SMALLEST};
-use crate::write::PAIRS;
+use crate::write::{PAIRS, eight};
 
 /// `x` (finite) as briefly as reads back the same, onto `out`: the same
 /// text as `{:?}` (an exponent below 1e-4 and from 1e16, a `.0` on whole
@@ -17,6 +17,16 @@ pub(crate) fn write(x: f64, out: &mut String) {
     if let Ok(text) = std::str::from_utf8(&buf.0[AT..AT + 32]) {
         out.push_str(&text[..len]);
     }
+}
+
+/// `x` (finite) as [`write`] writes it, onto `out`: a fixed 32 bytes
+/// pushed, then cut to the text.
+pub(crate) fn write_bytes(x: f64, out: &mut Vec<u8>) {
+    let mut buf = Buf([0; 80]);
+    let len = format(x, &mut buf.0);
+    let start = out.len();
+    out.extend_from_slice(&buf.0[AT..AT + 32]);
+    out.truncate(start + len);
 }
 
 /// [`format`]'s buffer, aligned so the text starts on a word.
@@ -111,22 +121,6 @@ fn digits(d: u64, buf: &mut [u8; 80], end: usize) {
     buf[end - 24..end - 16].copy_from_slice(&eight(rest / 100_000_000).to_le_bytes());
     buf[end - 16..end - 8].copy_from_slice(&eight(rest % 100_000_000).to_le_bytes());
     buf[end - 8..end].copy_from_slice(&eight(low).to_le_bytes());
-}
-
-/// `n` (below 10^8) as eight ASCII digits, leading zeros and all, the
-/// first in the lowest byte: halves, then quarters, then digits, each
-/// split in every lane at once.
-#[inline(always)]
-fn eight(n: u64) -> u64 {
-    // abcdefgh: abcd and efgh in 32-bit lanes.
-    let x = (n / 10_000) | ((n % 10_000) << 32);
-    // ab and cd in 16-bit lanes (x * 10486 >> 20 is x / 100 below 10^4).
-    let hundreds = ((x * 10_486) >> 20) & 0x0000_007f_0000_007f;
-    let y = hundreds | ((x - hundreds * 100) << 16);
-    // a and b in bytes (y * 103 >> 10 is y / 10 below 100).
-    let tens = ((y * 103) >> 10) & 0x000f_000f_000f_000f;
-    let z = tens | ((y - tens * 10) << 8);
-    z | 0x3030_3030_3030_3030
 }
 
 /// The positive, finite, nonzero `f64` with these bits as `digits` ×

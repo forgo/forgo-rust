@@ -189,13 +189,13 @@ pub fn from_value<'de, T: Deserialize<'de>>(value: Value<'de>) -> Result<T> {
 /// `Serialize` implementation. NaN and the infinities are written as
 /// `null`, as JSON has no way to write them.
 pub fn to_string<T: Serialize + ?Sized>(value: &T) -> Result<String> {
-    let mut out = String::new();
-    value.serialize(&mut JsonSer {
-        out: &mut out,
+    let mut ser = JsonSer {
+        out: Out::default(),
         pretty: false,
         depth: 0,
-    })?;
-    Ok(out)
+    };
+    value.serialize(&mut ser)?;
+    Ok(ser.out.finish())
 }
 
 /// Serialize `value` as pretty JSON, indented by two spaces (as `{:#}`
@@ -205,13 +205,13 @@ pub fn to_string<T: Serialize + ?Sized>(value: &T) -> Result<String> {
 ///
 /// As [`to_string`].
 pub fn to_string_pretty<T: Serialize + ?Sized>(value: &T) -> Result<String> {
-    let mut out = String::new();
-    value.serialize(&mut JsonSer {
-        out: &mut out,
+    let mut ser = JsonSer {
+        out: Out::default(),
         pretty: true,
         depth: 0,
-    })?;
-    Ok(out)
+    };
+    value.serialize(&mut ser)?;
+    Ok(ser.out.finish())
 }
 
 /// Serialize `value` as an [`Item`], to put into a document with
@@ -1566,78 +1566,220 @@ impl<'de> Deserialize<'de> for NumberBuf {
 // Serializing to JSON text
 // ---------------------------------------------------------------------
 
+/// Where serde's JSON text goes. Text that is ASCII (punctuation,
+/// numbers, and strings of ASCII alone) gathers as bytes and goes into the
+/// text in one checked piece when a string of other characters comes, and
+/// at the end: a `String` takes bytes only checked as UTF-8, and checking
+/// each number on its own costs more than writing it.
+#[derive(Default)]
+struct Out {
+    text: String,
+    ascii: Vec<u8>,
+}
+
+impl Out {
+    /// `b` (ASCII).
+    #[inline(always)]
+    fn byte(&mut self, b: u8) {
+        self.ascii.push(b);
+    }
+
+    /// `s` (ASCII).
+    #[inline(always)]
+    fn ascii(&mut self, s: &str) {
+        self.ascii.extend_from_slice(s.as_bytes());
+    }
+
+    /// The ASCII so far, into the text. (`from_utf8` checks two words at
+    /// a time; `from_utf8_lossy`, a byte at a time, so it's only the
+    /// fallback for what can't happen.)
+    fn flush(&mut self) {
+        match std::str::from_utf8(&self.ascii) {
+            Ok(ascii) => self.text.push_str(ascii),
+            Err(_) => self.text.push_str(&String::from_utf8_lossy(&self.ascii)),
+        }
+        self.ascii.clear();
+    }
+
+    /// All of it (when all of it is ASCII, without a copy).
+    fn finish(mut self) -> String {
+        if self.text.is_empty() {
+            return String::from_utf8(self.ascii)
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+        }
+        self.flush();
+        self.text
+    }
+
+    /// `s` as a JSON string, quoted and escaped. Its ASCII is gathered
+    /// as bytes, up to a character that isn't; from there on, it goes
+    /// into the text.
+    fn string(&mut self, s: &str) {
+        let b = s.as_bytes();
+        let mut at = crate::write::plain_until::<true>(b, 0);
+        if at == b.len() && b.len() <= 32 {
+            if b.len() <= 16 {
+                quoted(b, &mut self.ascii);
+            } else {
+                quoted32(b, &mut self.ascii);
+            }
+            return;
+        }
+        self.ascii.reserve(b.len() + 2);
+        self.ascii.push(b'"');
+        self.ascii.extend_from_slice(&b[..at]);
+        while let Some(&c) = b.get(at) {
+            if c >= 0x80 {
+                self.flush();
+                crate::write::escaped_into(&s[at..], &mut self.text);
+                break;
+            }
+            crate::write::escape_byte(c, &mut self.ascii);
+            let next = crate::write::plain_until::<true>(b, at + 1);
+            self.ascii.extend_from_slice(&b[at + 1..next]);
+            at = next;
+        }
+        self.ascii.push(b'"');
+    }
+
+    /// `n` in decimal.
+    #[inline]
+    fn unsigned(&mut self, n: u128) {
+        if let Ok(n) = u64::try_from(n) {
+            crate::write::decimal_bytes(n, &mut self.ascii);
+        } else {
+            let mut text = String::new();
+            crate::write::unsigned(n, &mut text);
+            self.ascii(&text);
+        }
+    }
+
+    /// `n` in decimal.
+    #[inline]
+    fn signed(&mut self, n: i128) {
+        if n < 0 {
+            self.byte(b'-');
+        }
+        self.unsigned(n.unsigned_abs());
+    }
+
+    /// `x` (finite) as briefly as reads back the same.
+    #[inline]
+    fn float(&mut self, x: f64) {
+        crate::shortest::write_bytes(x, &mut self.ascii);
+    }
+}
+
+/// `b` (at most 16 bytes, plain ASCII) in quotes, onto `out`: built with
+/// overlapping copies of fixed sizes, and pushed as a fixed 24 bytes then
+/// cut, so no copy waits on a length known only when running.
+#[inline(always)]
+fn quoted(b: &[u8], out: &mut Vec<u8>) {
+    let len = b.len();
+    let mut q = [0u8; 24];
+    q[0] = b'"';
+    if len >= 8 {
+        q[1..9].copy_from_slice(&b[..8]);
+        q[len - 7..len + 1].copy_from_slice(&b[len - 8..]);
+    } else if len >= 4 {
+        q[1..5].copy_from_slice(&b[..4]);
+        q[len - 3..len + 1].copy_from_slice(&b[len - 4..]);
+    } else if len > 0 {
+        q[1] = b[0];
+        q[1 + len / 2] = b[len / 2];
+        q[len] = b[len - 1];
+    }
+    q[len + 1] = b'"';
+    let at = out.len();
+    out.extend_from_slice(&q);
+    out.truncate(at + len + 2);
+}
+
+/// [`quoted`], for 17 to 32 bytes.
+#[inline(always)]
+fn quoted32(b: &[u8], out: &mut Vec<u8>) {
+    let len = b.len();
+    let mut q = [0u8; 40];
+    q[0] = b'"';
+    q[1..17].copy_from_slice(&b[..16]);
+    q[len - 15..len + 1].copy_from_slice(&b[len - 16..]);
+    q[len + 1] = b'"';
+    let at = out.len();
+    out.extend_from_slice(&q);
+    out.truncate(at + len + 2);
+}
+
 /// Writes JSON text, compact or pretty.
-struct JsonSer<'o> {
-    out: &'o mut String,
+struct JsonSer {
+    out: Out,
     pretty: bool,
     depth: usize,
 }
 
-impl JsonSer<'_> {
+impl JsonSer {
     /// A line break and the indentation, when pretty.
     #[inline(always)]
     fn line(&mut self) {
         if self.pretty {
-            self.out.push('\n');
+            self.out.byte(b'\n');
             for _ in 0..self.depth {
-                self.out.push_str("  ");
+                self.out.ascii("  ");
             }
         }
     }
 
     #[inline]
-    fn open(&mut self, bracket: char) {
-        self.out.push(bracket);
+    fn open(&mut self, bracket: u8) {
+        self.out.byte(bracket);
         self.depth += 1;
     }
 
     #[inline]
-    fn close(&mut self, bracket: char, any: bool) {
+    fn close(&mut self, bracket: u8, any: bool) {
         self.depth -= 1;
         if any {
             self.line();
         }
-        self.out.push(bracket);
+        self.out.byte(bracket);
     }
 
     /// `{"variant":` (pretty: on its own line), for a variant with data.
     fn variant(&mut self, variant: &str) {
-        self.open('{');
+        self.open(b'{');
         self.line();
-        crate::write::string(variant, self.out);
-        self.out.push(':');
+        self.out.string(variant);
+        self.out.byte(b':');
         if self.pretty {
-            self.out.push(' ');
+            self.out.byte(b' ');
         }
     }
 
     fn float(&mut self, x: f64, f32: bool) {
-        use std::fmt::Write as _;
         if !x.is_finite() {
-            self.out.push_str("null");
+            self.out.ascii("null");
         } else if f32 {
             // As briefly as reads back the same `f32`.
-            let _ = write!(self.out, "{:?}", x as f32);
+            self.out.ascii(&format!("{:?}", x as f32));
         } else {
-            crate::write::float(x, self.out);
+            self.out.float(x);
         }
     }
 }
 
 /// An array or object being written.
-struct Compound<'a, 'o> {
-    ser: &'a mut JsonSer<'o>,
+struct Compound<'a> {
+    ser: &'a mut JsonSer,
     any: bool,
-    close: char,
+    close: u8,
     /// In a variant's object, closed after.
     variant: bool,
 }
 
-impl Compound<'_, '_> {
+impl Compound<'_> {
     #[inline]
     fn next(&mut self) {
         if self.any {
-            self.ser.out.push(',');
+            self.ser.out.byte(b',');
         }
         self.any = true;
         self.ser.line();
@@ -1647,7 +1789,7 @@ impl Compound<'_, '_> {
     fn finish(self) {
         self.ser.close(self.close, self.any);
         if self.variant {
-            self.ser.close('}', true);
+            self.ser.close(b'}', true);
         }
     }
 }
@@ -1656,25 +1798,25 @@ macro_rules! write_integer {
     ($($method:ident: $t:ty => $write:ident),*) => {$(
         #[inline]
         fn $method(self, v: $t) -> Result<()> {
-            crate::write::$write(v.into(), self.out);
+            self.out.$write(v.into());
             Ok(())
         }
     )*};
 }
 
-impl<'a, 'o> Serializer for &'a mut JsonSer<'o> {
+impl<'a> Serializer for &'a mut JsonSer {
     type Ok = ();
     type Error = Error;
-    type SerializeSeq = Compound<'a, 'o>;
-    type SerializeTuple = Compound<'a, 'o>;
-    type SerializeTupleStruct = Compound<'a, 'o>;
-    type SerializeTupleVariant = Compound<'a, 'o>;
-    type SerializeMap = Compound<'a, 'o>;
-    type SerializeStruct = Compound<'a, 'o>;
-    type SerializeStructVariant = Compound<'a, 'o>;
+    type SerializeSeq = Compound<'a>;
+    type SerializeTuple = Compound<'a>;
+    type SerializeTupleStruct = Compound<'a>;
+    type SerializeTupleVariant = Compound<'a>;
+    type SerializeMap = Compound<'a>;
+    type SerializeStruct = Compound<'a>;
+    type SerializeStructVariant = Compound<'a>;
 
     fn serialize_bool(self, v: bool) -> Result<()> {
-        self.out.push_str(if v { "true" } else { "false" });
+        self.out.ascii(if v { "true" } else { "false" });
         Ok(())
     }
 
@@ -1696,12 +1838,12 @@ impl<'a, 'o> Serializer for &'a mut JsonSer<'o> {
     }
 
     fn serialize_char(self, v: char) -> Result<()> {
-        crate::write::string(v.encode_utf8(&mut [0; 4]), self.out);
+        self.out.string(v.encode_utf8(&mut [0; 4]));
         Ok(())
     }
 
     fn serialize_str(self, v: &str) -> Result<()> {
-        crate::write::string(v, self.out);
+        self.out.string(v);
         Ok(())
     }
 
@@ -1722,7 +1864,7 @@ impl<'a, 'o> Serializer for &'a mut JsonSer<'o> {
     }
 
     fn serialize_unit(self) -> Result<()> {
-        self.out.push_str("null");
+        self.out.ascii("null");
         Ok(())
     }
 
@@ -1756,25 +1898,25 @@ impl<'a, 'o> Serializer for &'a mut JsonSer<'o> {
     ) -> Result<()> {
         self.variant(variant);
         value.serialize(&mut *self)?;
-        self.close('}', true);
+        self.close(b'}', true);
         Ok(())
     }
 
-    fn serialize_seq(self, _len: Option<usize>) -> Result<Compound<'a, 'o>> {
-        self.open('[');
+    fn serialize_seq(self, _len: Option<usize>) -> Result<Compound<'a>> {
+        self.open(b'[');
         Ok(Compound {
             ser: self,
             any: false,
-            close: ']',
+            close: b']',
             variant: false,
         })
     }
 
-    fn serialize_tuple(self, len: usize) -> Result<Compound<'a, 'o>> {
+    fn serialize_tuple(self, len: usize) -> Result<Compound<'a>> {
         self.serialize_seq(Some(len))
     }
 
-    fn serialize_tuple_struct(self, _name: &'static str, len: usize) -> Result<Compound<'a, 'o>> {
+    fn serialize_tuple_struct(self, _name: &'static str, len: usize) -> Result<Compound<'a>> {
         self.serialize_seq(Some(len))
     }
 
@@ -1784,28 +1926,28 @@ impl<'a, 'o> Serializer for &'a mut JsonSer<'o> {
         _index: u32,
         variant: &'static str,
         _len: usize,
-    ) -> Result<Compound<'a, 'o>> {
+    ) -> Result<Compound<'a>> {
         self.variant(variant);
-        self.open('[');
+        self.open(b'[');
         Ok(Compound {
             ser: self,
             any: false,
-            close: ']',
+            close: b']',
             variant: true,
         })
     }
 
-    fn serialize_map(self, _len: Option<usize>) -> Result<Compound<'a, 'o>> {
-        self.open('{');
+    fn serialize_map(self, _len: Option<usize>) -> Result<Compound<'a>> {
+        self.open(b'{');
         Ok(Compound {
             ser: self,
             any: false,
-            close: '}',
+            close: b'}',
             variant: false,
         })
     }
 
-    fn serialize_struct(self, _name: &'static str, len: usize) -> Result<Compound<'a, 'o>> {
+    fn serialize_struct(self, _name: &'static str, len: usize) -> Result<Compound<'a>> {
         self.serialize_map(Some(len))
     }
 
@@ -1815,19 +1957,19 @@ impl<'a, 'o> Serializer for &'a mut JsonSer<'o> {
         _index: u32,
         variant: &'static str,
         _len: usize,
-    ) -> Result<Compound<'a, 'o>> {
+    ) -> Result<Compound<'a>> {
         self.variant(variant);
-        self.open('{');
+        self.open(b'{');
         Ok(Compound {
             ser: self,
             any: false,
-            close: '}',
+            close: b'}',
             variant: true,
         })
     }
 }
 
-impl ser::SerializeSeq for Compound<'_, '_> {
+impl ser::SerializeSeq for Compound<'_> {
     type Ok = ();
     type Error = Error;
 
@@ -1842,7 +1984,7 @@ impl ser::SerializeSeq for Compound<'_, '_> {
     }
 }
 
-impl ser::SerializeTuple for Compound<'_, '_> {
+impl ser::SerializeTuple for Compound<'_> {
     type Ok = ();
     type Error = Error;
 
@@ -1855,7 +1997,7 @@ impl ser::SerializeTuple for Compound<'_, '_> {
     }
 }
 
-impl ser::SerializeTupleStruct for Compound<'_, '_> {
+impl ser::SerializeTupleStruct for Compound<'_> {
     type Ok = ();
     type Error = Error;
 
@@ -1868,7 +2010,7 @@ impl ser::SerializeTupleStruct for Compound<'_, '_> {
     }
 }
 
-impl ser::SerializeTupleVariant for Compound<'_, '_> {
+impl ser::SerializeTupleVariant for Compound<'_> {
     type Ok = ();
     type Error = Error;
 
@@ -1881,19 +2023,18 @@ impl ser::SerializeTupleVariant for Compound<'_, '_> {
     }
 }
 
-impl ser::SerializeMap for Compound<'_, '_> {
+impl ser::SerializeMap for Compound<'_> {
     type Ok = ();
     type Error = Error;
 
     fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<()> {
         self.next();
         key.serialize(KeySer {
-            out: self.ser.out,
-            quoted: true,
+            out: KeyOut::Json(&mut self.ser.out),
         })?;
-        self.ser.out.push(':');
+        self.ser.out.byte(b':');
         if self.ser.pretty {
-            self.ser.out.push(' ');
+            self.ser.out.byte(b' ');
         }
         Ok(())
     }
@@ -1908,7 +2049,7 @@ impl ser::SerializeMap for Compound<'_, '_> {
     }
 }
 
-impl ser::SerializeStruct for Compound<'_, '_> {
+impl ser::SerializeStruct for Compound<'_> {
     type Ok = ();
     type Error = Error;
 
@@ -1918,10 +2059,10 @@ impl ser::SerializeStruct for Compound<'_, '_> {
         value: &T,
     ) -> Result<()> {
         self.next();
-        crate::write::string(key, self.ser.out);
-        self.ser.out.push(':');
+        self.ser.out.string(key);
+        self.ser.out.byte(b':');
         if self.ser.pretty {
-            self.ser.out.push(' ');
+            self.ser.out.byte(b' ');
         }
         value.serialize(&mut *self.ser)
     }
@@ -1931,7 +2072,7 @@ impl ser::SerializeStruct for Compound<'_, '_> {
     }
 }
 
-impl ser::SerializeStructVariant for Compound<'_, '_> {
+impl ser::SerializeStructVariant for Compound<'_> {
     type Ok = ();
     type Error = Error;
 
@@ -1952,16 +2093,20 @@ impl ser::SerializeStructVariant for Compound<'_, '_> {
 /// Writes a map key: a string, or a number or boolean as a string;
 /// quoted and escaped as JSON writes it, or as it is.
 struct KeySer<'o> {
-    out: &'o mut String,
-    quoted: bool,
+    out: KeyOut<'o>,
+}
+
+/// Where [`KeySer`] writes: JSON text, or an item's key.
+enum KeyOut<'o> {
+    Json(&'o mut Out),
+    Text(&'o mut String),
 }
 
 impl KeySer<'_> {
     fn text(self, v: &str) {
-        if self.quoted {
-            crate::write::string(v, self.out);
-        } else {
-            self.out.push_str(v);
+        match self.out {
+            KeyOut::Json(out) => out.string(v),
+            KeyOut::Text(text) => text.push_str(v),
         }
     }
 }
@@ -2333,8 +2478,7 @@ impl ser::SerializeMap for ItemCompound {
     fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<()> {
         let mut text = String::new();
         key.serialize(KeySer {
-            out: &mut text,
-            quoted: false,
+            out: KeyOut::Text(&mut text),
         })?;
         self.key = Some(text);
         Ok(())
@@ -2387,5 +2531,131 @@ impl ser::SerializeStructVariant for ItemCompound {
 
     fn end(self) -> Result<Item> {
         Ok(self.finish())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Out::string` against `write::string`, and the order kept around
+    /// the text it hands over.
+    #[test]
+    fn strings_gather_ascii_and_hand_over_the_rest() {
+        let mut cases: Vec<String> = [
+            "",
+            "a",
+            "plain ascii",
+            "héllo",
+            "日本語",
+            "a\"b",
+            "x\u{1}y",
+            "é\"\n",
+            "tab\tend",
+            "\\",
+            "naïve \"quote\" and \u{1f600}",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+        for len in 0..24 {
+            cases.push(('a'..='z').cycle().take(len).collect());
+            for at in 0..len {
+                for special in ["é", "\"", "\u{7}", "語"] {
+                    let mut s = "x".repeat(len);
+                    s.replace_range(at..at + 1, special);
+                    cases.push(s);
+                }
+            }
+        }
+        for case in &cases {
+            let mut want = String::from("[1,");
+            crate::write::string(case, &mut want);
+            want.push_str(",2]");
+            let mut out = Out::default();
+            out.ascii("[1,");
+            out.string(case);
+            out.ascii(",2]");
+            assert_eq!(out.finish(), want, "{case:?}");
+        }
+        // Many strings, some not ASCII: everything in order.
+        let all: Vec<&str> = cases.iter().map(String::as_str).collect();
+        let mut want = String::from("[");
+        for (i, case) in all.iter().enumerate() {
+            if i > 0 {
+                want.push(',');
+            }
+            crate::write::string(case, &mut want);
+        }
+        want.push(']');
+        assert_eq!(to_string(&all).unwrap(), want);
+    }
+
+    /// Many strings not ASCII among numbers and the rest.
+    #[test]
+    fn writes_the_same_among_strings_not_ascii() {
+        #[derive(serde::Serialize)]
+        struct Row<'a> {
+            name: &'a str,
+            n: u64,
+            x: f64,
+            m: i128,
+            ok: bool,
+            none: Option<u8>,
+        }
+        let rows: Vec<Row> = (0..200)
+            .map(|i| Row {
+                name: if i % 2 == 0 {
+                    "日本語のテキスト"
+                } else {
+                    "plain"
+                },
+                n: i * 1_000_000_007,
+                x: i as f64 / 7.0,
+                m: -(i as i128) << 70,
+                ok: i % 3 == 0,
+                none: None,
+            })
+            .collect();
+        let mut want = String::from("[");
+        for (i, r) in rows.iter().enumerate() {
+            if i > 0 {
+                want.push(',');
+            }
+            want.push_str(&format!(
+                r#"{{"name":"{}","n":{},"x":{:?},"m":{},"ok":{},"none":null}}"#,
+                r.name, r.n, r.x, r.m, r.ok
+            ));
+        }
+        want.push(']');
+        assert_eq!(to_string(&rows).unwrap(), want);
+    }
+
+    #[test]
+    fn numbers_and_keys_through_the_bytes() {
+        let mut map = std::collections::BTreeMap::new();
+        map.insert("ключ", vec![0.5, -1e300, 2.0]);
+        map.insert("key", vec![f64::NAN, 1e-7, -0.0]);
+        assert_eq!(
+            to_string(&map).unwrap(),
+            r#"{"key":[null,1e-7,-0.0],"ключ":[0.5,-1e300,2.0]}"#
+        );
+        let ints: Vec<i128> = vec![
+            0,
+            -1,
+            9,
+            10,
+            i64::MIN.into(),
+            u64::MAX.into(),
+            i128::MIN,
+            i128::MAX,
+        ];
+        let want: Vec<String> = ints.iter().map(|n| n.to_string()).collect();
+        assert_eq!(to_string(&ints).unwrap(), format!("[{}]", want.join(",")));
+        assert_eq!(to_string(&1.5f32).unwrap(), "1.5");
+        assert_eq!(
+            to_string_pretty(&map).unwrap(),
+            "{\n  \"key\": [\n    null,\n    1e-7,\n    -0.0\n  ],\n  \"ключ\": [\n    0.5,\n    -1e300,\n    2.0\n  ]\n}"
+        );
     }
 }

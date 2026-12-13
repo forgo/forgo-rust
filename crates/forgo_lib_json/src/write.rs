@@ -186,12 +186,20 @@ fn escaped(x: u64) -> u64 {
     swar::eq(x, b'"') | swar::eq(x, b'\\') | swar::less_than(x, 0x20)
 }
 
-/// From `i`, the first byte of `b` a JSON string must escape, or the end:
-/// eight bytes at a time, the last few as the end of the last eight.
+/// From `i`, the first byte of `b` a JSON string must escape (with
+/// `ASCII`, or that isn't ASCII), or the end: eight bytes at a time, the
+/// last few as the end of the last eight.
 #[inline(always)]
-fn plain_until(b: &[u8], mut i: usize) -> usize {
+pub(crate) fn plain_until<const ASCII: bool>(b: &[u8], mut i: usize) -> usize {
+    let stop = |x: u64| {
+        if ASCII {
+            escaped(x) | swar::non_ascii(x)
+        } else {
+            escaped(x)
+        }
+    };
     while let Some(x) = swar::word(b, i) {
-        let m = escaped(x);
+        let m = stop(x);
         if m != 0 {
             return i + swar::first(m);
         }
@@ -205,10 +213,10 @@ fn plain_until(b: &[u8], mut i: usize) -> usize {
         // The last eight bytes, shifted so the `left` unread ones are
         // lowest; the zeros shifted in are masked off.
         let x = swar::word(b, b.len() - 8).expect("eight bytes") >> (8 * (8 - left));
-        let m = swar::below(escaped(x), left);
+        let m = swar::below(stop(x), left);
         return if m != 0 { i + swar::first(m) } else { b.len() };
     }
-    while i < b.len() && !ESCAPE[usize::from(b[i])] {
+    while i < b.len() && !ESCAPE[usize::from(b[i])] && (!ASCII || b[i] < 0x80) {
         i += 1;
     }
     i
@@ -219,11 +227,17 @@ fn plain_until(b: &[u8], mut i: usize) -> usize {
 pub(crate) fn string(s: &str, out: &mut String) {
     out.reserve(s.len() + 2);
     out.push('"');
+    escaped_into(s, out);
+    out.push('"');
+}
+
+/// `s` escaped as in a JSON string (without the quotes), onto `out`.
+pub(crate) fn escaped_into(s: &str, out: &mut String) {
     let b = s.as_bytes();
     let mut at = 0;
     loop {
         // The next quote, backslash or control character.
-        let end = plain_until(b, at);
+        let end = plain_until::<false>(b, at);
         out.push_str(&s[at..end]);
         let Some(&c) = b.get(end) else {
             break;
@@ -245,7 +259,29 @@ pub(crate) fn string(s: &str, out: &mut String) {
         }
         at = end + 1;
     }
-    out.push('"');
+}
+
+/// The escape of `c` (a quote, backslash or control character) in a JSON
+/// string, onto `out`.
+pub(crate) fn escape_byte(c: u8, out: &mut Vec<u8>) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    match c {
+        b'"' => out.extend_from_slice(b"\\\""),
+        b'\\' => out.extend_from_slice(b"\\\\"),
+        b'\n' => out.extend_from_slice(b"\\n"),
+        b'\r' => out.extend_from_slice(b"\\r"),
+        b'\t' => out.extend_from_slice(b"\\t"),
+        0x08 => out.extend_from_slice(b"\\b"),
+        0x0c => out.extend_from_slice(b"\\f"),
+        c => out.extend_from_slice(&[
+            b'\\',
+            b'u',
+            b'0',
+            b'0',
+            HEX[usize::from(c >> 4)],
+            HEX[usize::from(c & 0xf)],
+        ]),
+    }
 }
 
 /// The two digits of every number below 100.
@@ -283,6 +319,48 @@ macro_rules! decimal {
 
 decimal!(decimal64, u64);
 decimal!(decimal128, u128);
+
+/// `n` in decimal, onto `out`: eight digits at a time, each eight
+/// pushed whole and the leading zeros cut off (no copy of a length known
+/// only when running).
+pub(crate) fn decimal_bytes(n: u64, out: &mut Vec<u8>) {
+    if n < 10 {
+        out.push(b'0' + n as u8);
+        return;
+    }
+    let digits = n.ilog10() as usize + 1;
+    let len = out.len();
+    if digits <= 8 {
+        out.extend_from_slice(&(eight(n) >> (8 * (8 - digits))).to_le_bytes());
+    } else if digits <= 16 {
+        out.extend_from_slice(&(eight(n / 100_000_000) >> (8 * (16 - digits))).to_le_bytes());
+        out.truncate(len + digits - 8);
+        out.extend_from_slice(&eight(n % 100_000_000).to_le_bytes());
+    } else {
+        let rest = n / 100_000_000;
+        out.extend_from_slice(&(eight(rest / 100_000_000) >> (8 * (24 - digits))).to_le_bytes());
+        out.truncate(len + digits - 16);
+        out.extend_from_slice(&eight(rest % 100_000_000).to_le_bytes());
+        out.extend_from_slice(&eight(n % 100_000_000).to_le_bytes());
+    }
+    out.truncate(len + digits);
+}
+
+/// `n` (below 10^8) as eight ASCII digits, leading zeros and all, the
+/// first in the lowest byte: halves, then quarters, then digits, each
+/// split in every lane at once.
+#[inline(always)]
+pub(crate) fn eight(n: u64) -> u64 {
+    // abcdefgh: abcd and efgh in 32-bit lanes.
+    let x = (n / 10_000) | ((n % 10_000) << 32);
+    // ab and cd in 16-bit lanes (x * 10486 >> 20 is x / 100 below 10^4).
+    let hundreds = ((x * 10_486) >> 20) & 0x0000_007f_0000_007f;
+    let y = hundreds | ((x - hundreds * 100) << 16);
+    // a and b in bytes (y * 103 >> 10 is y / 10 below 100).
+    let tens = ((y * 103) >> 10) & 0x000f_000f_000f_000f;
+    let z = tens | ((y - tens * 10) << 8);
+    z | 0x3030_3030_3030_3030
+}
 
 /// `n` in decimal, onto `out`.
 #[inline]
@@ -347,6 +425,38 @@ mod tests {
     }
 
     #[test]
+    fn writes_integers_as_bytes_at_every_length() {
+        let check = |n: u64| {
+            let mut out = b"x".to_vec();
+            decimal_bytes(n, &mut out);
+            assert_eq!(out, format!("x{n}").as_bytes());
+        };
+        (0..20_000).for_each(check);
+        let mut ten = 1u64;
+        for _ in 0..20 {
+            for n in [
+                ten - 1,
+                ten,
+                ten + 1,
+                ten.saturating_mul(2),
+                (ten / 3).saturating_mul(7),
+            ] {
+                check(n);
+            }
+            ten = ten.saturating_mul(10);
+        }
+        check(u64::MAX);
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        for _ in 0..100_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            check(state);
+            check(state >> (state % 64));
+        }
+    }
+
+    #[test]
     fn finds_what_needs_escaping_at_any_length() {
         for len in 0..40 {
             for at in 0..=len {
@@ -355,15 +465,22 @@ mod tests {
                     b[at] = b'"';
                 }
                 for start in 0..=at.min(len) {
-                    assert_eq!(plain_until(&b, start), at, "{len} {at} {start}");
+                    assert_eq!(plain_until::<false>(&b, start), at, "{len} {at} {start}");
+                    assert_eq!(plain_until::<true>(&b, start), at, "{len} {at} {start}");
                 }
                 if at < len {
                     b[at] = 0x7f;
-                    assert_eq!(plain_until(&b, 0), len, "DEL needs no escape");
+                    assert_eq!(plain_until::<false>(&b, 0), len, "DEL needs no escape");
+                    assert_eq!(plain_until::<true>(&b, 0), len, "DEL is ASCII");
                     b[at] = 0x1f;
-                    assert_eq!(plain_until(&b, 0), at);
+                    assert_eq!(plain_until::<false>(&b, 0), at);
+                    assert_eq!(plain_until::<true>(&b, 0), at);
                     b[at] = b'\\';
-                    assert_eq!(plain_until(&b, 0), at);
+                    assert_eq!(plain_until::<false>(&b, 0), at);
+                    assert_eq!(plain_until::<true>(&b, 0), at);
+                    b[at] = 0xc3;
+                    assert_eq!(plain_until::<false>(&b, 0), len, "no escape");
+                    assert_eq!(plain_until::<true>(&b, 0), at, "not ASCII");
                 }
             }
         }
