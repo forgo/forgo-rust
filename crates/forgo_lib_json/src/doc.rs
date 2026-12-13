@@ -193,6 +193,19 @@ impl Document {
         }
     }
 
+    /// String `t` as written in the text, quotes and all, if it is
+    /// there as it reads (it had no escapes). JSON's rules leave such a
+    /// string nothing to escape when written again.
+    #[inline]
+    pub(crate) fn as_written(&self, t: Text) -> Option<&str> {
+        if t.side() {
+            return None;
+        }
+        let quoted = &self.src[t.start as usize - 1..t.end() as usize + 1];
+        debug_assert!(quoted.starts_with('"') && quoted.ends_with('"'));
+        Some(quoted)
+    }
+
     /// The view of node `n`.
     #[inline]
     pub(crate) fn value(&self, n: u32) -> Value<'_> {
@@ -547,12 +560,20 @@ impl fmt::Display for Value<'_> {
     /// ```
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut out = String::new();
-        let layout = if f.alternate() {
-            crate::write::Layout::PRETTY
-        } else {
-            crate::write::Layout::COMPACT
-        };
-        crate::write::write(crate::write::Tree::Value(*self), &mut out, &layout);
+        match self {
+            Value::Array(a) if !f.alternate() => crate::write::compact_array(a.doc, a.id, &mut out),
+            Value::Object(o) if !f.alternate() => {
+                crate::write::compact_object(o.doc, o.id, &mut out)
+            }
+            _ => {
+                let layout = if f.alternate() {
+                    crate::write::Layout::PRETTY
+                } else {
+                    crate::write::Layout::COMPACT
+                };
+                crate::write::write(crate::write::Tree::Value(*self), &mut out, &layout);
+            }
+        }
         f.write_str(&out)
     }
 }

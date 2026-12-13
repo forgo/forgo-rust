@@ -78,4 +78,7 @@ The first release (not yet published).
   through `{:?}`. serde's `to_string` gathers what is ASCII (punctuation,
   numbers, strings of ASCII alone) as bytes, and checks it as UTF-8 in
   one piece when a string of other characters comes and at the end,
-  rather than a number or character at a time.
+  rather than a number or character at a time. A document's strings
+  without escapes are written as they are written in its text (JSON's
+  rules leave them nothing to escape), and a document's compact JSON is
+  written by a walk of its own.
