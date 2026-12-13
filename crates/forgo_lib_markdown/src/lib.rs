@@ -25,18 +25,23 @@ mod block;
 mod doc;
 mod entities;
 mod escape;
+mod front_matter;
 mod html;
 mod inline;
 mod options;
 mod refs;
 mod scan;
+mod slug;
 mod unicode;
 
 pub use doc::{
     Align, Block, BlockKind, Children, Definition, Document, Inline, InlineKind, Inlines, Link,
     LinkKind, List,
 };
-pub use options::ParseOptions;
+pub use front_matter::{FrontMatter, FrontMatterFormat};
+pub use html::{CodeBlock, Highlighter};
+pub use options::{HtmlOptions, ParseOptions, RawHtml};
+pub use slug::Slugger;
 
 impl Document {
     /// Parse Markdown. Every text is Markdown, so this doesn't fail.
@@ -61,10 +66,40 @@ impl Document {
         block::parse(text, options)
     }
 
-    /// The document as HTML, as the CommonMark spec writes it.
+    /// The document as HTML, as the CommonMark spec writes it. Raw HTML
+    /// and every link are written as they are: for Markdown from people
+    /// you don't trust, use [`to_html_with`](Document::to_html_with) and
+    /// [`HtmlOptions::safe`].
     pub fn to_html(&self) -> String {
-        html::render(self)
+        html::render(self, &HtmlOptions::default())
     }
+
+    /// The document as HTML, written as `options` say: raw HTML kept,
+    /// escaped or left out, unsafe links dropped, ids for headings, and
+    /// code blocks highlighted.
+    ///
+    /// ```
+    /// use forgo_lib_markdown::{Document, HtmlOptions};
+    ///
+    /// let doc = Document::parse("## Getting started\n");
+    /// let options = HtmlOptions::default().with_heading_ids(true);
+    /// assert_eq!(doc.to_html_with(&options), "<h2 id=\"getting-started\">Getting started</h2>\n");
+    /// ```
+    pub fn to_html_with(&self, options: &HtmlOptions<'_>) -> String {
+        html::render(self, options)
+    }
+}
+
+/// `text` with HTML's special characters (`&`, `<`, `>` and `"`) escaped,
+/// and NUL replaced, onto `out`: for a [`Highlighter`] writing text.
+///
+/// ```
+/// let mut out = String::new();
+/// forgo_lib_markdown::escape_html("if a < b && c > \"d\"", &mut out);
+/// assert_eq!(out, "if a &lt; b &amp;&amp; c &gt; &quot;d&quot;");
+/// ```
+pub fn escape_html(text: &str, out: &mut String) {
+    escape::html(text, out);
 }
 
 /// Every type is `Send` and `Sync`, so documents can be shared between

@@ -42,3 +42,21 @@ The first release (not yet published).
   at the end), and the tag filter; HTML as cmark-gfm writes it.
 - Runs of text are one `InlineKind::Text`, escapes and references
   between them included.
+- Front matter (`ParseOptions::front_matter`): YAML between `---` lines
+  (or `---` and `...`) or TOML between `+++` lines at the start, as
+  `Document::front_matter` and the first block
+  (`BlockKind::FrontMatter`), left out of the HTML. With the `yaml` and
+  `toml` features, `FrontMatter::yaml` and `toml` parse it with
+  forgo_lib_yaml and forgo_lib_toml, errors positioned in the Markdown;
+  `text_span` says where to write an edited one back.
+- `Document::to_html_with` and `HtmlOptions`: raw HTML kept, escaped or
+  left out (`RawHtml`); unsafe link and image destinations dropped
+  (`javascript:`, `vbscript:`, `file:`, `data:` but for images);
+  `HtmlOptions::safe()` for both; heading ids as GitHub makes them, with
+  an optional prefix (`Slugger` for the same ids elsewhere); line endings
+  as hard breaks; and a `Highlighter` hook (a closure will do) that
+  writes code blocks, given a `CodeBlock`'s language, info string and
+  text. `escape_html` for hooks to write text with.
+- `Block::plain_text`: a heading's or paragraph's text as a browser
+  shows it. `Block::content` borrows from the text when its lines are
+  written in one piece.

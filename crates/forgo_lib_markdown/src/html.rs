@@ -2,16 +2,97 @@
 //! GFM's extensions, cmark-gfm) write it. The tree is walked without
 //! recursion.
 
-use crate::doc::{Document, FootnoteData, IKind, Kind, NONE, Text};
+use std::borrow::Cow;
+
+use crate::doc::{Block, Document, FootnoteData, IKind, Kind, NONE, Text};
 use crate::escape;
+use crate::{HtmlOptions, RawHtml, Slugger};
+
+/// Writes code blocks as HTML its own way: highlighted, or as something
+/// else altogether (a diagram's `<div>`, say). Set with
+/// [`HtmlOptions::with_highlighter`]; a closure
+/// `Fn(&CodeBlock, &mut String) -> bool` is one.
+///
+/// ```
+/// use forgo_lib_markdown::{escape_html, CodeBlock, Document, HtmlOptions};
+///
+/// let diagrams = |code: &CodeBlock, out: &mut String| {
+///     if code.language() != "mermaid" {
+///         return false;
+///     }
+///     out.push_str("<pre class=\"mermaid\">");
+///     escape_html(code.text(), out);
+///     out.push_str("</pre>\n");
+///     true
+/// };
+/// let doc = Document::parse("```mermaid\nA --> B\n```\n\n```rust\nfn main() {}\n```\n");
+/// assert_eq!(
+///     doc.to_html_with(&HtmlOptions::default().with_highlighter(&diagrams)),
+///     "<pre class=\"mermaid\">A --&gt; B\n</pre>\n\
+///      <pre><code class=\"language-rust\">fn main() {}\n</code></pre>\n"
+/// );
+/// ```
+pub trait Highlighter {
+    /// Write code block `code` as HTML, the whole of it (`<pre>` and
+    /// all), and return true; or return false for it to be written as
+    /// usual: `<pre><code class="language-…">`, its text escaped. (What
+    /// it writes before returning false is taken back.)
+    fn highlight(&self, code: &CodeBlock<'_>, out: &mut String) -> bool;
+}
+
+impl<F: Fn(&CodeBlock<'_>, &mut String) -> bool> Highlighter for F {
+    fn highlight(&self, code: &CodeBlock<'_>, out: &mut String) -> bool {
+        self(code, out)
+    }
+}
+
+/// A code block for a [`Highlighter`] to write.
+#[derive(Debug)]
+pub struct CodeBlock<'a> {
+    block: Block<'a>,
+    info: &'a str,
+    text: Cow<'a, str>,
+}
+
+impl<'a> CodeBlock<'a> {
+    /// The language: the first word of the info string (empty when there
+    /// is none).
+    pub fn language(&self) -> &'a str {
+        language(self.info)
+    }
+
+    /// The info string after the opening fence, escapes decoded (empty
+    /// for an indented code block).
+    pub fn info(&self) -> &'a str {
+        self.info
+    }
+
+    /// The code: its lines, each ending in `\n`.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The code block in the document (where it is, what it's in).
+    pub fn block(&self) -> Block<'a> {
+        self.block
+    }
+}
+
+/// The first word of an info string.
+fn language(info: &str) -> &str {
+    info.split([' ', '\t', '\n', '\r']).next().unwrap_or("")
+}
 
 /// `doc` as HTML.
-pub(crate) fn render(doc: &Document) -> String {
+pub(crate) fn render(doc: &Document, options: &HtmlOptions<'_>) -> String {
     let mut r = Renderer {
         doc,
+        options,
         out: String::with_capacity(doc.src.len() + doc.src.len() / 4),
         in_footnotes: false,
         backref_written: false,
+        slugger: Slugger::new(),
+        scratch: String::new(),
     };
     r.walk(0);
     // Footnotes at the end, in the order they are first referred to.
@@ -39,11 +120,16 @@ pub(crate) fn render(doc: &Document) -> String {
 
 struct Renderer<'d> {
     doc: &'d Document,
+    options: &'d HtmlOptions<'d>,
     out: String,
     /// Writing the footnotes section (definitions are written there).
     in_footnotes: bool,
     /// The current footnote definition's back links are written.
     backref_written: bool,
+    /// Heading ids given.
+    slugger: Slugger,
+    /// A heading's text, for its id.
+    scratch: String,
 }
 
 impl Renderer<'_> {
@@ -91,6 +177,7 @@ impl Renderer<'_> {
         let block = doc.block(id);
         match block.kind {
             Kind::Document => {}
+            Kind::FrontMatter { .. } => return false,
             Kind::FootnoteDefinition(f) => {
                 if !(top && self.in_footnotes) {
                     return false;
@@ -152,6 +239,9 @@ impl Renderer<'_> {
                 self.cr();
                 self.out.push_str("<h");
                 self.out.push(char::from(b'0' + level));
+                if self.options.heading_ids {
+                    self.heading_id(id);
+                }
                 self.out.push('>');
                 self.inline(id);
                 self.out.push_str("</h");
@@ -164,9 +254,22 @@ impl Renderer<'_> {
             }
             Kind::CodeBlock(code) => {
                 self.cr();
-                self.out.push_str("<pre><code");
                 let info = doc.side_text(code.info);
-                let language = info.split([' ', '\t', '\n', '\r']).next().unwrap_or("");
+                if let Some(highlighter) = self.options.highlighter {
+                    let code = CodeBlock {
+                        block: Block { doc, id },
+                        info,
+                        text: Block { doc, id }.content(),
+                    };
+                    let len = self.out.len();
+                    if highlighter.highlight(&code, &mut self.out) {
+                        self.cr();
+                        return true;
+                    }
+                    self.out.truncate(len);
+                }
+                self.out.push_str("<pre><code");
+                let language = language(info);
                 if !language.is_empty() {
                     self.out.push_str(" class=\"language-");
                     escape::html(language, &mut self.out);
@@ -183,6 +286,10 @@ impl Renderer<'_> {
             }
             Kind::HtmlBlock(_) => {
                 self.cr();
+                if self.options.raw_html == RawHtml::Omit {
+                    self.out.push_str("<!-- raw HTML omitted -->\n");
+                    return true;
+                }
                 for &line in doc.lines_of(id) {
                     let (spaces, text) = doc.line_text(line);
                     self.out.extend(std::iter::repeat_n(' ', spaces));
@@ -257,6 +364,27 @@ impl Renderer<'_> {
                 self.out.push_str("</li>\n");
             }
             _ => {}
+        }
+    }
+
+    /// ` id="..."` for heading `id`, when its text makes one.
+    fn heading_id(&mut self, id: u32) {
+        self.scratch.clear();
+        self.doc.plain_text(id, &mut self.scratch);
+        let slug = self.slugger.slug(&self.scratch);
+        if !slug.is_empty() {
+            self.out.push_str(" id=\"");
+            escape::html(self.options.heading_id_prefix, &mut self.out);
+            escape::html(&slug, &mut self.out);
+            self.out.push('"');
+        }
+    }
+
+    /// A link's or image's destination, unless it's unsafe and unsafe
+    /// ones are dropped.
+    fn url(&mut self, url: &str) {
+        if !(self.options.safe_urls && escape::is_unsafe_url(url)) {
+            escape::href(url, &mut self.out);
         }
     }
 
@@ -348,37 +476,43 @@ impl Renderer<'_> {
             }
             return;
         }
-        let out = &mut self.out;
         match kind {
             IKind::Root => {}
-            IKind::Text(t) => escape::html(doc.text_of(t), out),
-            IKind::SoftBreak => out.push('\n'),
-            IKind::HardBreak => out.push_str("<br />\n"),
+            IKind::Text(t) => escape::html(doc.text_of(t), &mut self.out),
+            IKind::SoftBreak if !self.options.hard_breaks => self.out.push('\n'),
+            IKind::SoftBreak | IKind::HardBreak => self.out.push_str("<br />\n"),
             IKind::Code(t) => {
-                out.push_str("<code>");
-                escape::html(doc.text_of(t), out);
-                out.push_str("</code>");
+                self.out.push_str("<code>");
+                escape::html(doc.text_of(t), &mut self.out);
+                self.out.push_str("</code>");
             }
-            IKind::Html(t) => self.raw(doc.text_of(t)),
-            IKind::Emphasis => out.push_str("<em>"),
-            IKind::Strong => out.push_str("<strong>"),
-            IKind::Strikethrough => out.push_str("<del>"),
+            IKind::Html(t) => {
+                if self.options.raw_html == RawHtml::Omit {
+                    self.out.push_str("<!-- raw HTML omitted -->");
+                } else {
+                    self.raw(doc.text_of(t));
+                }
+            }
+            IKind::Emphasis => self.out.push_str("<em>"),
+            IKind::Strong => self.out.push_str("<strong>"),
+            IKind::Strikethrough => self.out.push_str("<del>"),
             IKind::Link(l) => {
                 let link = doc.links[l as usize];
-                out.push_str("<a href=\"");
-                escape::href(doc.text_of(link.destination), out);
-                out.push('"');
-                title(doc, link.title, out);
-                out.push('>');
+                self.out.push_str("<a href=\"");
+                self.url(doc.text_of(link.destination));
+                self.out.push('"');
+                title(doc, link.title, &mut self.out);
+                self.out.push('>');
             }
             IKind::Image(l) => {
                 let link = doc.links[l as usize];
-                out.push_str("<img src=\"");
-                escape::href(doc.text_of(link.destination), out);
-                out.push_str("\" alt=\"");
+                self.out.push_str("<img src=\"");
+                self.url(doc.text_of(link.destination));
+                self.out.push_str("\" alt=\"");
                 *plain = id;
             }
             IKind::FootnoteRef { definition, index } => {
+                let out = &mut self.out;
                 if let Kind::FootnoteDefinition(f) = doc.block(definition).kind {
                     let label = doc.side_text(f.label);
                     out.push_str("<sup class=\"footnote-ref\"><a href=\"#fn-");
@@ -418,8 +552,13 @@ impl Renderer<'_> {
     }
 
     /// Raw HTML as it is (NUL replaced); with the tag filter, `<` escaped
-    /// before the tags GitHub doesn't allow.
+    /// before the tags GitHub doesn't allow. Or all of it escaped, as
+    /// text.
     fn raw(&mut self, s: &str) {
+        if self.options.raw_html == RawHtml::Escape {
+            escape::html(s, &mut self.out);
+            return;
+        }
         let s: std::borrow::Cow<'_, str> = if s.contains('\0') {
             s.replace('\0', "\u{fffd}").into()
         } else {
@@ -452,6 +591,7 @@ fn leaf(kind: Kind) -> bool {
             | Kind::HtmlBlock(_)
             | Kind::ThematicBreak
             | Kind::TableCell { .. }
+            | Kind::FrontMatter { .. }
     )
 }
 

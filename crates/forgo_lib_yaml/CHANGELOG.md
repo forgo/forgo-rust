@@ -56,9 +56,11 @@ The first release (not yet published).
   re-render.
 - One error type, `Error`, for everything: a kind, a message, and where
   (the line and column in the text; the path of a value, and where it is
-  written; the file), with an I/O error as its source. `Document::read`
-  names the file in every later error. An unclosed quote, `[` or `{`
-  says where it opens, tabs used to indent say so, common slips
+  written; the file), with an I/O error as its source.
+  `Error::embedded_at` counts the position in a bigger text the document
+  is part of (Markdown front matter, say). `Document::read` names the
+  file in every later error. An unclosed quote, `[` or `{` says where it
+  opens, tabs used to indent say so, common slips
   (`key:value`, `-item`, a line indented unlike its neighbours) get a
   hint, and a dotted key read without quotes says how to quote it.
   Reading below a null (`key:` with nothing after it) finds nothing.

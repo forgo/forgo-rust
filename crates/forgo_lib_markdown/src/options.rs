@@ -1,4 +1,7 @@
-//! What to read: CommonMark, and GitHub's extensions to it.
+//! What to read (CommonMark, GitHub's extensions to it, front matter),
+//! and how to write HTML.
+
+use crate::html::Highlighter;
 
 /// Which extensions to CommonMark to read. The default is CommonMark
 /// alone; [`ParseOptions::gfm`] turns on GitHub Flavored Markdown's.
@@ -33,6 +36,12 @@ pub struct ParseOptions {
     /// HTML: `title`, `textarea`, `style`, `xmp`, `iframe`, `noembed`,
     /// `noframes`, `script` and `plaintext`.
     pub tag_filter: bool,
+    /// Front matter: YAML between `---` lines or TOML between `+++`
+    /// lines, at the very start ([`Document::front_matter`]). Not part of
+    /// GFM, so [`ParseOptions::gfm`] leaves it off.
+    ///
+    /// [`Document::front_matter`]: crate::Document::front_matter
+    pub front_matter: bool,
 }
 
 impl ParseOptions {
@@ -51,6 +60,7 @@ impl ParseOptions {
             autolinks: true,
             footnotes: true,
             tag_filter: true,
+            front_matter: false,
         }
     }
 
@@ -89,4 +99,142 @@ impl ParseOptions {
         self.tag_filter = on;
         self
     }
+
+    /// These options, with front matter on or off.
+    pub fn with_front_matter(mut self, on: bool) -> ParseOptions {
+        self.front_matter = on;
+        self
+    }
+}
+
+/// How to write a document as HTML
+/// ([`Document::to_html_with`](crate::Document::to_html_with)). The
+/// default writes what the CommonMark spec does: raw HTML as it is, and
+/// every link destination.
+///
+/// Markdown from people you don't trust needs
+/// [`HtmlOptions::safe`]: raw HTML left out, and links that would run
+/// script dropped.
+///
+/// ```
+/// use forgo_lib_markdown::{Document, HtmlOptions};
+///
+/// let doc = Document::parse("# Hi <script>alert(1)</script>\n\n[x](javascript:alert(1))\n");
+/// assert_eq!(
+///     doc.to_html_with(&HtmlOptions::safe().with_heading_ids(true)),
+///     "<h1 id=\"hi-alert1\">Hi <!-- raw HTML omitted -->alert(1)<!-- raw HTML omitted --></h1>\n\
+///      <p><a href=\"\">x</a></p>\n"
+/// );
+/// ```
+#[non_exhaustive]
+#[derive(Clone, Copy, Default)]
+pub struct HtmlOptions<'a> {
+    /// What to do with raw HTML (blocks and inline tags).
+    pub raw_html: RawHtml,
+    /// Drop link and image destinations that browsers would run or that
+    /// reach outside the web: `javascript:`, `vbscript:`, `file:` and
+    /// `data:` (but for PNG, GIF, JPEG and WebP images), written as `""`.
+    pub safe_urls: bool,
+    /// Give headings `id`s for links to them, as GitHub makes them (and
+    /// github-slugger): the heading's text lowercased, with spaces as
+    /// `-`, and only letters, marks, digits, `-` and `_` kept; `-1`, `-2`
+    /// and so on after ids already taken. See [`Slugger`](crate::Slugger).
+    pub heading_ids: bool,
+    /// Written before each heading id (`user-content-`, say).
+    pub heading_id_prefix: &'a str,
+    /// Line endings in paragraphs written as line breaks (`<br />`), as
+    /// GitHub writes comments.
+    pub hard_breaks: bool,
+    /// Writes code blocks (to highlight them, say); see [`Highlighter`].
+    pub highlighter: Option<&'a dyn Highlighter>,
+}
+
+impl<'a> HtmlOptions<'a> {
+    /// For Markdown from people you don't trust: raw HTML left out
+    /// ([`RawHtml::Omit`]) and [`safe_urls`](HtmlOptions::safe_urls).
+    pub fn safe() -> HtmlOptions<'a> {
+        HtmlOptions {
+            raw_html: RawHtml::Omit,
+            safe_urls: true,
+            ..HtmlOptions::default()
+        }
+    }
+
+    /// These options, with raw HTML written as `raw_html` says.
+    pub fn with_raw_html(mut self, raw_html: RawHtml) -> HtmlOptions<'a> {
+        self.raw_html = raw_html;
+        self
+    }
+
+    /// These options, with unsafe link destinations dropped or not.
+    pub fn with_safe_urls(mut self, on: bool) -> HtmlOptions<'a> {
+        self.safe_urls = on;
+        self
+    }
+
+    /// These options, with heading ids on or off.
+    pub fn with_heading_ids(mut self, on: bool) -> HtmlOptions<'a> {
+        self.heading_ids = on;
+        self
+    }
+
+    /// These options, with heading ids on, each after `prefix`.
+    pub fn with_heading_id_prefix(mut self, prefix: &'a str) -> HtmlOptions<'a> {
+        self.heading_ids = true;
+        self.heading_id_prefix = prefix;
+        self
+    }
+
+    /// These options, with line endings as line breaks or not.
+    pub fn with_hard_breaks(mut self, on: bool) -> HtmlOptions<'a> {
+        self.hard_breaks = on;
+        self
+    }
+
+    /// These options, with code blocks written by `highlighter`.
+    pub fn with_highlighter(mut self, highlighter: &'a dyn Highlighter) -> HtmlOptions<'a> {
+        self.highlighter = Some(highlighter);
+        self
+    }
+}
+
+impl std::fmt::Debug for HtmlOptions<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HtmlOptions")
+            .field("raw_html", &self.raw_html)
+            .field("safe_urls", &self.safe_urls)
+            .field("heading_ids", &self.heading_ids)
+            .field("heading_id_prefix", &self.heading_id_prefix)
+            .field("hard_breaks", &self.hard_breaks)
+            .field("highlighter", &self.highlighter.map(|_| ..))
+            .finish()
+    }
+}
+
+/// What to do with raw HTML in Markdown: HTML blocks, and tags, comments
+/// and the like among text.
+///
+/// ```
+/// use forgo_lib_markdown::{Document, HtmlOptions, RawHtml};
+///
+/// let doc = Document::parse("Hello <b>world</b>\n");
+/// let html = |raw| doc.to_html_with(&HtmlOptions::default().with_raw_html(raw));
+/// assert_eq!(html(RawHtml::Keep), "<p>Hello <b>world</b></p>\n");
+/// assert_eq!(html(RawHtml::Escape), "<p>Hello &lt;b&gt;world&lt;/b&gt;</p>\n");
+/// assert_eq!(
+///     html(RawHtml::Omit),
+///     "<p>Hello <!-- raw HTML omitted -->world<!-- raw HTML omitted --></p>\n"
+/// );
+/// ```
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RawHtml {
+    /// Written as it is (the default, as CommonMark says). GFM's tag
+    /// filter ([`ParseOptions::tag_filter`]) still applies.
+    #[default]
+    Keep,
+    /// Written as text: shown as it reads in the Markdown.
+    Escape,
+    /// Left out: `<!-- raw HTML omitted -->` in its place.
+    Omit,
 }
