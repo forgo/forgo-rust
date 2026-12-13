@@ -29,7 +29,13 @@ optional, come from this workspace's own crates), no `unsafe`.
   Deep nesting costs heap, not stack.
 
 Status: CommonMark, GitHub's extensions, front matter and the HTML
-options are complete. Benchmarks against other crates come next.
+options are complete. [The benchmarks](../forgo_lib_markdown_bench/RESULTS.md)
+compare it with pulldown-cmark, comrak and markdown-rs. It is the only
+one of them to write every example of both specs exactly (comrak and
+markdown-rs write all of CommonMark's, but not all of GFM's). It writes
+HTML faster than comrak and markdown-rs, but not yet faster than
+pulldown-cmark, which writes HTML from events without building a tree.
+Performance work comes next.
 
 ## Install
 

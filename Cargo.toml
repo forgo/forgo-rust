@@ -16,6 +16,7 @@ members = [
 exclude = [
     "crates/forgo_bench_harness",
     "crates/forgo_lib_json_bench",
+    "crates/forgo_lib_markdown_bench",
     "crates/forgo_lib_semver_bench",
     "crates/forgo_lib_toml_bench",
     "crates/forgo_lib_yaml_bench",
