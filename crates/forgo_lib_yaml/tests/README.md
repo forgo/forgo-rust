@@ -23,7 +23,8 @@ fail instead when `CI` or `YAML_TEST_SUITE_REQUIRED` is set.
 
 - `error`: the input is rejected exactly when the case is invalid.
 - `events`: the event stream equals `test.event`, character for character.
-- `json`: the loaded data equals `in.json`.
+- `json`: the loaded data equals `in.json` (read with forgo_lib_json, a
+  dev-dependency).
 - `coverage`: every input byte is inside a token or a comment, or is
   white space, so nothing is silently dropped.
 - `source`: untouched documents write back byte for byte.

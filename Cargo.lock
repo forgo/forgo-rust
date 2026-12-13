@@ -10,6 +10,7 @@ version = "0.0.0"
 name = "forgo_dev"
 version = "0.1.0"
 dependencies = [
+ "forgo_lib_json",
  "forgo_lib_semver",
  "forgo_lib_toml",
  "forgo_lib_yaml",
@@ -32,14 +33,14 @@ dependencies = [
 name = "forgo_lib_semver"
 version = "0.0.0"
 dependencies = [
- "forgo_lib_yaml",
+ "forgo_lib_json",
 ]
 
 [[package]]
 name = "forgo_lib_toml"
 version = "0.0.0"
 dependencies = [
- "forgo_lib_yaml",
+ "forgo_lib_json",
  "serde",
  "serde_core",
 ]
@@ -48,6 +49,7 @@ dependencies = [
 name = "forgo_lib_yaml"
 version = "0.0.0"
 dependencies = [
+ "forgo_lib_json",
  "serde",
  "serde_core",
 ]

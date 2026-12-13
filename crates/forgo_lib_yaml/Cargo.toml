@@ -22,6 +22,8 @@ serde_core = { version = "1.0.220", optional = true, default-features = false, f
 serde = ["dep:serde_core"]
 
 [dev-dependencies]
+# Reads the YAML test suite's expected values (`in.json`).
+forgo_lib_json = { path = "../forgo_lib_json" }
 # The derive macros, for the serde tests and examples.
 serde = { version = "1.0.220", features = ["derive"] }
 

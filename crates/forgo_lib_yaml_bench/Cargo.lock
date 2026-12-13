@@ -260,6 +260,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "forgo_lib_json"
+version = "0.0.0"
+
+[[package]]
 name = "forgo_lib_yaml"
 version = "0.0.0"
 dependencies = [
@@ -272,6 +276,7 @@ version = "0.0.0"
 dependencies = [
  "criterion",
  "forgo_bench_harness",
+ "forgo_lib_json",
  "forgo_lib_yaml",
  "granit-parser",
  "libyaml-safer",

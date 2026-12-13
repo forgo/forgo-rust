@@ -1,4 +1,5 @@
-//! Minimal zero-dependency JSON reader for the suite's `in.json` files.
+//! The suite's `in.json` values, read with forgo_lib_json, as the tests
+//! compare them.
 //!
 //! `in.json` holds one JSON value per YAML document, concatenated and
 //! separated by whitespace; an empty file means an empty stream.
@@ -87,214 +88,34 @@ fn write_str(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
     f.write_str("\"")
 }
 
-/// Parse every whitespace-separated JSON value in `text`.
+/// Every JSON value in `text`, one after another (an empty text holds
+/// none), read with forgo_lib_json.
 pub fn parse_many(text: &str) -> Result<Vec<Json>, String> {
-    let mut p = Reader {
-        s: text.as_bytes(),
-        i: 0,
-    };
-    let mut out = Vec::new();
-    loop {
-        p.skip_ws();
-        if p.i >= p.s.len() {
-            return Ok(out);
-        }
-        out.push(p.value()?);
-    }
+    let docs = forgo_lib_json::Document::parse_many(text).map_err(|e| e.to_string())?;
+    Ok(docs.iter().map(|doc| from_value(doc.root())).collect())
 }
 
-struct Reader<'a> {
-    s: &'a [u8],
-    i: usize,
-}
-
-impl Reader<'_> {
-    fn err<T>(&self, msg: &str) -> Result<T, String> {
-        Err(format!("JSON error at byte {}: {msg}", self.i))
-    }
-
-    fn skip_ws(&mut self) {
-        while self.i < self.s.len() && matches!(self.s[self.i], b' ' | b'\t' | b'\n' | b'\r') {
-            self.i += 1;
-        }
-    }
-
-    fn eat(&mut self, lit: &str) -> Result<(), String> {
-        if self.s[self.i..].starts_with(lit.as_bytes()) {
-            self.i += lit.len();
-            Ok(())
-        } else {
-            self.err(&format!("expected `{lit}`"))
-        }
-    }
-
-    fn value(&mut self) -> Result<Json, String> {
-        self.skip_ws();
-        match self.s.get(self.i) {
-            None => self.err("unexpected end of input"),
-            Some(b'n') => self.eat("null").map(|_| Json::Null),
-            Some(b't') => self.eat("true").map(|_| Json::Bool(true)),
-            Some(b'f') => self.eat("false").map(|_| Json::Bool(false)),
-            Some(b'"') => self.string().map(Json::Str),
-            Some(b'[') => {
-                self.i += 1;
-                let mut items = Vec::new();
-                self.skip_ws();
-                if self.s.get(self.i) == Some(&b']') {
-                    self.i += 1;
-                    return Ok(Json::Arr(items));
-                }
-                loop {
-                    items.push(self.value()?);
-                    self.skip_ws();
-                    match self.s.get(self.i) {
-                        Some(b',') => self.i += 1,
-                        Some(b']') => {
-                            self.i += 1;
-                            return Ok(Json::Arr(items));
-                        }
-                        _ => return self.err("expected `,` or `]`"),
-                    }
-                }
-            }
-            Some(b'{') => {
-                self.i += 1;
-                let mut entries = Vec::new();
-                self.skip_ws();
-                if self.s.get(self.i) == Some(&b'}') {
-                    self.i += 1;
-                    return Ok(Json::Obj(entries));
-                }
-                loop {
-                    self.skip_ws();
-                    if self.s.get(self.i) != Some(&b'"') {
-                        return self.err("expected object key");
-                    }
-                    let k = self.string()?;
-                    self.skip_ws();
-                    self.eat(":")?;
-                    let v = self.value()?;
-                    entries.push((k, v));
-                    self.skip_ws();
-                    match self.s.get(self.i) {
-                        Some(b',') => self.i += 1,
-                        Some(b'}') => {
-                            self.i += 1;
-                            return Ok(Json::Obj(entries));
-                        }
-                        _ => return self.err("expected `,` or `}`"),
-                    }
-                }
-            }
-            Some(b'-' | b'0'..=b'9') => self.number(),
-            Some(_) => self.err("unexpected character"),
-        }
-    }
-
-    fn number(&mut self) -> Result<Json, String> {
-        let start = self.i;
-        let digits = |r: &mut Self| {
-            let s = r.i;
-            while r.i < r.s.len() && r.s[r.i].is_ascii_digit() {
-                r.i += 1;
-            }
-            r.i > s
-        };
-        if self.s.get(self.i) == Some(&b'-') {
-            self.i += 1;
-        }
-        if !digits(self) {
-            return self.err("expected digits");
-        }
-        let mut float = false;
-        if self.s.get(self.i) == Some(&b'.') {
-            self.i += 1;
-            float = true;
-            if !digits(self) {
-                return self.err("expected fraction digits");
-            }
-        }
-        if matches!(self.s.get(self.i), Some(b'e' | b'E')) {
-            self.i += 1;
-            float = true;
-            if matches!(self.s.get(self.i), Some(b'+' | b'-')) {
-                self.i += 1;
-            }
-            if !digits(self) {
-                return self.err("expected exponent digits");
-            }
-        }
-        let text = std::str::from_utf8(&self.s[start..self.i]).unwrap();
-        if !float && let Ok(i) = text.parse::<i128>() {
-            return Ok(Json::Int(i));
-        }
-        text.parse::<f64>()
-            .map(Json::Float)
-            .map_err(|e| format!("bad number {text}: {e}"))
-    }
-
-    fn hex4(&mut self) -> Result<u32, String> {
-        let Some(h) = self.s.get(self.i..self.i + 4) else {
-            return self.err("truncated \\u escape");
-        };
-        let h = std::str::from_utf8(h).map_err(|e| e.to_string())?;
-        let v = u32::from_str_radix(h, 16).map_err(|e| format!("bad \\u escape {h}: {e}"))?;
-        self.i += 4;
-        Ok(v)
-    }
-
-    fn string(&mut self) -> Result<String, String> {
-        self.i += 1; // opening quote
-        let mut out = String::new();
-        loop {
-            let start = self.i;
-            while self.i < self.s.len() && !matches!(self.s[self.i], b'"' | b'\\') {
-                self.i += 1;
-            }
-            out.push_str(std::str::from_utf8(&self.s[start..self.i]).map_err(|e| e.to_string())?);
-            match self.s.get(self.i) {
-                None => return self.err("unterminated string"),
-                Some(b'"') => {
-                    self.i += 1;
-                    return Ok(out);
-                }
-                _ => {
-                    self.i += 1; // backslash
-                    let Some(&c) = self.s.get(self.i) else {
-                        return self.err("truncated escape");
-                    };
-                    self.i += 1;
-                    match c {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'/' => out.push('/'),
-                        b'b' => out.push('\u{8}'),
-                        b'f' => out.push('\u{c}'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        b'u' => {
-                            let hi = self.hex4()?;
-                            let cp = if (0xD800..0xDC00).contains(&hi) {
-                                self.eat("\\u")?;
-                                let lo = self.hex4()?;
-                                if !(0xDC00..0xE000).contains(&lo) {
-                                    return self.err("unpaired surrogate");
-                                }
-                                0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00)
-                            } else {
-                                hi
-                            };
-                            match char::from_u32(cp) {
-                                Some(ch) => out.push(ch),
-                                None => return self.err("invalid code point"),
-                            }
-                        }
-                        _ => return self.err("unknown escape"),
-                    }
-                }
-            }
-        }
+/// `v` as the suite compares it: a number written without a fraction or
+/// exponent (and within `i128`) an integer, any other a float.
+fn from_value(v: forgo_lib_json::Value<'_>) -> Json {
+    use forgo_lib_json::Value;
+    match v {
+        Value::Null => Json::Null,
+        Value::Bool(b) => Json::Bool(b),
+        Value::Number(n) => match n.as_str().contains(['.', 'e', 'E']) {
+            false => n
+                .as_str()
+                .parse()
+                .map_or(Json::Float(n.as_f64()), Json::Int),
+            true => Json::Float(n.as_f64()),
+        },
+        Value::String(s) => Json::Str(s.to_string()),
+        Value::Array(a) => Json::Arr(a.iter().map(from_value).collect()),
+        Value::Object(o) => Json::Obj(
+            o.iter()
+                .map(|(k, v)| (k.to_string(), from_value(v)))
+                .collect(),
+        ),
     }
 }
 

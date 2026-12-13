@@ -3,6 +3,7 @@
 use crate::error::{Error, Result};
 use crate::fsx;
 use crate::workspace::{self, CARGO_TOML};
+use forgo_lib_json::Item;
 use forgo_lib_toml::Value;
 use std::path::Path;
 
@@ -28,20 +29,6 @@ pub fn run(root: &Path, args: &[String]) -> Result<String> {
     }
 }
 
-fn json_string(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 fn matrix(root: &Path) -> Result<String> {
     let root_text = fsx::read(&root.join(CARGO_TOML))?;
     let root_doc = workspace::parse(&root_text, CARGO_TOML)?;
@@ -62,12 +49,14 @@ fn matrix(root: &Path) -> Result<String> {
         };
         let name = doc.get(["package", "name"]).and_then(|n| n.as_str());
         if let (Some(name), Some(msrv)) = (name, msrv) {
-            entries.push(format!(
-                "{{\"crate\":{},\"msrv\":{}}}",
-                json_string(name),
-                json_string(&msrv)
-            ));
+            entries.push(Item::object([
+                ("crate", name.into()),
+                ("msrv", msrv.into()),
+            ]));
         }
     }
-    Ok(format!("{{\"include\":[{}]}}\n", entries.join(",")))
+    Ok(format!(
+        "{}\n",
+        Item::object([("include", Item::Array(entries))])
+    ))
 }

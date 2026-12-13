@@ -18,10 +18,10 @@
 //! Without the suite the tests are skipped, unless
 //! `TOML_TEST_SUITE_REQUIRED=1` (as in CI), when they fail.
 
+use forgo_lib_json::Value as Json;
 use forgo_lib_toml::{
     Date, Datetime, Document, Item, Offset, ParseOptions, Time, TomlVersion, Value,
 };
-use forgo_lib_yaml::{Elem, Node, Scalar};
 use std::path::{Path, PathBuf};
 
 fn data_dir() -> Option<PathBuf> {
@@ -60,19 +60,15 @@ fn options(version: &str) -> ParseOptions {
 // Comparing with the expected tagged JSON
 // ---------------------------------------------------------------------------
 
-fn map_get<'e>(e: &'e Elem, key: &str) -> Option<&'e Elem> {
-    e.node()
-        .as_map()?
-        .iter()
-        .find(|(k, _)| k == key)
-        .map(|(_, v)| v)
+fn map_get<'e>(e: Json<'e>, key: &str) -> Option<Json<'e>> {
+    e.as_object()?.get(key)
 }
 
-fn is_tagged_value(e: &Elem) -> bool {
-    match e.node().as_map() {
+fn is_tagged_value(e: Json<'_>) -> bool {
+    match e.as_object() {
         Some(m) => {
             m.len() == 2
-                && map_get(e, "type").is_some_and(|t| t.node().as_str().is_some())
+                && map_get(e, "type").is_some_and(|t| t.as_str().is_some())
                 && map_get(e, "value").is_some()
         }
         None => false,
@@ -177,17 +173,15 @@ fn parse_datetime(s: &str) -> Option<Datetime> {
 }
 
 /// Compare our value with the expected one; `Err` says where they differ.
-fn compare(path: &str, ours: Value<'_>, expected: &Elem) -> Result<(), String> {
+fn compare(path: &str, ours: Value<'_>, expected: Json<'_>) -> Result<(), String> {
     if is_tagged_value(expected) {
-        let ty = map_get(expected, "type")
-            .and_then(|t| t.node().as_str())
-            .unwrap();
+        let ty = map_get(expected, "type").and_then(|t| t.as_str()).unwrap();
         if ty == "array" {
             // A tagged empty array (older toml-test form).
             return compare(path, ours, map_get(expected, "value").unwrap());
         }
         let want = map_get(expected, "value")
-            .and_then(|v| v.node().as_str())
+            .and_then(|v| v.as_str())
             .ok_or("bad expected value")?;
         let fail = || Err(format!("{path}: expected {ty} {want:?}, found {ours:?}"));
         return match (ty, ours) {
@@ -226,8 +220,8 @@ fn compare(path: &str, ours: Value<'_>, expected: &Elem) -> Result<(), String> {
             _ => fail(),
         };
     }
-    match (expected.node(), ours) {
-        (Node::Map(entries), Value::Table(t)) => {
+    match (expected, ours) {
+        (Json::Object(entries), Value::Table(t)) => {
             if entries.len() != t.len() {
                 let mut ours: Vec<&str> = t.keys().collect();
                 ours.sort();
@@ -237,8 +231,7 @@ fn compare(path: &str, ours: Value<'_>, expected: &Elem) -> Result<(), String> {
                     t.len()
                 ));
             }
-            for (k, v) in entries {
-                let k = k.as_str().unwrap_or_default();
+            for (k, v) in entries.iter() {
                 let sub = format!("{path}.{k}");
                 let Some(ours) = t.get(k) else {
                     return Err(format!("{sub}: missing"));
@@ -247,7 +240,7 @@ fn compare(path: &str, ours: Value<'_>, expected: &Elem) -> Result<(), String> {
             }
             Ok(())
         }
-        (Node::Seq(items), Value::Array(a)) => {
+        (Json::Array(items), Value::Array(a)) => {
             if items.len() != a.len() {
                 return Err(format!(
                     "{path}: {} items expected, found {}",
@@ -260,11 +253,8 @@ fn compare(path: &str, ours: Value<'_>, expected: &Elem) -> Result<(), String> {
             }
             Ok(())
         }
-        (Node::Scalar(Scalar::Null), _) => Err(format!("{path}: null in the expected JSON")),
-        _ => Err(format!(
-            "{path}: expected {:?}, found {ours:?}",
-            expected.node()
-        )),
+        (Json::Null, _) => Err(format!("{path}: null in the expected JSON")),
+        _ => Err(format!("{path}: expected {expected}, found {ours:?}")),
     }
 }
 
@@ -281,11 +271,11 @@ fn run_valid(dir: &Path, version: &str) -> (usize, Vec<String>) {
         let json_path = dir.join(case.replace(".toml", ".json"));
         let json = std::fs::read_to_string(&json_path).unwrap();
         let expected =
-            forgo_lib_yaml::Document::parse(&json).unwrap_or_else(|e| panic!("{case}: {e}"));
+            forgo_lib_json::Document::parse(&json).unwrap_or_else(|e| panic!("{case}: {e}"));
         match Document::from_slice_with(&bytes, &opts) {
             Err(e) => failures.push(format!("{case}: rejected: {e}")),
             Ok(doc) => {
-                if let Err(why) = compare("", Value::Table(doc.root()), expected.root().elem()) {
+                if let Err(why) = compare("", Value::Table(doc.root()), expected.root()) {
                     failures.push(format!("{case}: {why}"));
                 }
             }
@@ -308,14 +298,14 @@ fn run_invalid(dir: &Path, version: &str) -> (usize, Vec<String>) {
 }
 
 /// Tagged JSON to an [`Item`] (toml-test's encoder input).
-fn to_item(e: &Elem) -> Result<Item, String> {
+fn to_item(e: Json<'_>) -> Result<Item, String> {
     if is_tagged_value(e) {
-        let ty = map_get(e, "type").and_then(|t| t.node().as_str()).unwrap();
+        let ty = map_get(e, "type").and_then(|t| t.as_str()).unwrap();
         if ty == "array" {
             return to_item(map_get(e, "value").unwrap());
         }
         let v = map_get(e, "value")
-            .and_then(|v| v.node().as_str())
+            .and_then(|v| v.as_str())
             .ok_or("bad value")?;
         return Ok(match ty {
             "string" => Item::String(v.to_string()),
@@ -332,14 +322,14 @@ fn to_item(e: &Elem) -> Result<Item, String> {
             _ => Item::Datetime(parse_datetime(v).ok_or_else(|| format!("datetime {v:?}"))?),
         });
     }
-    match e.node() {
-        Node::Map(entries) => Ok(Item::Table(
+    match e {
+        Json::Object(entries) => Ok(Item::Table(
             entries
                 .iter()
-                .map(|(k, v)| Ok((k.as_str().unwrap_or_default().to_string(), to_item(v)?)))
+                .map(|(k, v)| Ok((k.to_string(), to_item(v)?)))
                 .collect::<Result<_, String>>()?,
         )),
-        Node::Seq(items) => Ok(Item::Array(
+        Json::Array(items) => Ok(Item::Array(
             items.iter().map(to_item).collect::<Result<_, _>>()?,
         )),
         _ => Err("unexpected JSON".into()),
@@ -351,8 +341,8 @@ fn run_encoder(dir: &Path, version: &str) -> (usize, Vec<String>) {
     let mut failures = Vec::new();
     for case in &valid {
         let json = std::fs::read_to_string(dir.join(case.replace(".toml", ".json"))).unwrap();
-        let expected = forgo_lib_yaml::Document::parse(&json).unwrap();
-        let item = match to_item(expected.root().elem()) {
+        let expected = forgo_lib_json::Document::parse(&json).unwrap();
+        let item = match to_item(expected.root()) {
             Ok(i) => i,
             Err(e) => {
                 failures.push(format!("{case}: {e}"));
@@ -372,7 +362,7 @@ fn run_encoder(dir: &Path, version: &str) -> (usize, Vec<String>) {
 {text}"
             )),
             Ok(doc) => {
-                if let Err(why) = compare("", Value::Table(doc.root()), expected.root().elem()) {
+                if let Err(why) = compare("", Value::Table(doc.root()), expected.root()) {
                     failures.push(format!(
                         "{case}: {why}
 {text}"

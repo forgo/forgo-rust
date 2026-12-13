@@ -13,8 +13,9 @@ every list of crates in the repository in step:
 
 forgo_dev depends only on forgo libraries. Manifests and `Cargo.lock` are
 read and edited with [forgo_lib_toml](../forgo_lib_toml), the workflows
-with [forgo_lib_yaml](../forgo_lib_yaml), and versions are checked with
-[forgo_lib_semver](../forgo_lib_semver). Each edit keeps everything else
+with [forgo_lib_yaml](../forgo_lib_yaml), versions are checked with
+[forgo_lib_semver](../forgo_lib_semver), and the CI matrix is written
+with [forgo_lib_json](../forgo_lib_json). Each edit keeps everything else
 in the file byte for byte.
 
 ## Commands

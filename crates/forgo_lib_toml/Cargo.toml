@@ -23,7 +23,7 @@ serde = ["dep:serde_core"]
 
 [dev-dependencies]
 # Reads toml-test's expected results (JSON) in tests/toml_test.rs.
-forgo_lib_yaml = { path = "../forgo_lib_yaml" }
+forgo_lib_json = { path = "../forgo_lib_json" }
 # The derive macros, for the serde tests and examples.
 serde = { version = "1.0.220", features = ["derive"] }
 

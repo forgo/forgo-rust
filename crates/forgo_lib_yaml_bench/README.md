@@ -153,7 +153,7 @@ rendered from them.
 | path | contents |
 |---|---|
 | `src/suite.rs` | case discovery, `test.event`, the event normal form |
-| `src/data.rs` | the common data model and the `in.json` reader |
+| `src/data.rs` | the common data model, and `in.json` read into it (with forgo_lib_json) |
 | `src/libs/` | one adapter per library |
 | `src/inputs.rs` | the benchmark inputs |
 | `src/measure.rs` | one measurement (the `measure` and `measure-mem` binaries) |
