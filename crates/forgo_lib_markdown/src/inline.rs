@@ -1581,7 +1581,7 @@ impl Parser<'_> {
     /// line), else decoded into `side`.
     fn unescaped(&mut self, (a, b): (usize, usize)) -> Text {
         let raw = &self.content[a..b];
-        if !raw.contains(['\\', '&']) {
+        if !escape::has_escapes(raw) {
             return self.text(a, b);
         }
         let at = self.side.len() as u32;

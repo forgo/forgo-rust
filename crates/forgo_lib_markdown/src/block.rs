@@ -59,6 +59,32 @@ const BLOCK_START: [bool; 256] = {
     t
 };
 
+/// Whether `line` has `]:`, as a definition's label ends. Eight bytes at
+/// a time to each `]`.
+fn has_label_end(line: &[u8]) -> bool {
+    let mut i = 0;
+    loop {
+        while let Some(x) = swar::word(line, i) {
+            let m = swar::eq(x, b']');
+            if m != 0 {
+                i += swar::first(m);
+                break;
+            }
+            i += 8;
+        }
+        while i < line.len() && line[i] != b']' {
+            i += 1;
+        }
+        if i >= line.len() {
+            return false;
+        }
+        if line.get(i + 1) == Some(&b':') {
+            return true;
+        }
+        i += 1;
+    }
+}
+
 /// Where the line at `i` ends: its `\n` or `\r`, or the end of `b`.
 /// Eight bytes at a time.
 fn line_end(b: &[u8], mut i: usize) -> usize {
@@ -423,11 +449,9 @@ impl<'s> Parser<'s> {
         let lines = &self.lines[a as usize..b as usize];
         // A definition's label ends `]:`, on one line.
         if self.b[lines[0].start as usize] != b'['
-            || !lines.iter().any(|l| {
-                self.b[l.start as usize..l.end as usize]
-                    .windows(2)
-                    .any(|w| w == b"]:")
-            })
+            || !lines
+                .iter()
+                .any(|l| has_label_end(&self.b[l.start as usize..l.end as usize]))
         {
             return true;
         }
@@ -1126,4 +1150,20 @@ fn accepts_lines(kind: Kind) -> bool {
         kind,
         Kind::Paragraph | Kind::Heading { .. } | Kind::CodeBlock(_) | Kind::Table { .. }
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scans() {
+        assert!(has_label_end(b"[foo]: /url"));
+        assert!(has_label_end(b"a long line that ends with a label [x]:"));
+        assert!(!has_label_end(b"[foo](/url) and [bar] then : apart"));
+        assert!(!has_label_end(b"]"));
+        assert_eq!(line_end(b"abc\ndef", 0), 3);
+        assert_eq!(line_end(b"a line of some length\r\nnext", 0), 21);
+        assert_eq!(line_end(b"no end at all, though long", 3), 26);
+    }
 }

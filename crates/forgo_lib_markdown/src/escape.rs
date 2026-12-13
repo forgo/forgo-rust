@@ -67,10 +67,24 @@ impl Decoded {
     }
 }
 
+/// Whether `s` has a `\\` or `&`, which may start an escape or a
+/// character reference. Eight bytes at a time.
+pub(crate) fn has_escapes(s: &str) -> bool {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while let Some(x) = swar::word(b, i) {
+        if swar::eq(x, b'\\') | swar::eq(x, b'&') != 0 {
+            return true;
+        }
+        i += 8;
+    }
+    b[i..].iter().any(|&c| c == b'\\' || c == b'&')
+}
+
 /// `s` with its backslash escapes and character references decoded, in
 /// one pass (so `\&amp;` is `&amp;`, not `&`).
 pub(crate) fn unescape(s: &str) -> Cow<'_, str> {
-    if !s.contains(['\\', '&']) {
+    if !has_escapes(s) {
         return Cow::Borrowed(s);
     }
     let b = s.as_bytes();
@@ -140,10 +154,26 @@ pub(crate) fn html(s: &str, out: &mut String) {
     out.push_str(&s[from..]);
 }
 
-/// Whether byte `c` may stand in an `href` as it is: letters, digits, and
+/// Bytes that may stand in an `href` as they are: letters, digits, and
 /// `-_.+!*(),%#@?=;:/$~` (as the reference implementation keeps them).
+const HREF_SAFE: [bool; 256] = {
+    let mut t = [false; 256];
+    let mut c = 0;
+    while c < 128 {
+        t[c] = (c as u8).is_ascii_alphanumeric();
+        c += 1;
+    }
+    let others = b"-_.+!*(),%#@?=;:/$~";
+    let mut i = 0;
+    while i < others.len() {
+        t[others[i] as usize] = true;
+        i += 1;
+    }
+    t
+};
+
 fn href_safe(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || b"-_.+!*(),%#@?=;:/$~".contains(&c)
+    HREF_SAFE[usize::from(c)]
 }
 
 /// `s` as a URL in an HTML attribute: `&` and `'` as entities, other
@@ -296,6 +326,17 @@ mod tests {
         let mut out = String::new();
         href("/a b?c=1&d='e'#f%20ä[]\\", &mut out);
         assert_eq!(out, "/a%20b?c=1&amp;d=&#x27;e&#x27;#f%20%C3%A4%5B%5D%5C");
+    }
+
+    #[test]
+    fn escape_checks() {
+        assert!(!has_escapes("plain text, long enough for words"));
+        assert!(has_escapes("plain text, long enough & for words"));
+        assert!(has_escapes("tail \\"));
+        assert!(!has_escapes(""));
+        let mut out = String::new();
+        href("https://example.com/a(b)_c~d", &mut out);
+        assert_eq!(out, "https://example.com/a(b)_c~d");
     }
 
     #[test]

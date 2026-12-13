@@ -2,6 +2,8 @@
 //! the start of a paragraph's text, and link labels compared as CommonMark
 //! compares them.
 
+use crate::swar;
+
 /// The longest link label, in bytes between its brackets.
 const MAX_LABEL: usize = 999;
 
@@ -121,7 +123,23 @@ pub(crate) fn link_destination(s: &str, i: usize) -> Option<(usize, &str)> {
     }
     let mut j = i;
     let mut depth = 0u32;
-    while let Some(&c) = b.get(j) {
+    loop {
+        // Past what doesn't matter, eight bytes at a time.
+        while let Some(x) = swar::word(b, j) {
+            let m = swar::eq(x, b'\\')
+                | swar::eq(x, b'(')
+                | swar::eq(x, b')')
+                | swar::less_than(x, b' ' + 1)
+                | swar::eq(x, 0x7f);
+            if m != 0 {
+                j += swar::first(m);
+                break;
+            }
+            j += 8;
+        }
+        let Some(&c) = b.get(j) else {
+            break;
+        };
         match c {
             b'\\' if b.get(j + 1).is_some_and(u8::is_ascii_punctuation) => j += 2,
             b'(' => {
