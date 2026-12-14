@@ -76,7 +76,9 @@ let ansi = Highlighter::new(&rust).to_ansi(code, &theme, ansi::Colors::TrueColor
   - A scope stack's style is cached per stack, since stacks repeat a lot.
   - It ships with a few built-in themes (decision 2 below).
 - **Renderers**:
-  - **HTML with classes**: `<span class="…">`, plus a stylesheet generated from any theme. Page weight stays small, and light and dark themes switch with CSS alone.
+  - **HTML with classes**: `<span class="…">`, plus a stylesheet generated from any theme. Light and dark themes switch with CSS alone.
+    - Scope classes (the default): one `<span class="hl-SCOPE">` per scope, nested as scopes nest, written only around text. The stylesheet turns each rule of the theme's trie into `:where(:is([class="hl-a.b"],[class^="hl-a.b."]))`-style selectors of equal specificity, in VS Code's ranking order, with `inherit` for unset settings, so the cascade picks what vscode-textmate picks. A test runs a CSS cascade against `Theme::style` over every built-in theme: colours, italic and bold always agree. Underline and strikethrough can't be taken off inside a scope in CSS, so they differ rarely.
+    - Short classes: Pygments' vocabulary (`k`, `s2`, `nf`, …), flat, so Pygments, Rouge, Chroma and Hugo stylesheets work as they are.
   - **HTML with inline styles**: for email, feeds and anywhere without a stylesheet.
   - **ANSI**: truecolor, 256 or 16 colours; bold, italic and underline from the theme.
   - **Tokens**: for any other output, such as the browser's CSS Custom Highlight API (see the wasm package).
@@ -152,8 +154,9 @@ A backtracking VM for the Oniguruma syntax that TextMate grammars use:
   - `fast` (default);
   - `textmate`;
   - one feature per language (`lang-rust`, ...) and a `langs-all`;
-  - `html` and `ansi` renderers (default);
-  - `themes` (the built-in ones);
+  - `themes` (the built-in ones, default).
+
+  The renderers are not features: code a program doesn't call is left out of its binary anyway. Features gate data that lookups by name would otherwise pull in (themes, languages).
   - `markdown`, for `forgo_lib_markdown`'s highlighter hook (H8).
 - **wasm package** (H6), with wasm-bindgen, already allowed:
   - a JS/TS wrapper: `highlight(code, lang, { theme, format })` to an HTML string;
@@ -213,8 +216,8 @@ H3 can start alongside H1 and H2, since it depends on nothing else.
 Settled in review on 2026-12-13:
 
 1. **HTML class names: both, by option, defaulting to scope classes.**
-   - The default takes classes from the scope's first atoms (`hl-keyword hl-control`), so VS Code themes look exactly right.
-   - The option is short classes from a fixed vocabulary (`hl-k` keyword, `hl-s` string, …, like Pygments), with a theme mapped onto them, for the smallest HTML.
+   - The default takes classes from the scope, so VS Code themes look exactly right. H1 settled the form: one class, the whole scope name (`hl-keyword.control.rust`), matched by prefix in the stylesheet, which keeps the match exact (`keyword.control` doesn't match `meta.keyword.control`).
+   - The option is short classes from a fixed vocabulary for the smallest HTML. H1 uses Pygments' own (`k` keyword, `s2` string, …), with a theme mapped onto them, so existing stylesheets work too.
 2. **Built-in themes:** GitHub Light and Dark, One Dark, Solarized Light and Dark, and a high-contrast pair. All are MIT, about 10 KB each compiled.
 3. **Grammar blobs are committed.** A script regenerates them from sources at pinned commits, as `scripts/entities.py` does for Markdown's entities. Builds stay fast, offline and reproducible, at about 50–300 KB per language in the repository.
 4. **Grammar sources:** VS Code's built-in grammars first, for the colours people expect, then `tm-grammars` for the rest.

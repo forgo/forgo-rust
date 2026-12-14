@@ -1,0 +1,29 @@
+[package]
+name = "forgo_lib_syntax_highlight"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "Syntax highlighting for Rust: VS Code's themes, exactly, as HTML (classes or inline styles) and ANSI. No dependencies, no unsafe."
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+
+[dependencies]
+forgo_lib_json = { path = "../forgo_lib_json" }
+
+[features]
+default = ["themes"]
+# The built-in themes: GitHub's light and dark (default and high
+# contrast), One Dark Pro, and Solarized light and dark.
+themes = []
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[[example]]
+name = "page"
+test = true
+harness = false
+required-features = ["themes"]

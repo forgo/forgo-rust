@@ -18,6 +18,7 @@ jobs:
           - forgo_lib_json
           - forgo_lib_markdown
           - forgo_lib_semver
+          - forgo_lib_syntax_highlight
           - forgo_lib_toml
           - forgo_lib_yaml
     steps:
@@ -81,6 +82,7 @@ jobs:
           - forgo_lib_json
           - forgo_lib_markdown
           - forgo_lib_semver
+          - forgo_lib_syntax_highlight
           - forgo_lib_toml
           - forgo_lib_yaml
     steps:
@@ -105,6 +107,9 @@ jobs:
         run: |
           crates/forgo_lib_markdown/scripts/fetch-commonmark-spec.sh
           crates/forgo_lib_markdown/scripts/fetch-gfm-spec.sh
+      - name: Fetch the built-in themes' JSON
+        if: matrix.project == 'forgo_lib_syntax_highlight'
+        run: crates/forgo_lib_syntax_highlight/scripts/fetch-themes.sh
       - name: Run tests for ${{ matrix.project }}
         run: cargo make test-project ${{ matrix.project }}
         env:
@@ -113,6 +118,7 @@ jobs:
           SEMVER_NODE_REQUIRED: "1"
           TOML_TEST_SUITE_REQUIRED: "1"
           JSON_TEST_SUITE_REQUIRED: "1"
+          THEMES_REQUIRED: "1"
           COMMONMARK_SPEC_REQUIRED: "1"
           GFM_SPEC_REQUIRED: "1"
       # Release builds check a value replaced in place on its own; debug
@@ -186,6 +192,7 @@ jobs:
         env:
           TOML_TEST_SUITE_REQUIRED: "1"
           JSON_TEST_SUITE_REQUIRED: "1"
+          THEMES_REQUIRED: "1"
           COMMONMARK_SPEC_REQUIRED: "1"
           GFM_SPEC_REQUIRED: "1"
         run: cargo test --release --locked
