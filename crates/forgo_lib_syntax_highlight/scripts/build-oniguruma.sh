@@ -49,7 +49,11 @@ H
 
 cp "$CRATE_DIR/scripts/oniguruma-oracle.c" "$DEST/oniguruma-oracle.c"
 S="$DEST/src/src"
-"$CC" -O2 -w -I"$S" -o "$DEST/oracle" "$DEST/oniguruma-oracle.c" \
+# Oniguruma 6.9.8 predates GCC 14, which made some old C an error: keep
+# those warnings.
+"$CC" -O2 -w -std=gnu99 -Wno-error=incompatible-pointer-types \
+  -Wno-error=int-conversion -Wno-error=implicit-function-declaration \
+  -I"$S" -o "$DEST/oracle" "$DEST/oniguruma-oracle.c" \
   "$S/regerror.c" "$S/regparse.c" "$S/regext.c" "$S/regcomp.c" "$S/regexec.c" \
   "$S/regenc.c" "$S/regsyntax.c" "$S/regtrav.c" "$S/regversion.c" "$S/st.c" \
   "$S/onig_init.c" "$S/unicode.c" "$S/ascii.c" "$S/utf8.c" \
