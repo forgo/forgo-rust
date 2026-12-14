@@ -53,7 +53,6 @@ type Repo = Arc<HashMap<String, RuleRef>>;
 
 /// A grammar ready to tokenize with.
 pub(crate) struct Grammar {
-    pub(crate) scope_name: String,
     pub(crate) rules: Vec<Rule>,
     pub(crate) root: RuleId,
     pub(crate) injections: Vec<Injection>,
@@ -150,7 +149,6 @@ impl Grammar {
             .collect();
         let n = rules.len();
         Grammar {
-            scope_name: raw.scope_name.clone(),
             rules,
             root,
             injections,

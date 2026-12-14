@@ -38,17 +38,28 @@ The first release (not yet published).
 - `Render`: the trait writers implement (`push`, `pop`, `text`), to draw
   scopes from anything or take them yourself.
 - `Highlighter`, `Language`, `State`: highlighting whole texts or line by
-  line. Plain text is the only language so far.
+  line, a state kept per line (comparable, hashable) so an edited line is
+  highlighted again without the lines before it.
+- VS Code's 72 built-in languages (feature `languages`, on by default;
+  one `lang-<id>` feature each, with the grammars it includes): VS Code
+  1.150.0's grammars, minified, with each grammar's source and licence in
+  `grammars/NOTICES.md`. `Language::find` by id, alias, the names VS
+  Code's Markdown knows code blocks by, or extension; `for_path` (file
+  names, patterns, extensions) and `for_first_line` as VS Code guesses;
+  `all()`. Plain text is `plaintext` (`text`, `txt`).
+- `Grammars`: TextMate grammars loaded at runtime (JSON or property
+  lists), with the built-in ones to include or without; `inject` for
+  VS Code's `injectTo`; `language(scope)` makes a `Language` of one.
+  `ErrorKind::Grammar` for a grammar that doesn't load.
 - `Color` (`from_hex`, alpha, `over`, `luminance`), `FontStyle`,
   `Style`, and `Error` for loading themes.
-- A regex engine for TextMate grammars (internal, for the coming
-  `textmate` backend): Oniguruma 6.9.8's syntax and meaning, as VS Code
+- A regex engine for TextMate grammars (internal): Oniguruma 6.9.8's syntax and meaning, as VS Code
   runs it, on a backtracking VM with its own stack and a backtracking
   limit; Unicode 14.0 properties and full case folding. It agrees with the
   real Oniguruma on every pattern of VS Code's grammars, and passes
   Oniguruma's own tests but for features no grammar uses.
-- A TextMate tokenizer (internal, for the coming `textmate` backend): a
-  port of vscode-textmate (rules, includes across grammars, injections,
+- A TextMate tokenizer, running the languages' grammars: a port of
+  vscode-textmate (rules, includes across grammars, injections,
   begin/end/while, captures, back references), on the regex engine. It
   gives every token and scope VS Code gives in all 109 of VS Code's
   colorize tests, and with VS Code's default themes every colour.

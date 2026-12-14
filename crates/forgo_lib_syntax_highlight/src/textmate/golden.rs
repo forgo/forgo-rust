@@ -381,3 +381,108 @@ fn colorize_fixtures() {
     assert!(color_failures.is_empty(), "{shown:#?}");
     assert!(missing_themes.is_empty());
 }
+
+/// Collects rendered text with the scopes open around it.
+#[derive(Default)]
+struct Collect {
+    open: Vec<crate::Scope>,
+    pieces: Vec<(String, Vec<crate::Scope>)>,
+}
+
+impl crate::Render for Collect {
+    fn push(&mut self, scope: crate::Scope) {
+        self.open.push(scope);
+    }
+    fn pop(&mut self) {
+        self.open.pop();
+    }
+    fn text(&mut self, text: &str) {
+        self.pieces.push((text.to_string(), self.open.clone()));
+    }
+}
+
+/// The public API on the same fixtures: each fixture's language found
+/// from its name (or first line) by `Language::for_path`, and highlighted
+/// by a `Highlighter` with the built-in (generated, minified) grammars,
+/// gives VS Code's tokens too.
+#[test]
+fn highlighter_on_colorize_fixtures() {
+    let Some(dir) = data_dir() else { return };
+    let setup = setup(&dir);
+    let tests = dir.join("extensions/vscode-colorize-tests/test");
+    let mut names: Vec<String> = std::fs::read_dir(tests.join("colorize-fixtures"))
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .collect();
+    names.sort();
+    let mut failures = Vec::new();
+    for name in &names {
+        let content = std::fs::read_to_string(tests.join("colorize-fixtures").join(name)).unwrap();
+        let first = split_lines(&content)[0];
+        let vscode = setup.language(name, first);
+        let ours =
+            crate::Language::for_path(name).or_else(|| crate::Language::for_first_line(first));
+        if ours.map(|l| l.name()) != vscode {
+            failures.push(format!(
+                "{name}: language {:?}, VS Code {vscode:?}",
+                ours.map(|l| l.name())
+            ));
+            continue;
+        }
+        let Some(language) = ours else { continue };
+        let mut h = crate::Highlighter::new(language);
+        let mut c = Collect::default();
+        h.render(&content, &mut c);
+        // Into lines, then tokens as the colorize test records them.
+        let mut lines: Vec<Vec<(String, String)>> = vec![Vec::new()];
+        for (text, scopes) in c.pieces {
+            let names: Vec<&str> = scopes.iter().map(|s| s.as_str()).collect();
+            let joined = names.join(" ");
+            let mut rest = text.as_str();
+            loop {
+                let cut = rest.find(['\r', '\n']);
+                let piece = &rest[..cut.unwrap_or(rest.len())];
+                let line = lines.last_mut().unwrap();
+                match line.last_mut() {
+                    Some(last) if last.1 == joined => last.0.push_str(piece),
+                    _ => line.push((piece.to_string(), joined.clone())),
+                }
+                let Some(i) = cut else { break };
+                let len = if rest[i..].starts_with("\r\n") { 2 } else { 1 };
+                rest = &rest[i + len..];
+                lines.push(Vec::new());
+            }
+        }
+        let got: Vec<(String, String)> = lines
+            .into_iter()
+            .flatten()
+            .filter(|(c, _)| !c.is_empty())
+            .collect();
+        let result_name = format!("{}.json", name.replacen('.', "_", 1));
+        let expected = read_json(&tests.join("colorize-results").join(&result_name));
+        let expected: Vec<(String, String)> = expected
+            .root()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| {
+                let o = t.as_object().unwrap();
+                let s = |k: &str| o.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+                (s("c"), s("t"))
+            })
+            .collect();
+        if got != expected {
+            let i = got
+                .iter()
+                .zip(&expected)
+                .position(|(a, b)| a != b)
+                .unwrap_or(got.len().min(expected.len()));
+            failures.push(format!(
+                "{name}: token {i}: got {:?}, VS Code {:?}",
+                got.get(i),
+                expected.get(i)
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

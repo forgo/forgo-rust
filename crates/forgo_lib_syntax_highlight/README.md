@@ -4,6 +4,11 @@ Syntax highlighting for Rust: code coloured exactly as VS Code colours it,
 written as HTML (with classes or inline styles) or for a terminal. No
 dependencies outside this repository, no `unsafe`.
 
+- **VS Code's languages, as VS Code highlights them.** 72 languages come
+  built in: VS Code's own grammars, run as VS Code runs them (a port of
+  vscode-textmate, on a regex engine with Oniguruma's meaning), so every
+  token and scope is the one VS Code gives. Find a language by name, file
+  name or first line; any other TextMate grammar loads at runtime.
 - **VS Code's colours, exactly.** Any VS Code colour theme loads, and each
   scope gets the style VS Code gives it. Matching follows vscode-textmate
   rule for rule (its theme tests are ported here), and theme files are
@@ -25,19 +30,46 @@ dependencies outside this repository, no `unsafe`.
 - **Bring your own scopes.** The writers take scopes and text from
   anything (another parser, a language server), through one small trait.
 
-Status: themes, HTML and ANSI output are complete, and so is the regex
-engine VS Code's grammars need (Oniguruma's syntax and meaning, checked
-against the real Oniguruma on every pattern of those grammars). The
-grammars come next: VS Code's run by that engine, then fast lexers of our
-own for the common languages ([DESIGN.md](DESIGN.md)). Until then the
-only language is plain text.
+Status: the TextMate backend is complete. On VS Code's own colorize
+tests it gives every token and scope VS Code gives, and with VS Code's
+default themes every colour (see [COMPLIANCE.md](COMPLIANCE.md)). Fast
+lexers of our own for the common languages come next, checked against
+it ([DESIGN.md](DESIGN.md)).
 
 ## Quick start
 
 ```rust
-use forgo_lib_syntax_highlight::{CssOptions, Render, Scope, Theme, html};
+use forgo_lib_syntax_highlight::{Highlighter, Language, Theme, html};
 
-// Scopes and text, from anything.
+let rust = Language::find("rust").unwrap();
+let options = html::Options::inline(Theme::github_dark_default()).with_pre(false);
+let html = Highlighter::new(rust).to_html("let x = 1;", &options);
+assert_eq!(
+    html,
+    "<span style=\"color:#ff7b72\">let</span> x <span style=\"color:#ff7b72\">=</span> \
+     <span style=\"color:#79c0ff\">1</span>;"
+);
+```
+
+With scope classes, and a stylesheet that colours them as GitHub's dark
+theme does:
+
+```rust
+use forgo_lib_syntax_highlight::{CssOptions, Highlighter, Language, Theme, html};
+
+let yaml = Language::for_path("config/settings.yml").unwrap();
+let html = Highlighter::new(yaml).to_html("a: 1\n", &html::Options::scopes());
+assert!(html.contains("<span class=\"hl-entity.name.tag.yaml\">a</span>"));
+
+let css = Theme::github_dark_default().css(&CssOptions::scopes());
+assert!(css.starts_with(".hl{color:#e6edf3;background-color:#0d1117}"));
+```
+
+Bring your own scopes, from anything (another parser, a language server):
+
+```rust
+use forgo_lib_syntax_highlight::{Render, Scope, html};
+
 let mut w = html::Writer::new(&html::Options::scopes());
 w.push(Scope::new("source.rust"));
 w.push(Scope::new("keyword.other.fn.rust"));
@@ -51,27 +83,24 @@ assert_eq!(
     "<pre class=\"hl\"><code><span class=\"hl-source.rust\">\
      <span class=\"hl-keyword.other.fn.rust\">fn</span> main() {}</span></code></pre>"
 );
-
-// And a stylesheet that colours them as GitHub's dark theme does.
-let css = Theme::github_dark_default().css(&CssOptions::scopes());
-assert!(css.starts_with(".hl{color:#e6edf3;background-color:#0d1117}"));
 ```
 
-Inline styles need no stylesheet:
+Any TextMate grammar, with VS Code's to include:
 
 ```rust
-use forgo_lib_syntax_highlight::{Render, Scope, Theme, html};
+use forgo_lib_syntax_highlight::{Grammars, Highlighter, html};
 
-let theme = Theme::one_dark_pro();
-let mut w = html::Writer::new(&html::Options::inline(theme));
-w.push(Scope::new("string.quoted.double.rust"));
-w.text("\"hi\"");
-w.pop();
-assert_eq!(
-    w.finish(),
-    "<pre class=\"hl\" style=\"color:#abb2bf;background-color:#282c34\"><code>\
-     <span style=\"color:#98c379\">&quot;hi&quot;</span></code></pre>"
-);
+let mut grammars = Grammars::builtin();
+let scope = grammars.add_json(r#"{
+    "scopeName": "text.demo",
+    "patterns": [
+        { "begin": "^```js$", "end": "^```$", "patterns": [{ "include": "source.js" }] }
+    ]
+}"#)?;
+let demo = grammars.language(&scope).unwrap();
+let html = Highlighter::new(&demo).to_html("```js\nlet a\n```\n", &html::Options::scopes());
+assert!(html.contains("<span class=\"hl-storage.type.js\">let</span>"));
+# Ok::<(), forgo_lib_syntax_highlight::Error>(())
 ```
 
 Load any VS Code theme, and ask it for a scope's style:

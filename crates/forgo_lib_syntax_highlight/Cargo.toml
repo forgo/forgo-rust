@@ -13,10 +13,159 @@ readme = "README.md"
 forgo_lib_json = { path = "../forgo_lib_json" }
 
 [features]
-default = ["themes"]
+default = ["themes", "languages"]
 # The built-in themes: GitHub's light and dark (default and high
 # contrast), One Dark Pro, and Solarized light and dark.
 themes = []
+# The built-in languages: VS Code's grammars, each language behind a
+# feature of its own (`lang-` and VS Code's language id), with the grammars
+# it embeds that have no language of their own. `languages` turns on all.
+languages = [
+    "lang-bat",
+    "lang-bibtex",
+    "lang-c",
+    "lang-chatagent",
+    "lang-clojure",
+    "lang-coffeescript",
+    "lang-cpp",
+    "lang-cpp_embedded_latex",
+    "lang-csharp",
+    "lang-css",
+    "lang-cuda-cpp",
+    "lang-dart",
+    "lang-diff",
+    "lang-dockercompose",
+    "lang-dockerfile",
+    "lang-dotenv",
+    "lang-fsharp",
+    "lang-git-commit",
+    "lang-git-rebase",
+    "lang-go",
+    "lang-groovy",
+    "lang-handlebars",
+    "lang-hlsl",
+    "lang-html",
+    "lang-ignore",
+    "lang-ini",
+    "lang-instructions",
+    "lang-jade",
+    "lang-java",
+    "lang-javascript",
+    "lang-javascriptreact",
+    "lang-json",
+    "lang-jsonc",
+    "lang-jsonl",
+    "lang-julia",
+    "lang-latex",
+    "lang-less",
+    "lang-log",
+    "lang-lua",
+    "lang-makefile",
+    "lang-markdown",
+    "lang-markdown-math",
+    "lang-markdown_latex_combined",
+    "lang-objective-c",
+    "lang-objective-cpp",
+    "lang-perl",
+    "lang-php",
+    "lang-powershell",
+    "lang-prompt",
+    "lang-properties",
+    "lang-python",
+    "lang-r",
+    "lang-raku",
+    "lang-razor",
+    "lang-restructuredtext",
+    "lang-ruby",
+    "lang-rust",
+    "lang-scss",
+    "lang-search-result",
+    "lang-shaderlab",
+    "lang-shellscript",
+    "lang-skill",
+    "lang-snippets",
+    "lang-sql",
+    "lang-swift",
+    "lang-tex",
+    "lang-typescript",
+    "lang-typescriptreact",
+    "lang-vb",
+    "lang-xml",
+    "lang-xsl",
+    "lang-yaml",
+]
+lang-bat = []
+lang-bibtex = []
+lang-c = []
+lang-chatagent = []
+lang-clojure = []
+lang-coffeescript = []
+lang-cpp = []
+lang-cpp_embedded_latex = []
+lang-csharp = []
+lang-css = []
+lang-cuda-cpp = []
+lang-dart = []
+lang-diff = []
+lang-dockercompose = []
+lang-dockerfile = []
+lang-dotenv = []
+lang-fsharp = []
+lang-git-commit = []
+lang-git-rebase = []
+lang-go = []
+lang-groovy = []
+lang-handlebars = []
+lang-hlsl = []
+lang-html = []
+lang-ignore = []
+lang-ini = []
+lang-instructions = []
+lang-jade = []
+lang-java = []
+lang-javascript = []
+lang-javascriptreact = []
+lang-json = []
+lang-jsonc = []
+lang-jsonl = []
+lang-julia = []
+lang-latex = []
+lang-less = []
+lang-log = []
+lang-lua = []
+lang-makefile = []
+lang-markdown = []
+lang-markdown-math = []
+lang-markdown_latex_combined = []
+lang-objective-c = []
+lang-objective-cpp = []
+lang-perl = []
+lang-php = []
+lang-powershell = []
+lang-prompt = []
+lang-properties = []
+lang-python = []
+lang-r = []
+lang-raku = []
+lang-razor = []
+lang-restructuredtext = []
+lang-ruby = []
+lang-rust = []
+lang-scss = []
+lang-search-result = []
+lang-shaderlab = []
+lang-shellscript = []
+lang-skill = []
+lang-snippets = []
+lang-sql = []
+lang-swift = []
+lang-tex = []
+lang-typescript = []
+lang-typescriptreact = []
+lang-vb = []
+lang-xml = []
+lang-xsl = []
+lang-yaml = []
 
 [package.metadata.docs.rs]
 all-features = true
@@ -26,4 +175,4 @@ rustdoc-args = ["--cfg", "docsrs"]
 name = "page"
 test = true
 harness = false
-required-features = ["themes"]
+required-features = ["themes", "lang-rust"]

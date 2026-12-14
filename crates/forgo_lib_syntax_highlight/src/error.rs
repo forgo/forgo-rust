@@ -7,8 +7,9 @@ use std::sync::Arc;
 /// `Result` with this crate's [`Error`].
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// What went wrong loading a theme: JSON that doesn't parse, a theme in a
-/// shape VS Code wouldn't load either, or a file that can't be read.
+/// What went wrong loading a theme or a grammar: JSON that doesn't parse, a
+/// theme in a shape VS Code wouldn't load either, a grammar that doesn't
+/// read, or a file that can't be read.
 ///
 /// Highlighting itself never fails: every text highlights.
 ///
@@ -43,6 +44,8 @@ pub enum ErrorKind {
     Json,
     /// JSON that isn't a theme VS Code would load.
     Theme,
+    /// A TextMate grammar that doesn't read.
+    Grammar,
     /// A file that can't be read, or an `include` that can't be found.
     Io,
 }
