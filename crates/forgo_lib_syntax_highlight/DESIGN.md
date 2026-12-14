@@ -134,6 +134,17 @@ Runs real `.tmLanguage.json` grammars (VS Code's built-in ones, and others with 
 
 ### The regex engine (H3)
 
+Built in H3 (`src/regex/`). The target is exactly what VS Code runs:
+vscode-oniguruma bundles Oniguruma **6.9.8**, so its semantics and its
+Unicode 14.0 tables, not the latest release's. The oracle is the real
+thing: `scripts/build-oniguruma.sh` builds Oniguruma 6.9.8 from source in
+CI, and a test compares compile errors and captures on every pattern of
+VS Code's grammars. Oniguruma's own `test_utf8.c` runs too, with a ratchet
+of known failures (features no grammar uses). What the sketch below
+planned and what H3 settled differ in one place: a step limit counts
+backtracks (Oniguruma's 10,000,000), and a search that reaches it finds
+nothing.
+
 A backtracking VM for the Oniguruma syntax that TextMate grammars use:
 - **Syntax:**
   - lookahead and lookbehind;
@@ -209,7 +220,7 @@ As in the plan:
 - H9: bench crate.
 - H10: more languages and performance.
 
-H3 can start alongside H1 and H2, since it depends on nothing else.
+H3 can start alongside H1 and H2, since it depends on nothing else. In practice H3 and H4 come before H2: with the TextMate backend in place, each fast lexer is checked against VS Code's grammar from its first commit.
 
 ## Decisions
 

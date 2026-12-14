@@ -11,6 +11,8 @@ vscode-textmate does.
 | Built-in themes | the seven theme files, fetched at the pinned commit | loading each file gives the same theme as the built-in data, stylesheets compared byte for byte |
 | Stylesheets for scope classes | every built-in theme, 4,000 random scope stacks each, through a CSS cascade that matches as browsers match | every colour, italic and bold as `Theme::style` has it; underlines and strikethroughs differ in about 1% of stacks, as CSS can't take a decoration off inside a scope |
 | Renderers | 3,000 random sequences of scopes and text, balanced or not, through every HTML mode (with and without lines) and every ANSI colour depth | the text comes out whole; HTML spans balance and nest; ANSI codes strip away, every line ends reset |
+| Regex engine against Oniguruma | every pattern of VS Code 1.150.0's 83 grammars (5,876 distinct; back references in `end` and `while` filled in), compiled by the real Oniguruma 6.9.8 (built from source as a test oracle) and by ours, then each searched over 14 lines of code from two positions | the same patterns compile, with the same groups; all 161,672 searches give the same captures |
+| Oniguruma's own tests | `test/test_utf8.c` at 6.9.8: 1,443 cases | 1,328 pass; the 115 others are listed in `tests/oniguruma_known_failures.txt`, each with why (below) |
 
 ## Matching
 
@@ -71,3 +73,51 @@ theme, which the built-in themes record.
   reads but this crate doesn't draw.
 - Semantic token colours (`semanticTokenColors`), which need a language
   server.
+
+## The regex engine
+
+TextMate grammars are written for Oniguruma, the regex engine VS Code
+runs (through vscode-oniguruma 2.1.0, which bundles Oniguruma 6.9.8:
+`ONIG_SYNTAX_ONIGURUMA`, UTF-8, with `ONIG_OPTION_CAPTURE_GROUP`). The
+engine in `src/regex/` implements that syntax and its meaning, after
+Oniguruma's `regparse.c`, `regcomp.c` and `regexec.c`:
+
+- **Syntax:** look-ahead and look-behind (of any length, alternatives
+  of different lengths tried in order, back references inside), atomic
+  groups and possessive repeats, named groups (both named and unnamed ones
+  capture), back references by number and name (`\k<name>`, relative
+  `\k<-1>`), subexpression calls and recursion (`\g<name>`, `\g<0>`),
+  conditionals on a group or on a pattern, the absent operator `(?~...)`,
+  `\G`, `\A`, `\z`, `\Z`, `\K`, `\R`, `\N`, `\O`, `\h`, Unicode
+  properties (`\p{...}`: general categories, scripts, blocks, binary
+  properties, emoji), POSIX brackets, class intersection (`&&`), code point
+  escapes (`\x{...}` and sequences of them, `\uHHHH`, octal, `\cX`), the
+  options `i`, `m` (dot matches newline), `x`, `W`, `D`, `S`, `P` and `I`,
+  and Oniguruma's quirks: `(?i)` takes the rest of the group with its
+  alternatives, `{n,m}` with n > m is possessive, `{n}?` repeats `{n}`
+  optionally, `^` doesn't match at the end after a newline, `\`` and
+  `\'` are characters.
+- **Meaning:** leftmost match, alternatives in order, greedy and lazy
+  repeats; empty iterations stop a loop unless captures changed (as
+  Oniguruma checks); groups re-entered by recursion pair each end with
+  its own start; case-insensitive matching with full case folding (`ss`
+  matches `ß`); Unicode 14.0 classes as Oniguruma 6.9.8 defines them
+  (`[[:punct:]]` is punctuation only, as before 6.9.9).
+- **Safety:** the VM keeps its own stack (no recursion), and a search
+  stops after 10,000,000 backtracks (Oniguruma's own limit), reported as
+  no match.
+
+### Not supported
+
+Oniguruma's features no VS Code grammar uses, each listed with its test
+cases in `tests/oniguruma_known_failures.txt`: text segments (`\X`,
+`\y`, `\Y`, `(?y{...})`), callouts, absent expressions and range cutters
+(`(?~|...)`), find-longest matching (`(?L)`), back references with a
+recursion level (`\k<n+1>`), ranges written with code point sequences in a
+bracket expression, and case folding to several characters inside a
+bracket expression (`[ß]` matching `ss`). Four cases differ in Oniguruma's
+finer rules: an empty-loop check where a capture goes from one empty match
+to another, a conditional among a look-behind's alternatives, nested
+absent operators (which Oniguruma's own test calls strange), and one
+pattern whose exponential backtracking Oniguruma's match cache avoids and
+the limit here stops.
