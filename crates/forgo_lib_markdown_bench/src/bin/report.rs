@@ -150,43 +150,53 @@ const SCORED: &[Scored] = &[
 const REASONS: &[Reason] = &[
     Reason {
         metric: "Markdown to HTML, MB/s",
+        input: "spec.txt",
+        why: "half of spec.txt is its examples, fenced code full of `<`, `>`, `&` and `\"` that HTML must escape (pulldown-cmark leaves `\"` as it is in text, where CommonMark's HTML has `&quot;`); the rest is prose dense with code spans and links, each kept as a record of the document with where it is written and then walked to write HTML, where pulldown-cmark writes HTML from its event stream and keeps no tree",
+    },
+    Reason {
+        metric: "Markdown to HTML, MB/s",
         input: "",
-        why: "pulldown-cmark writes HTML straight from its event stream and never builds a tree; forgo_lib_markdown builds a document (an arena of every block and inline, with where each is written) and then walks it to write HTML, so it does the work a reader of the tree needs as well",
+        why: "pulldown-cmark writes HTML from its event stream and keeps no tree; forgo_lib_markdown builds a document (every block and inline, with where each is written) and walks it, so on a small text its fixed costs (a copy of the text, a dozen arrays) weigh more",
     },
     Reason {
         metric: "GFM to HTML, MB/s",
         input: "",
-        why: "as for CommonMark (pulldown-cmark writes from events, with no tree), and pulldown-cmark has no autolinks without `<>`, so on these inputs it skips the scan for `www.`, `http` and email addresses that GFM asks for",
+        why: "as for CommonMark, and pulldown-cmark has no autolinks without `<>` and no tag filter, so it skips the scans for `www.`, `http://` and email addresses, and the tag check, that GFM asks for",
     },
     Reason {
-        metric: "Latency, p99 µs",
-        input: "",
-        why: "a document is several arrays allocated on their own (blocks, lines, inlines, links, side text), against pulldown-cmark's event stream (see Speed)",
-    },
-    Reason {
-        metric: "Allocations, to HTML",
-        input: "",
-        why: "a document is a copy of the text and separate arrays (blocks, lines, inlines, links, decoded text) each grown as parsing goes; pulldown-cmark keeps one tree of blocks and writes inlines as it goes",
-    },
-    Reason {
-        metric: "Peak heap, to HTML",
-        input: "",
-        why: "the document keeps a copy of the text and a record for every block and inline (with its span) until the HTML is written; pulldown-cmark holds only its block tree and the HTML",
-    },
-    Reason {
-        metric: "Heap kept by the parsed result",
-        input: "",
-        why: "pulldown-cmark's events borrow the text and carry no positions; the document owns a copy of the text and records where every block and inline is written",
-    },
-    Reason {
-        metric: "Threads, separate documents: MB/s in total",
-        input: "",
-        why: "each thread converts its own document, so the single-thread gap to pulldown-cmark holds thread for thread",
+        metric: "Parse and visit every node, MB/s",
+        input: "spec.txt",
+        why: "spec.txt's prose is dense with code spans, links and emphasis: forgo_lib_markdown makes each an inline record in the document, with where it is written, before any is visited; pulldown-cmark's events are made as they are read, and dropped",
     },
     Reason {
         metric: "Parse and visit every node, MB/s",
         input: "",
-        why: "pulldown-cmark's events are made as they are read and dropped; the document is built whole (every block and inline in an arena) before it is visited",
+        why: "pulldown-cmark's events are made as they are read, and dropped; the document is built whole (every block and inline, with where each is written) before it is visited",
+    },
+    Reason {
+        metric: "Latency, p99 µs",
+        input: "",
+        why: "a document is a copy of the text and a dozen arrays (blocks, lines, inlines, links, side text, labels), against pulldown-cmark's event stream: on a 1 KB text, that fixed cost is much of the time",
+    },
+    Reason {
+        metric: "Allocations, to HTML",
+        input: "",
+        why: "a document is a copy of the text and separate arrays (blocks, lines, inlines, links, side text, definitions' labels), and the inline parser keeps its own stacks: about 20 allocations for any document, however small; pulldown-cmark keeps one tree of blocks and reuses its buffers",
+    },
+    Reason {
+        metric: "Peak heap, to HTML",
+        input: "",
+        why: "the document keeps a copy of the text, and a record for every block (68 bytes) and inline (40 bytes) with where it is written, until the HTML is written; pulldown-cmark holds its block tree and the HTML",
+    },
+    Reason {
+        metric: "Heap kept by the parsed result",
+        input: "",
+        why: "the document owns a copy of the text and records where every block and inline is written; pulldown-cmark's events borrow the text and carry no positions",
+    },
+    Reason {
+        metric: "Threads, separate documents: MB/s in total",
+        input: "",
+        why: "each thread converts its own document, so the single-thread result holds thread for thread, and the documents' arrays meet in the allocator",
     },
 ];
 

@@ -60,3 +60,10 @@ The first release (not yet published).
 - `Block::plain_text`: a heading's or paragraph's text as a browser
   shows it. `Block::content` borrows from the text when its lines are
   written in one piece.
+- Speed: Markdown to HTML 1.5–2× faster than at first measure (more
+  with GFM's extensions), with a few dozen allocations per document
+  rather than one or more per paragraph, link or reference. The arrays
+  grow to what the share parsed so far suggests (no doubling), text is
+  scanned eight bytes at a time for what matters (line endings, HTML's
+  special characters, link destinations, escapes), and top-level fenced
+  code lines skip the block checks. See `forgo_lib_markdown_bench`.

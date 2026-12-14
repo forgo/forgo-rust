@@ -1,7 +1,6 @@
 //! The parsed document: an arena of blocks, read through [`Block`] views.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
 
@@ -243,7 +242,7 @@ pub struct Document {
     pub(crate) side: String,
     pub(crate) definitions: Vec<DefinitionData>,
     /// Normalized label to the first definition of it.
-    pub(crate) labels: HashMap<String, u32>,
+    pub(crate) labels: crate::refs::Labels,
     pub(crate) inlines: Vec<InlineData>,
     pub(crate) links: Vec<LinkData>,
     pub(crate) options: crate::ParseOptions,
@@ -275,7 +274,9 @@ impl Document {
     /// assert_eq!(docs.title(), Some("The docs"));
     /// ```
     pub fn definition(&self, label: &str) -> Option<Definition<'_>> {
-        let id = *self.labels.get(&crate::refs::normalize_label(label))?;
+        let id = self
+            .labels
+            .get(&crate::refs::normalize_label(label), &self.side)?;
         Some(Definition { doc: self, id })
     }
 
@@ -489,7 +490,7 @@ impl Document {
     /// `lines` as one slice of the text, when they are written that way:
     /// each (with no spaces from a tab before it) followed by `\n` and the
     /// next; and, for `literal` text, the last by `\n` too.
-    fn contiguous(&self, lines: &[Line], literal: bool) -> Option<&str> {
+    pub(crate) fn contiguous(&self, lines: &[Line], literal: bool) -> Option<&str> {
         let (first, last) = (lines.first()?, lines.last()?);
         let b = self.src.as_bytes();
         let joined = lines.windows(2).all(|w| {

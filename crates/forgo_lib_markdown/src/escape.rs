@@ -2,9 +2,8 @@
 //! escapes, HTML and URL escaping, and the character classes CommonMark
 //! uses for emphasis.
 
-use std::borrow::Cow;
-
 use crate::entities::ENTITIES;
+use crate::swar;
 use crate::unicode::{PUNCTUATION, PUNCTUATION_P};
 
 /// The longest entity name (`CounterClockwiseContourIntegral`), in bytes.
@@ -66,14 +65,24 @@ impl Decoded {
     }
 }
 
-/// `s` with its backslash escapes and character references decoded, in
-/// one pass (so `\&amp;` is `&amp;`, not `&`).
-pub(crate) fn unescape(s: &str) -> Cow<'_, str> {
-    if !s.contains(['\\', '&']) {
-        return Cow::Borrowed(s);
-    }
+/// Whether `s` has a `\\` or `&`, which may start an escape or a
+/// character reference. Eight bytes at a time.
+pub(crate) fn has_escapes(s: &str) -> bool {
     let b = s.as_bytes();
-    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while let Some(x) = swar::word(b, i) {
+        if swar::eq(x, b'\\') | swar::eq(x, b'&') != 0 {
+            return true;
+        }
+        i += 8;
+    }
+    b[i..].iter().any(|&c| c == b'\\' || c == b'&')
+}
+
+/// `s` with its backslash escapes and character references decoded, in
+/// one pass (so `\\&amp;` is `&amp;`, not `&`), onto the end of `out`.
+pub(crate) fn unescape_into(s: &str, out: &mut String) {
+    let b = s.as_bytes();
     let (mut i, mut from) = (0, 0);
     while i < b.len() {
         match b[i] {
@@ -86,7 +95,7 @@ pub(crate) fn unescape(s: &str) -> Cow<'_, str> {
             b'&' => match entity(&s[i..]) {
                 Some((len, decoded)) => {
                     out.push_str(&s[from..i]);
-                    decoded.push_to(&mut out);
+                    decoded.push_to(out);
                     i += len;
                     from = i;
                 }
@@ -96,32 +105,68 @@ pub(crate) fn unescape(s: &str) -> Cow<'_, str> {
         }
     }
     out.push_str(&s[from..]);
-    Cow::Owned(out)
 }
 
 /// `s` with HTML's special characters escaped (and NUL replaced).
 pub(crate) fn html(s: &str, out: &mut String) {
-    let mut from = 0;
-    for (i, c) in s.bytes().enumerate() {
-        let escaped = match c {
-            b'&' => "&amp;",
-            b'<' => "&lt;",
-            b'>' => "&gt;",
-            b'"' => "&quot;",
-            0 => "\u{fffd}",
-            _ => continue,
+    let b = s.as_bytes();
+    let (mut from, mut i) = (0, 0);
+    loop {
+        // Eight bytes at a time to the next special one, then one by one
+        // at the end.
+        while let Some(x) = swar::word(b, i) {
+            let m = swar::eq(x, b'&')
+                | swar::eq(x, b'<')
+                | swar::eq(x, b'>')
+                | swar::eq(x, b'"')
+                | swar::eq(x, 0);
+            if m != 0 {
+                i += swar::first(m);
+                break;
+            }
+            i += 8;
+        }
+        while i < b.len() && !matches!(b[i], b'&' | b'<' | b'>' | b'"' | 0) {
+            i += 1;
+        }
+        let Some(&c) = b.get(i) else {
+            break;
         };
         out.push_str(&s[from..i]);
-        out.push_str(escaped);
-        from = i + 1;
+        // Each a fixed length, so each copy is a store or two.
+        match c {
+            b'&' => out.push_str("&amp;"),
+            b'<' => out.push_str("&lt;"),
+            b'>' => out.push_str("&gt;"),
+            b'"' => out.push_str("&quot;"),
+            _ => out.push('\u{fffd}'),
+        }
+        i += 1;
+        from = i;
     }
     out.push_str(&s[from..]);
 }
 
-/// Whether byte `c` may stand in an `href` as it is: letters, digits, and
+/// Bytes that may stand in an `href` as they are: letters, digits, and
 /// `-_.+!*(),%#@?=;:/$~` (as the reference implementation keeps them).
+const HREF_SAFE: [bool; 256] = {
+    let mut t = [false; 256];
+    let mut c = 0;
+    while c < 128 {
+        t[c] = (c as u8).is_ascii_alphanumeric();
+        c += 1;
+    }
+    let others = b"-_.+!*(),%#@?=;:/$~";
+    let mut i = 0;
+    while i < others.len() {
+        t[others[i] as usize] = true;
+        i += 1;
+    }
+    t
+};
+
 fn href_safe(c: u8) -> bool {
-    c.is_ascii_alphanumeric() || b"-_.+!*(),%#@?=;:/$~".contains(&c)
+    HREF_SAFE[usize::from(c)]
 }
 
 /// `s` as a URL in an HTML attribute: `&` and `'` as entities, other
@@ -247,9 +292,14 @@ mod tests {
 
     #[test]
     fn unescaping() {
-        assert_eq!(unescape(r"a\*b&amp;c&ouml;"), "a*b&cö");
-        assert_eq!(unescape(r"\&amp; \a"), r"&amp; \a");
-        assert_eq!(unescape("plain"), "plain");
+        let unescape = |s: &str| {
+            let mut out = String::from(">");
+            unescape_into(s, &mut out);
+            out
+        };
+        assert_eq!(unescape(r"a\*b&amp;c&ouml;"), ">a*b&cö");
+        assert_eq!(unescape(r"\&amp; \a"), r">&amp; \a");
+        assert_eq!(unescape("plain"), ">plain");
     }
 
     #[test]
@@ -257,9 +307,34 @@ mod tests {
         let mut out = String::new();
         html("<a href=\"x\">&\0", &mut out);
         assert_eq!(out, "&lt;a href=&quot;x&quot;&gt;&amp;\u{fffd}");
+        // Specials at every position of a word, and in the tail.
+        for at in 0..21 {
+            let mut text = "abcdéfghijklmnopqrst".to_string();
+            if !text.is_char_boundary(at) {
+                continue;
+            }
+            text.insert(at, '<');
+            let mut out = String::new();
+            html(&text, &mut out);
+            assert_eq!(out, text.replace('<', "&lt;"), "{at}");
+        }
+        let mut out = String::new();
+        html("plain text, long enough to take words", &mut out);
+        assert_eq!(out, "plain text, long enough to take words");
         let mut out = String::new();
         href("/a b?c=1&d='e'#f%20ä[]\\", &mut out);
         assert_eq!(out, "/a%20b?c=1&amp;d=&#x27;e&#x27;#f%20%C3%A4%5B%5D%5C");
+    }
+
+    #[test]
+    fn escape_checks() {
+        assert!(!has_escapes("plain text, long enough for words"));
+        assert!(has_escapes("plain text, long enough & for words"));
+        assert!(has_escapes("tail \\"));
+        assert!(!has_escapes(""));
+        let mut out = String::new();
+        href("https://example.com/a(b)_c~d", &mut out);
+        assert_eq!(out, "https://example.com/a(b)_c~d");
     }
 
     #[test]

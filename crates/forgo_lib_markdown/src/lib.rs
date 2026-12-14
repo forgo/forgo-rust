@@ -30,8 +30,10 @@ mod html;
 mod inline;
 mod options;
 mod refs;
+mod room;
 mod scan;
 mod slug;
+mod swar;
 mod unicode;
 
 pub use doc::{

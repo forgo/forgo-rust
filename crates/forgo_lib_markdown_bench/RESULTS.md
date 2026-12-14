@@ -1,60 +1,60 @@
 # forgo_lib_markdown: how it compares
 
-Rendered by `cargo run --release --bin report -- render` in `crates/forgo_lib_markdown_bench` from 1 saved run ([`results/`](results)), on Mac14,6 (8 performance and 4 efficiency cores, 32 GiB), rustc 1.100.0 (0ef1bc386 2026-11-09), release profile, commit `ad01ac11f2bd`.
+Rendered by `cargo run --release --bin report -- render` in `crates/forgo_lib_markdown_bench` from 1 saved run ([`results/`](results)), on Mac14,6 (8 performance and 4 efficiency cores, 32 GiB), rustc 1.100.0 (0ef1bc386 2026-11-09), release profile, commit `7d8d06c51182`.
 
 **A quick run**: fewer rounds and shorter windows, on a machine that was in use. The numbers show the shape of the comparison; the published scoreboard needs strict runs on a quiet machine.
 
 ## Scoreboard
 
-forgo_lib_markdown against the best other crate on each measurement: 5 wins, 0 ties, 28 losses. A win is at least 3% better in every run; a loss at least 3% worse in the median run; anything between is a tie. Every tie and loss says why.
+forgo_lib_markdown against the best other crate on each measurement: 26 wins, 1 tie, 6 losses. A win is at least 3% better in every run; a loss at least 3% worse in the median run; anything between is a tie. Every tie and loss says why.
 
 | Metric | Input | forgo_lib_markdown | Best other | Result | Margin | Why |
 |---|---|--:|---|---|--:|---|
-| Markdown to HTML, MB/s | spec.txt | 204 | 315 (pulldown-cmark) | loss | -35% | pulldown-cmark writes HTML straight from its event stream and never builds a tree; forgo_lib_markdown builds a document (an arena of every block and inline, with where each is written) and then walks it to write HTML, so it does the work a reader of the tree needs as well |
-| Markdown to HTML, MB/s | RELEASES.md | 140 | 174 (pulldown-cmark) | loss | -19% | pulldown-cmark writes HTML straight from its event stream and never builds a tree; forgo_lib_markdown builds a document (an arena of every block and inline, with where each is written) and then walks it to write HTML, so it does the work a reader of the tree needs as well |
-| Markdown to HTML, MB/s | awesome-rust | 179 | 270 (pulldown-cmark) | loss | -33% | pulldown-cmark writes HTML straight from its event stream and never builds a tree; forgo_lib_markdown builds a document (an arena of every block and inline, with where each is written) and then walks it to write HTML, so it does the work a reader of the tree needs as well |
-| Markdown to HTML, MB/s | mixed 2 MB | 140 | 176 (pulldown-cmark) | loss | -20% | pulldown-cmark writes HTML straight from its event stream and never builds a tree; forgo_lib_markdown builds a document (an arena of every block and inline, with where each is written) and then walks it to write HTML, so it does the work a reader of the tree needs as well |
-| Markdown to HTML, MB/s | README 1 KB | 142 | 195 (pulldown-cmark) | loss | -27% | pulldown-cmark writes HTML straight from its event stream and never builds a tree; forgo_lib_markdown builds a document (an arena of every block and inline, with where each is written) and then walks it to write HTML, so it does the work a reader of the tree needs as well |
-| GFM to HTML, MB/s | awesome-rust | 158 | 268 (pulldown-cmark) | loss | -41% | as for CommonMark (pulldown-cmark writes from events, with no tree), and pulldown-cmark has no autolinks without `<>`, so on these inputs it skips the scan for `www.`, `http` and email addresses that GFM asks for |
-| GFM to HTML, MB/s | mixed 2 MB | 93.7 | 158 (pulldown-cmark) | loss | -41% | as for CommonMark (pulldown-cmark writes from events, with no tree), and pulldown-cmark has no autolinks without `<>`, so on these inputs it skips the scan for `www.`, `http` and email addresses that GFM asks for |
-| GFM to HTML, MB/s | README 1 KB | 104 | 183 (pulldown-cmark) | loss | -43% | as for CommonMark (pulldown-cmark writes from events, with no tree), and pulldown-cmark has no autolinks without `<>`, so on these inputs it skips the scan for `www.`, `http` and email addresses that GFM asks for |
-| Parse and visit every node, MB/s | spec.txt | 307 | 455 (pulldown-cmark) | loss | -33% | pulldown-cmark's events are made as they are read and dropped; the document is built whole (every block and inline in an arena) before it is visited |
-| Parse and visit every node, MB/s | RELEASES.md | 180 | 200 (pulldown-cmark) | loss | -10% | pulldown-cmark's events are made as they are read and dropped; the document is built whole (every block and inline in an arena) before it is visited |
-| Parse and visit every node, MB/s | awesome-rust | 262 | 338 (pulldown-cmark) | loss | -23% | pulldown-cmark's events are made as they are read and dropped; the document is built whole (every block and inline in an arena) before it is visited |
-| Parse and visit every node, MB/s | mixed 2 MB | 153 | 195 (pulldown-cmark) | loss | -22% | pulldown-cmark's events are made as they are read and dropped; the document is built whole (every block and inline in an arena) before it is visited |
-| Parse and visit every node, MB/s | README 1 KB | 154 | 228 (pulldown-cmark) | loss | -32% | pulldown-cmark's events are made as they are read and dropped; the document is built whole (every block and inline in an arena) before it is visited |
-| Latency, p99 µs | README 1 KB | 9.50 | 6.71 (pulldown-cmark) | loss | -29% | a document is several arrays allocated on their own (blocks, lines, inlines, links, side text), against pulldown-cmark's event stream (see Speed) |
-| Allocations, to HTML | spec.txt | 2,670 | 76 (pulldown-cmark) | loss | -97% | a document is a copy of the text and separate arrays (blocks, lines, inlines, links, decoded text) each grown as parsing goes; pulldown-cmark keeps one tree of blocks and writes inlines as it goes |
-| Allocations, to HTML | RELEASES.md | 57,572 | 1,462 (pulldown-cmark) | loss | -97% | a document is a copy of the text and separate arrays (blocks, lines, inlines, links, decoded text) each grown as parsing goes; pulldown-cmark keeps one tree of blocks and writes inlines as it goes |
-| Allocations, to HTML | awesome-rust | 15,222 | 21 (pulldown-cmark) | loss | -100% | a document is a copy of the text and separate arrays (blocks, lines, inlines, links, decoded text) each grown as parsing goes; pulldown-cmark keeps one tree of blocks and writes inlines as it goes |
-| Allocations, to HTML | mixed 2 MB | 153,291 | 5,153 (pulldown-cmark) | loss | -97% | a document is a copy of the text and separate arrays (blocks, lines, inlines, links, decoded text) each grown as parsing goes; pulldown-cmark keeps one tree of blocks and writes inlines as it goes |
-| Allocations, to HTML | README 1 KB | 90 | 11 (pulldown-cmark) | loss | -88% | a document is a copy of the text and separate arrays (blocks, lines, inlines, links, decoded text) each grown as parsing goes; pulldown-cmark keeps one tree of blocks and writes inlines as it goes |
-| Peak heap, to HTML | spec.txt | 1.05 MB | 931.2 KB (pulldown-cmark) | loss | -11% | the document keeps a copy of the text and a record for every block and inline (with its span) until the HTML is written; pulldown-cmark holds only its block tree and the HTML |
-| Peak heap, to HTML | RELEASES.md | 7.11 MB | 8.11 MB (pulldown-cmark) | **win** | +14% |  |
-| Peak heap, to HTML | awesome-rust | 3.48 MB | 2.65 MB (pulldown-cmark) | loss | -24% | the document keeps a copy of the text and a record for every block and inline (with its span) until the HTML is written; pulldown-cmark holds only its block tree and the HTML |
-| Peak heap, to HTML | mixed 2 MB | 39.54 MB | 32.52 MB (pulldown-cmark) | loss | -18% | the document keeps a copy of the text and a record for every block and inline (with its span) until the HTML is written; pulldown-cmark holds only its block tree and the HTML |
-| Peak heap, to HTML | README 1 KB | 13.0 KB | 18.7 KB (comrak) | **win** | +44% |  |
-| Heap kept by the parsed result | spec.txt | 789.2 KB | 1.31 MB (pulldown-cmark) | **win** | +66% |  |
-| Heap kept by the parsed result | RELEASES.md | 5.92 MB | 5.24 MB (pulldown-cmark) | loss | -11% | pulldown-cmark's events borrow the text and carry no positions; the document owns a copy of the text and records where every block and inline is written |
-| Heap kept by the parsed result | awesome-rust | 2.89 MB | 2.62 MB (pulldown-cmark) | loss | -9% | pulldown-cmark's events borrow the text and carry no positions; the document owns a copy of the text and records where every block and inline is written |
-| Heap kept by the parsed result | mixed 2 MB | 34.29 MB | 41.97 MB (pulldown-cmark) | **win** | +22% |  |
-| Heap kept by the parsed result | README 1 KB | 9.4 KB | 10.2 KB (pulldown-cmark) | **win** | +8% |  |
-| Threads, separate documents: MB/s in total | spec.txt × 8 | 1,431 | 2,109 (pulldown-cmark) | loss | -32% | each thread converts its own document, so the single-thread gap to pulldown-cmark holds thread for thread |
-| Threads, separate documents: MB/s in total | spec.txt × 12 | 1,779 | 2,525 (pulldown-cmark) | loss | -30% | each thread converts its own document, so the single-thread gap to pulldown-cmark holds thread for thread |
-| Threads, separate documents: MB/s in total | README 1 KB × 8 | 730 | 1,314 (pulldown-cmark) | loss | -44% | each thread converts its own document, so the single-thread gap to pulldown-cmark holds thread for thread |
-| Threads, separate documents: MB/s in total | README 1 KB × 12 | 881 | 1,556 (pulldown-cmark) | loss | -43% | each thread converts its own document, so the single-thread gap to pulldown-cmark holds thread for thread |
+| Markdown to HTML, MB/s | spec.txt | 292 | 296 (pulldown-cmark) | tie | -1% | half of spec.txt is its examples, fenced code full of `<`, `>`, `&` and `"` that HTML must escape (pulldown-cmark leaves `"` as it is in text, where CommonMark's HTML has `&quot;`); the rest is prose dense with code spans and links, each kept as a record of the document with where it is written and then walked to write HTML, where pulldown-cmark writes HTML from its event stream and keeps no tree |
+| Markdown to HTML, MB/s | RELEASES.md | 215 | 163 (pulldown-cmark) | **win** | +32% |  |
+| Markdown to HTML, MB/s | awesome-rust | 338 | 256 (pulldown-cmark) | **win** | +32% |  |
+| Markdown to HTML, MB/s | mixed 2 MB | 194 | 161 (pulldown-cmark) | **win** | +21% |  |
+| Markdown to HTML, MB/s | README 1 KB | 211 | 183 (pulldown-cmark) | **win** | +15% |  |
+| GFM to HTML, MB/s | awesome-rust | 312 | 249 (pulldown-cmark) | **win** | +25% |  |
+| GFM to HTML, MB/s | mixed 2 MB | 164 | 148 (pulldown-cmark) | **win** | +11% |  |
+| GFM to HTML, MB/s | README 1 KB | 188 | 177 (pulldown-cmark) | **win** | +6% |  |
+| Parse and visit every node, MB/s | spec.txt | 401 | 439 (pulldown-cmark) | loss | -9% | spec.txt's prose is dense with code spans, links and emphasis: forgo_lib_markdown makes each an inline record in the document, with where it is written, before any is visited; pulldown-cmark's events are made as they are read, and dropped |
+| Parse and visit every node, MB/s | RELEASES.md | 254 | 188 (pulldown-cmark) | **win** | +35% |  |
+| Parse and visit every node, MB/s | awesome-rust | 429 | 317 (pulldown-cmark) | **win** | +35% |  |
+| Parse and visit every node, MB/s | mixed 2 MB | 219 | 185 (pulldown-cmark) | **win** | +18% |  |
+| Parse and visit every node, MB/s | README 1 KB | 228 | 220 (pulldown-cmark) | **win** | +3% |  |
+| Latency, p99 µs | README 1 KB | 5.75 | 6.46 (pulldown-cmark) | **win** | +12% |  |
+| Allocations, to HTML | spec.txt | 31 | 76 (pulldown-cmark) | **win** | +145% |  |
+| Allocations, to HTML | RELEASES.md | 103 | 1,462 (pulldown-cmark) | **win** | +1319% |  |
+| Allocations, to HTML | awesome-rust | 22 | 21 (pulldown-cmark) | loss | -5% | a document is a copy of the text and separate arrays (blocks, lines, inlines, links, side text, definitions' labels), and the inline parser keeps its own stacks: about 20 allocations for any document, however small; pulldown-cmark keeps one tree of blocks and reuses its buffers |
+| Allocations, to HTML | mixed 2 MB | 50 | 5,153 (pulldown-cmark) | **win** | +10206% |  |
+| Allocations, to HTML | README 1 KB | 23 | 11 (pulldown-cmark) | loss | -52% | a document is a copy of the text and separate arrays (blocks, lines, inlines, links, side text, definitions' labels), and the inline parser keeps its own stacks: about 20 allocations for any document, however small; pulldown-cmark keeps one tree of blocks and reuses its buffers |
+| Peak heap, to HTML | spec.txt | 1.04 MB | 931.2 KB (pulldown-cmark) | loss | -10% | the document keeps a copy of the text, and a record for every block (68 bytes) and inline (40 bytes) with where it is written, until the HTML is written; pulldown-cmark holds its block tree and the HTML |
+| Peak heap, to HTML | RELEASES.md | 6.03 MB | 8.11 MB (pulldown-cmark) | **win** | +34% |  |
+| Peak heap, to HTML | awesome-rust | 2.47 MB | 2.65 MB (pulldown-cmark) | **win** | +8% |  |
+| Peak heap, to HTML | mixed 2 MB | 24.95 MB | 32.52 MB (pulldown-cmark) | **win** | +30% |  |
+| Peak heap, to HTML | README 1 KB | 9.4 KB | 18.7 KB (comrak) | **win** | +99% |  |
+| Heap kept by the parsed result | spec.txt | 786.2 KB | 1.31 MB (pulldown-cmark) | **win** | +67% |  |
+| Heap kept by the parsed result | RELEASES.md | 4.77 MB | 5.24 MB (pulldown-cmark) | **win** | +10% |  |
+| Heap kept by the parsed result | awesome-rust | 1.87 MB | 2.62 MB (pulldown-cmark) | **win** | +40% |  |
+| Heap kept by the parsed result | mixed 2 MB | 21.33 MB | 41.97 MB (pulldown-cmark) | **win** | +97% |  |
+| Heap kept by the parsed result | README 1 KB | 7.9 KB | 10.2 KB (pulldown-cmark) | **win** | +29% |  |
+| Threads, separate documents: MB/s in total | spec.txt × 8 | 663 | 828 (pulldown-cmark) | loss | -20% | each thread converts its own document, so the single-thread result holds thread for thread, and the documents' arrays meet in the allocator |
+| Threads, separate documents: MB/s in total | spec.txt × 12 | 976 | 639 (pulldown-cmark) | **win** | +53% |  |
+| Threads, separate documents: MB/s in total | README 1 KB × 8 | 411 | 473 (pulldown-cmark) | loss | -13% | each thread converts its own document, so the single-thread result holds thread for thread, and the documents' arrays meet in the allocator |
+| Threads, separate documents: MB/s in total | README 1 KB × 12 | 1,294 | 1,001 (pulldown-cmark) | **win** | +29% |  |
 
 **Not yet publishable:**
 
 - 1 run(s); publishing needs 3
-- 2026-12-13T17:42:55Z: a quick run
-- 2026-12-13T17:42:55Z: measured with uncommitted changes
-- 2026-12-13T17:42:55Z: html started at load 2.7 (over 2)
-- 2026-12-13T17:42:55Z: gfm started at load 2.3 (over 2)
-- 2026-12-13T17:42:55Z: walk started at load 2.2 (over 2)
-- 2026-12-13T17:42:55Z: latency started at load 2.4 (over 2)
-- 2026-12-13T17:42:55Z: memory started at load 2.4 (over 2)
-- 2026-12-13T17:42:55Z: threads started at load 2.3 (over 1)
+- 2026-12-14T03:40:06Z: a quick run
+- 2026-12-14T03:40:06Z: measured with uncommitted changes
+- 2026-12-14T03:40:06Z: html started at load 2.9 (over 2)
+- 2026-12-14T03:40:06Z: gfm started at load 2.5 (over 2)
+- 2026-12-14T03:40:06Z: walk started at load 2.2 (over 2)
+- 2026-12-14T03:40:06Z: latency started at load 2.6 (over 2)
+- 2026-12-14T03:40:06Z: memory started at load 2.6 (over 2)
+- 2026-12-14T03:40:06Z: threads started at load 2.7 (over 1)
 
 ## The crates
 
@@ -86,11 +86,11 @@ MB/s of Markdown written as HTML (CommonMark, no extensions), higher is better. 
 
 | Crate | spec.txt | RELEASES.md | awesome-rust | mixed 2 MB | README 1 KB |
 |---|--:|--:|--:|--:|--:|
-| forgo_lib_markdown | 204 | 140 | 179 | 140 | 142 |
-| forgo_lib_markdown (again) | 200 | 141 | 176 | 141 | 142 |
-| pulldown-cmark | **315** | **174** | **270** | **176** | **195** |
-| comrak | 135 | 107 | 164 | 80.4 | 86.3 |
-| markdown | 6.46 | 3.69 | 10.9 | 0.698 | 9.80 |
+| forgo_lib_markdown | 292 | 215 | 338 | 194 | 211 |
+| forgo_lib_markdown (again) | 286 | **218** | **344** | **195** | **212** |
+| pulldown-cmark | **296** | 163 | 256 | 161 | 183 |
+| comrak | 127 | 100.0 | 155 | 76.0 | 81.2 |
+| markdown | 6.06 | 3.48 | 9.95 | 0.655 | 9.13 |
 
 The inputs:
 
@@ -108,10 +108,10 @@ The same with GFM's extensions on, as each crate has them: tables, strikethrough
 
 | Crate | awesome-rust | mixed 2 MB | README 1 KB |
 |---|--:|--:|--:|
-| forgo_lib_markdown | 158 | 93.7 | 104 |
-| pulldown-cmark | **268** | **158** | **183** |
-| comrak | 147 | 56.4 | 64.8 |
-| markdown | 9.31 | 0.366 | 7.88 |
+| forgo_lib_markdown | **312** | **164** | **188** |
+| pulldown-cmark | 249 | 148 | 177 |
+| comrak | 138 | 52.9 | 62.0 |
+| markdown | 8.89 | 0.344 | 7.44 |
 
 ## Speed: parse and visit every node
 
@@ -119,10 +119,10 @@ Parse, then visit every node of what the parser made (blocks, inlines, text) and
 
 | Crate | spec.txt | RELEASES.md | awesome-rust | mixed 2 MB | README 1 KB |
 |---|--:|--:|--:|--:|--:|
-| forgo_lib_markdown | 307 | 180 | 262 | 153 | 154 |
-| pulldown-cmark | **455** | **200** | **338** | **195** | **228** |
-| comrak | 183 | 127 | 203 | 98.1 | 112 |
-| markdown | 6.39 | 3.68 | 10.4 | 0.687 | 9.55 |
+| forgo_lib_markdown | 401 | **254** | **429** | **219** | **228** |
+| pulldown-cmark | **439** | 188 | 317 | 185 | 220 |
+| comrak | 174 | 119 | 192 | 94.2 | 108 |
+| markdown | 6.05 | 3.47 | 10.1 | 0.653 | 9.24 |
 
 ## Latency
 
@@ -130,10 +130,10 @@ Single conversions of the 1 KB README to HTML, each timed on its own: µs at eac
 
 | Crate | cold | p50 | p90 | p99 | p99.9 |
 |---|--:|--:|--:|--:|--:|
-| forgo_lib_markdown | 54.5 | 7.38 | 7.75 | 9.50 | 11.9 |
-| pulldown-cmark | 46.0 | 5.33 | 5.46 | 6.71 | 10.1 |
-| comrak | 80.9 | 12.0 | 12.4 | 15.6 | 19.0 |
-| markdown | 242 | 101 | 104 | 113 | 131 |
+| forgo_lib_markdown | 35.5 | 4.63 | 4.75 | 5.75 | 9.50 |
+| pulldown-cmark | 35.2 | 5.25 | 5.33 | 6.46 | 11.2 |
+| comrak | 76.6 | 11.9 | 12.5 | 15.6 | 19.8 |
+| markdown | 244 | 103 | 106 | 115 | 132 |
 
 ## Memory
 
@@ -143,8 +143,8 @@ Counted by a separate binary with a counting allocator (the timed ones use the s
 
 | Crate | spec.txt | RELEASES.md | awesome-rust | mixed 2 MB | README 1 KB |
 |---|--:|--:|--:|--:|--:|
-| forgo_lib_markdown | 2,670 | 57,572 | 15,222 | 153,291 | 90 |
-| pulldown-cmark | **76** | **1,462** | **21** | **5,153** | **11** |
+| forgo_lib_markdown | **31** | **103** | 22 | **50** | 23 |
+| pulldown-cmark | 76 | 1,462 | **21** | 5,153 | **11** |
 | comrak | 12,385 | 81,667 | 25,076 | 306,465 | 148 |
 | markdown | 87,219 | 691,810 | 297,348 | 2,167,902 | 1,031 |
 
@@ -152,8 +152,8 @@ Counted by a separate binary with a counting allocator (the timed ones use the s
 
 | Crate | spec.txt | RELEASES.md | awesome-rust | mixed 2 MB | README 1 KB |
 |---|--:|--:|--:|--:|--:|
-| forgo_lib_markdown | 1.05 MB | **7.11 MB** | 3.48 MB | 39.54 MB | **13.0 KB** |
-| pulldown-cmark | **931.2 KB** | 8.11 MB | **2.65 MB** | **32.52 MB** | 19.8 KB |
+| forgo_lib_markdown | 1.04 MB | **6.03 MB** | **2.47 MB** | **24.95 MB** | **9.4 KB** |
+| pulldown-cmark | **931.2 KB** | 8.11 MB | 2.65 MB | 32.52 MB | 19.8 KB |
 | comrak | 2.52 MB | 11.39 MB | 5.57 MB | 73.10 MB | 18.7 KB |
 | markdown | 19.84 MB | 111.95 MB | 43.30 MB | 405.43 MB | 184.9 KB |
 
@@ -161,8 +161,8 @@ Counted by a separate binary with a counting allocator (the timed ones use the s
 
 | Crate | spec.txt | RELEASES.md | awesome-rust | mixed 2 MB | README 1 KB |
 |---|--:|--:|--:|--:|--:|
-| forgo_lib_markdown | 1.07 MB | **7.17 MB** | 3.49 MB | 39.57 MB | **13.5 KB** |
-| pulldown-cmark | **944.6 KB** | 8.14 MB | **2.66 MB** | **32.55 MB** | 20.0 KB |
+| forgo_lib_markdown | 1.07 MB | **6.06 MB** | **2.51 MB** | **25.02 MB** | **10.6 KB** |
+| pulldown-cmark | **944.6 KB** | 8.14 MB | 2.66 MB | 32.55 MB | 20.0 KB |
 | comrak | 2.61 MB | 11.70 MB | 5.74 MB | 75.00 MB | 20.9 KB |
 | markdown | 20.03 MB | 115.41 MB | 44.85 MB | 420.12 MB | 191.8 KB |
 
@@ -170,8 +170,8 @@ Counted by a separate binary with a counting allocator (the timed ones use the s
 
 | Crate | spec.txt | RELEASES.md | awesome-rust | mixed 2 MB | README 1 KB |
 |---|--:|--:|--:|--:|--:|
-| forgo_lib_markdown | **789.2 KB** | 5.92 MB | 2.89 MB | **34.29 MB** | **9.4 KB** |
-| pulldown-cmark | 1.31 MB | **5.24 MB** | **2.62 MB** | 41.97 MB | 10.2 KB |
+| forgo_lib_markdown | **786.2 KB** | **4.77 MB** | **1.87 MB** | **21.33 MB** | **7.9 KB** |
+| pulldown-cmark | 1.31 MB | 5.24 MB | 2.62 MB | 41.97 MB | 10.2 KB |
 | comrak | 2.23 MB | 9.23 MB | 4.74 MB | 66.81 MB | 16.0 KB |
 | markdown | 1.40 MB | 14.71 MB | 4.98 MB | 62.88 MB | 22.3 KB |
 
@@ -183,19 +183,19 @@ Each thread converts its own copy of the input to HTML in a loop; MB/s summed ov
 
 | Crate | 1 thread | 2 threads | 4 threads | 8 threads | 12 threads |
 |---|--:|--:|--:|--:|--:|
-| forgo_lib_markdown | 203 | 388 | 730 | 1,431 | 1,779 |
-| pulldown-cmark | **308** | **591** | **1,113** | **2,109** | **2,525** |
-| comrak | 133 | 253 | 485 | 905 | 1,064 |
-| markdown | 6.36 | 11.3 | 22.4 | 36.4 | 44.0 |
+| forgo_lib_markdown | 279 | 547 | 1,083 | 663 | **976** |
+| pulldown-cmark | **290** | **572** | **1,085** | **828** | 639 |
+| comrak | 125 | 241 | 443 | 476 | 232 |
+| markdown | 5.80 | 10.8 | 17.1 | 23.9 | 12.7 |
 
 **README 1 KB:**
 
 | Crate | 1 thread | 2 threads | 4 threads | 8 threads | 12 threads |
 |---|--:|--:|--:|--:|--:|
-| forgo_lib_markdown | 131 | 243 | 435 | 730 | 881 |
-| pulldown-cmark | **187** | **345** | **668** | **1,314** | **1,556** |
-| comrak | 82.4 | 157 | 292 | 515 | 644 |
-| markdown | 9.36 | 17.2 | 31.5 | 54.2 | 64.8 |
+| forgo_lib_markdown | 57.4 | 244 | 332 | 411 | **1,294** |
+| pulldown-cmark | **144** | **261** | **352** | **473** | 1,001 |
+| comrak | 76.6 | 95.0 | 93.1 | 269 | 453 |
+| markdown | 7.38 | 9.62 | 11.8 | 39.8 | 49.1 |
 
 ## Build time and binary size
 
@@ -213,5 +213,5 @@ The runs:
 
 | Started (UTC) | Commit | Profile | Seconds | Load at start of each section |
 |---|---|---|--:|---|
-| 2026-12-13T17:42:55Z | `ad01ac11f2bd` (uncommitted changes) | release, quick | 127 | html 2.7, gfm 2.3, walk 2.2, latency 2.4, memory 2.4, threads 2.3 |
+| 2026-12-14T03:40:06Z | `7d8d06c51182` (uncommitted changes) | release, quick | 132 | html 2.9, gfm 2.5, walk 2.2, latency 2.6, memory 2.6, threads 2.7 |
 

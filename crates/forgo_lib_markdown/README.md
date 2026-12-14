@@ -33,9 +33,11 @@ options are complete. [The benchmarks](../forgo_lib_markdown_bench/RESULTS.md)
 compare it with pulldown-cmark, comrak and markdown-rs. It is the only
 one of them to write every example of both specs exactly (comrak and
 markdown-rs write all of CommonMark's, but not all of GFM's). It writes
-HTML faster than comrak and markdown-rs, but not yet faster than
-pulldown-cmark, which writes HTML from events without building a tree.
-Performance work comes next.
+HTML faster than all three on Rust's release notes, the awesome-rust
+README, a generated document and a small README (9–34% faster than
+pulldown-cmark, the fastest of them, in a quick run), and level with
+pulldown-cmark on the CommonMark spec itself, while building a tree that
+knows where everything is written, which pulldown-cmark doesn't.
 
 ## Install
 
