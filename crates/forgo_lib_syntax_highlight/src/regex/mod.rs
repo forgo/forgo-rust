@@ -1,6 +1,6 @@
 //! A regex engine for TextMate grammars: Oniguruma's syntax and meaning,
 //! as VS Code runs them (vscode-oniguruma: `ONIG_SYNTAX_ONIGURUMA` with
-//! `ONIG_OPTION_CAPTURE_GROUP`, UTF-8, Unicode 16.0).
+//! `ONIG_OPTION_CAPTURE_GROUP`, UTF-8, Unicode 14.0).
 //!
 //! A pattern is parsed (`parse.rs`, after Oniguruma's `regparse.c`),
 //! compiled (`compile.rs`) and run by a backtracking VM (`vm.rs`) that
@@ -22,6 +22,34 @@ pub(crate) use vm::Cache;
 use compile::{Anchor, Prog};
 use parse::Flags;
 use std::fmt;
+
+/// Whether `c` is in `\w` as Oniguruma has it (Unicode), for code that
+/// must agree with the grammars on every character (the fast lexers).
+pub(crate) fn is_word(c: char) -> bool {
+    vm::is_word(c as u32, false)
+}
+
+/// Whether `c` is in `\d` as Oniguruma has it (Unicode's decimal digits).
+pub(crate) fn is_digit(c: char) -> bool {
+    if c.is_ascii() {
+        return c.is_ascii_digit();
+    }
+    static DIGIT: std::sync::OnceLock<charset::CharSet> = std::sync::OnceLock::new();
+    DIGIT
+        .get_or_init(|| charset::CharSet::property(unicode::DIGIT))
+        .contains(c as u32)
+}
+
+/// Whether `c` is in `\s` as Oniguruma has it (Unicode's white space).
+pub(crate) fn is_space(c: char) -> bool {
+    if c.is_ascii() {
+        return matches!(c, '\t'..='\r' | ' ');
+    }
+    static SPACE: std::sync::OnceLock<charset::CharSet> = std::sync::OnceLock::new();
+    SPACE
+        .get_or_init(|| charset::CharSet::property(unicode::SPACE))
+        .contains(c as u32)
+}
 
 /// How far a search may backtrack before giving up (Oniguruma's default
 /// retry limit).

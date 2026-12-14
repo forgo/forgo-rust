@@ -13,7 +13,11 @@ readme = "README.md"
 forgo_lib_json = { path = "../forgo_lib_json" }
 
 [features]
-default = ["themes", "languages"]
+default = ["themes", "languages", "fast"]
+# Fast lexers, written in Rust, for the languages that have one (JSON so
+# far): the scopes of VS Code's grammars, many times faster. Without it,
+# every language runs its TextMate grammar.
+fast = []
 # The built-in themes: GitHub's light and dark (default and high
 # contrast), One Dark Pro, and Solarized light and dark.
 themes = []

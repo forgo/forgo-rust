@@ -40,6 +40,9 @@ pub struct Language {
 pub(crate) enum Grammar {
     /// No scopes but the language's own.
     Plain,
+    /// A fast lexer, written in Rust.
+    #[cfg(feature = "fast")]
+    Fast(&'static crate::fast::Lexer),
     /// A TextMate grammar (and the grammars it includes), compiled on first
     /// use.
     TextMate {
@@ -184,9 +187,22 @@ impl Language {
     pub(crate) fn textmate(&self) -> Option<&textmate::Grammar> {
         match &self.grammar {
             Grammar::Plain => None,
+            #[cfg(feature = "fast")]
+            Grammar::Fast(_) => None,
             Grammar::TextMate { registry, compiled } => compiled
                 .get_or_init(|| registry.grammar(&self.scope))
                 .as_ref(),
+        }
+    }
+}
+
+impl Language {
+    /// The fast lexer, if the language has one.
+    #[cfg(feature = "fast")]
+    pub(crate) fn fast(&self) -> Option<&'static crate::fast::Lexer> {
+        match self.grammar {
+            Grammar::Fast(l) => Some(l),
+            _ => None,
         }
     }
 }
@@ -233,6 +249,20 @@ fn builtin_registry() -> &'static Arc<Registry> {
     })
 }
 
+/// How a built-in language is lexed: by its fast lexer, if the build has
+/// one, else by its TextMate grammar.
+fn builtin_grammar(id: &str, registry: &Arc<Registry>) -> Grammar {
+    #[cfg(feature = "fast")]
+    if let Some(l) = crate::fast::lexer(id) {
+        return Grammar::Fast(l);
+    }
+    let _ = id;
+    Grammar::TextMate {
+        registry: registry.clone(),
+        compiled: OnceLock::new(),
+    }
+}
+
 /// The built-in languages: plain text, then VS Code's.
 fn builtin() -> &'static [Language] {
     static LANGUAGES: OnceLock<Vec<Language>> = OnceLock::new();
@@ -253,10 +283,7 @@ fn builtin() -> &'static [Language] {
                 patterns: owned(l.patterns),
                 first_line: l.first_line.map(String::from),
                 scope: l.scope.to_string(),
-                grammar: Grammar::TextMate {
-                    registry: registry.clone(),
-                    compiled: OnceLock::new(),
-                },
+                grammar: builtin_grammar(l.id, registry),
             });
         }
         v
@@ -360,13 +387,15 @@ impl std::fmt::Debug for Grammars {
 /// Keep one per line to highlight an edited line again without the lines
 /// before it, and stop at the first line whose state comes out unchanged:
 /// the lines after it are as they were.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct State {
     /// The scopes open at the end of the line, inside the language's own,
     /// the outermost first.
     pub(crate) scopes: Vec<Scope>,
     /// A TextMate grammar's rule stack.
     pub(crate) stack: Option<textmate::Stack>,
+    /// A fast lexer's contexts.
+    pub(crate) contexts: Vec<u8>,
 }
 
 impl State {
@@ -380,6 +409,7 @@ impl State {
 impl PartialEq for State {
     fn eq(&self, other: &State) -> bool {
         self.scopes == other.scopes
+            && self.contexts == other.contexts
             && match (&self.stack, &other.stack) {
                 (None, None) => true,
                 (Some(a), Some(b)) => textmate::stacks_equal(a, b),
@@ -390,9 +420,20 @@ impl PartialEq for State {
 
 impl Eq for State {}
 
+impl std::fmt::Debug for State {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("State")
+            .field("scopes", &self.scopes)
+            .field("contexts", &self.contexts)
+            .field("rules", &self.stack.as_ref().map_or(0, |s| s.depth))
+            .finish()
+    }
+}
+
 impl Hash for State {
     fn hash<H: Hasher>(&self, h: &mut H) {
         self.scopes.hash(h);
+        self.contexts.hash(h);
         if let Some(s) = &self.stack {
             textmate::hash_stack(s, h);
         }
