@@ -35,8 +35,8 @@ pub(crate) struct Inlines<'d> {
 
 impl Inlines<'_> {
     pub(crate) fn parse_all(self) {
-        let mut content = String::new();
-        let mut map = Vec::new();
+        let mut content = String::with_capacity(self.src.len().min(512));
+        let mut map = Vec::with_capacity(8);
         let mut special = [false; 256];
         for c in *b"\n`\\&<*_[]!" {
             special[usize::from(c)] = true;
@@ -1589,7 +1589,7 @@ impl Parser<'_> {
         }
         let at = self.side.len() as u32;
         room_text(self.side, raw.len(), (self.progress, self.src.len()));
-        self.side.push_str(&escape::unescape(raw));
+        escape::unescape_into(raw, self.side);
         Text::side(at, self.side.len() as u32)
     }
 }

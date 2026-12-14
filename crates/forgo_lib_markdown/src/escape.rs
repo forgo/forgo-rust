@@ -2,8 +2,6 @@
 //! escapes, HTML and URL escaping, and the character classes CommonMark
 //! uses for emphasis.
 
-use std::borrow::Cow;
-
 use crate::entities::ENTITIES;
 use crate::swar;
 use crate::unicode::{PUNCTUATION, PUNCTUATION_P};
@@ -82,13 +80,9 @@ pub(crate) fn has_escapes(s: &str) -> bool {
 }
 
 /// `s` with its backslash escapes and character references decoded, in
-/// one pass (so `\&amp;` is `&amp;`, not `&`).
-pub(crate) fn unescape(s: &str) -> Cow<'_, str> {
-    if !has_escapes(s) {
-        return Cow::Borrowed(s);
-    }
+/// one pass (so `\\&amp;` is `&amp;`, not `&`), onto the end of `out`.
+pub(crate) fn unescape_into(s: &str, out: &mut String) {
     let b = s.as_bytes();
-    let mut out = String::with_capacity(s.len());
     let (mut i, mut from) = (0, 0);
     while i < b.len() {
         match b[i] {
@@ -101,7 +95,7 @@ pub(crate) fn unescape(s: &str) -> Cow<'_, str> {
             b'&' => match entity(&s[i..]) {
                 Some((len, decoded)) => {
                     out.push_str(&s[from..i]);
-                    decoded.push_to(&mut out);
+                    decoded.push_to(out);
                     i += len;
                     from = i;
                 }
@@ -111,7 +105,6 @@ pub(crate) fn unescape(s: &str) -> Cow<'_, str> {
         }
     }
     out.push_str(&s[from..]);
-    Cow::Owned(out)
 }
 
 /// `s` with HTML's special characters escaped (and NUL replaced).
@@ -299,9 +292,14 @@ mod tests {
 
     #[test]
     fn unescaping() {
-        assert_eq!(unescape(r"a\*b&amp;c&ouml;"), "a*b&cö");
-        assert_eq!(unescape(r"\&amp; \a"), r"&amp; \a");
-        assert_eq!(unescape("plain"), "plain");
+        let unescape = |s: &str| {
+            let mut out = String::from(">");
+            unescape_into(s, &mut out);
+            out
+        };
+        assert_eq!(unescape(r"a\*b&amp;c&ouml;"), ">a*b&cö");
+        assert_eq!(unescape(r"\&amp; \a"), r">&amp; \a");
+        assert_eq!(unescape("plain"), ">plain");
     }
 
     #[test]

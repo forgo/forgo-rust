@@ -155,10 +155,10 @@ impl<'s> Parser<'s> {
             options,
             aligns: Vec::new(),
             // Starting sizes that typical text fills (they grow by
-            // progress from there): small documents grow once or not
-            // at all.
+            // progress from there): small documents, denser, get room
+            // for more of each, so they grow once or not at all.
             blocks: {
-                let mut v = Vec::with_capacity(src.len() / 128 + 8);
+                let mut v = Vec::with_capacity((src.len() / 40).min(src.len() / 128 + 64) + 4);
                 v.push(BlockData {
                     kind: Kind::Document,
                     parent: NONE,
@@ -175,7 +175,7 @@ impl<'s> Parser<'s> {
                 });
                 v
             },
-            lines: Vec::with_capacity(src.len() / 96 + 8),
+            lines: Vec::with_capacity((src.len() / 32).min(src.len() / 96 + 64) + 4),
             side: String::with_capacity(src.len() / 64 + 16),
             definitions: Vec::new(),
             labels: refs::Labels::default(),
@@ -226,7 +226,8 @@ impl<'s> Parser<'s> {
             }
         }
         // Inlines last: links may refer to definitions further on.
-        let mut inlines = Vec::with_capacity(self.src.len() / 48 + 8);
+        let mut inlines =
+            Vec::with_capacity((self.src.len() / 16).min(self.src.len() / 48 + 128) + 8);
         let mut links = Vec::with_capacity(self.src.len() / 256 + 4);
         crate::inline::Inlines {
             src: self.src,
@@ -501,13 +502,21 @@ impl<'s> Parser<'s> {
         }
         self.key = key;
         let label = self.push_side(raw.label);
-        let destination = self.push_side(&escape::unescape(raw.destination));
-        let title = raw.title.map(|t| self.push_side(&escape::unescape(t)));
+        let destination = self.push_side_unescaped(raw.destination);
+        let title = raw.title.map(|t| self.push_side_unescaped(t));
         self.definitions.push(DefinitionData {
             label,
             destination,
             title,
         });
+    }
+
+    /// `s` with its escapes and references decoded, in the side text.
+    fn push_side_unescaped(&mut self, s: &str) -> (u32, u32) {
+        room_text(&mut self.side, s.len(), (self.line_start, self.b.len()));
+        let start = self.side.len() as u32;
+        escape::unescape_into(s, &mut self.side);
+        (start, self.side.len() as u32)
     }
 
     fn push_side(&mut self, s: &str) -> (u32, u32) {
@@ -793,7 +802,7 @@ impl<'s> Parser<'s> {
                 let fence_offset = self.indent as u32;
                 self.advance_offset(self.first_nonspace + len - self.offset, false);
                 let info = self.src[self.offset..self.line_end].trim_matches([' ', '\t']);
-                let info = self.push_side(&escape::unescape(info));
+                let info = self.push_side_unescaped(info);
                 let code = CodeData {
                     fenced: true,
                     fence_char: line[fns],
