@@ -330,29 +330,28 @@ fn limit() {
 }
 
 /// Every pattern of VS Code's grammars (fetched by
-/// `scripts/fetch-grammars.sh`): `match`, `begin`, `end` and `while`, the
+/// `scripts/fetch-vscode.sh`): `match`, `begin`, `end` and `while`, the
 /// back references in `end` and `while` filled in as vscode-textmate fills
 /// them. Each compiles, and searches a line of code without hitting the
 /// limit.
 #[test]
 fn vscode_grammars() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("grammar-data");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("vscode-data");
     let Ok(list) = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/grammars.sha256"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/vscode.sha256"),
     ) else {
-        panic!("scripts/grammars.sha256 is missing");
+        panic!("scripts/vscode.sha256 is missing");
     };
     if !dir.join(".pinned-commit").exists() {
         assert!(
-            std::env::var_os("GRAMMARS_REQUIRED").is_none(),
-            "grammar-data/ is missing: run scripts/fetch-grammars.sh"
+            std::env::var_os("VSCODE_DATA_REQUIRED").is_none(),
+            "vscode-data/ is missing: run scripts/fetch-vscode.sh"
         );
-        eprintln!("skipped: run scripts/fetch-grammars.sh to compile VS Code's grammars' patterns");
+        eprintln!("skipped: run scripts/fetch-vscode.sh to compile VS Code's grammars' patterns");
         return;
     }
     let mut patterns = Vec::new();
-    for line in list.lines() {
-        let path = line.split_whitespace().nth(1).unwrap();
+    for path in grammar_paths(&list) {
         let text = std::fs::read_to_string(dir.join(path)).unwrap();
         let doc =
             forgo_lib_json::Document::parse_with(&text, &forgo_lib_json::ParseOptions::jsonc())
@@ -385,6 +384,14 @@ fn vscode_grammars() {
         failures.len()
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The JSON grammars in `scripts/vscode.sha256` (each line a hash, two
+/// spaces and a path).
+fn grammar_paths(list: &str) -> impl Iterator<Item = &str> {
+    list.lines()
+        .filter_map(|l| l.get(66..))
+        .filter(|p| p.contains("/syntaxes/") && p.ends_with(".json"))
 }
 
 fn collect(v: forgo_lib_json::Value<'_>, path: &str, out: &mut Vec<(String, String, String)>) {
@@ -533,7 +540,7 @@ const LINES: &[&str] = &[
 /// the same captures.
 #[test]
 fn same_as_oniguruma() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("grammar-data");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("vscode-data");
     let Some(mut oracle) = Oracle::start() else {
         assert!(
             std::env::var_os("ONIGURUMA_ORACLE_REQUIRED").is_none(),
@@ -544,19 +551,18 @@ fn same_as_oniguruma() {
     };
     if !dir.join(".pinned-commit").exists() {
         assert!(
-            std::env::var_os("GRAMMARS_REQUIRED").is_none(),
-            "grammar-data/ is missing"
+            std::env::var_os("VSCODE_DATA_REQUIRED").is_none(),
+            "vscode-data/ is missing: run scripts/fetch-vscode.sh"
         );
-        eprintln!("skipped: run scripts/fetch-grammars.sh to compare with Oniguruma");
+        eprintln!("skipped: run scripts/fetch-vscode.sh to compare with Oniguruma");
         return;
     }
     let list = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/grammars.sha256"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/vscode.sha256"),
     )
     .unwrap();
     let mut patterns = Vec::new();
-    for line in list.lines() {
-        let path = line.split_whitespace().nth(1).unwrap();
+    for path in grammar_paths(&list) {
         let text = std::fs::read_to_string(dir.join(path)).unwrap();
         let doc =
             forgo_lib_json::Document::parse_with(&text, &forgo_lib_json::ParseOptions::jsonc())

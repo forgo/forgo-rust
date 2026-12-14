@@ -1,0 +1,905 @@
+//! Tokenizing a line: vscode-textmate's `_tokenizeString`, with its state
+//! stack (`StateStackImpl`) and scope lists (`AttributedScopeStack`, the
+//! theme left out: styles are worked out when rendering).
+
+use super::grammar::Grammar;
+use super::rule::{END_RULE, Kind, RuleId, ScanMemo, Scanner, WHILE_RULE};
+use crate::regex::{Cache, Captures};
+use crate::scope::Scope;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// A list of scopes, the innermost last: a persistent linked list.
+pub(crate) type Scopes = Option<Arc<ScopeNode>>;
+
+#[derive(Debug)]
+pub(crate) struct ScopeNode {
+    pub(crate) parent: Scopes,
+    pub(crate) scope: Scope,
+    pub(crate) depth: u32,
+}
+
+/// `pushAttributed`: the scopes of `path` (space separated) pushed on.
+pub(crate) fn push_scopes(list: &Scopes, path: Option<&str>) -> Scopes {
+    let Some(path) = path else {
+        return list.clone();
+    };
+    let mut out = list.clone();
+    for name in path.split(' ') {
+        let depth = out.as_ref().map_or(1, |n| n.depth + 1);
+        out = Some(Arc::new(ScopeNode {
+            parent: out,
+            scope: Scope::new(name),
+            depth,
+        }));
+    }
+    out
+}
+
+/// The scopes from the outermost.
+pub(crate) fn scope_names(list: &Scopes) -> Vec<Scope> {
+    let mut v = Vec::new();
+    let mut n = list.as_ref();
+    while let Some(node) = n {
+        v.push(node.scope);
+        n = node.parent.as_ref();
+    }
+    v.reverse();
+    v
+}
+
+/// Same scopes, by name.
+pub(crate) fn scopes_equal(a: &Scopes, b: &Scopes) -> bool {
+    let (mut a, mut b) = (a.as_ref(), b.as_ref());
+    loop {
+        match (a, b) {
+            (None, None) => return true,
+            (Some(x), Some(y)) => {
+                if Arc::ptr_eq(x, y) {
+                    return true;
+                }
+                if x.scope != y.scope || x.depth != y.depth {
+                    return false;
+                }
+                a = x.parent.as_ref();
+                b = y.parent.as_ref();
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// A frame of the state stack.
+#[derive(Debug)]
+pub(crate) struct Frame {
+    pub(crate) parent: Option<Stack>,
+    pub(crate) rule: RuleId,
+    pub(crate) enter_pos: i64,
+    pub(crate) anchor_pos: i64,
+    pub(crate) begin_captured_eol: bool,
+    pub(crate) end_rule: Option<Arc<str>>,
+    pub(crate) name_scopes: Scopes,
+    pub(crate) content_scopes: Scopes,
+    pub(crate) depth: u32,
+}
+
+pub(crate) type Stack = Arc<Frame>;
+
+#[allow(clippy::too_many_arguments)]
+fn push(
+    parent: &Stack,
+    rule: RuleId,
+    enter_pos: i64,
+    anchor_pos: i64,
+    begin_captured_eol: bool,
+    end_rule: Option<Arc<str>>,
+    name_scopes: Scopes,
+    content_scopes: Scopes,
+) -> Stack {
+    Arc::new(Frame {
+        parent: Some(parent.clone()),
+        rule,
+        enter_pos,
+        anchor_pos,
+        begin_captured_eol,
+        end_rule,
+        name_scopes,
+        content_scopes,
+        depth: parent.depth + 1,
+    })
+}
+
+fn with_content(s: &Stack, content: Scopes) -> Stack {
+    Arc::new(Frame {
+        parent: s.parent.clone(),
+        rule: s.rule,
+        enter_pos: s.enter_pos,
+        anchor_pos: s.anchor_pos,
+        begin_captured_eol: s.begin_captured_eol,
+        end_rule: s.end_rule.clone(),
+        name_scopes: s.name_scopes.clone(),
+        content_scopes: content,
+        depth: s.depth,
+    })
+}
+
+fn with_end_rule(s: &Stack, end: &str) -> Stack {
+    if s.end_rule.as_deref() == Some(end) {
+        return s.clone();
+    }
+    Arc::new(Frame {
+        parent: s.parent.clone(),
+        rule: s.rule,
+        enter_pos: s.enter_pos,
+        anchor_pos: s.anchor_pos,
+        begin_captured_eol: s.begin_captured_eol,
+        end_rule: Some(end.into()),
+        name_scopes: s.name_scopes.clone(),
+        content_scopes: s.content_scopes.clone(),
+        depth: s.depth,
+    })
+}
+
+fn pop(s: &Stack) -> Stack {
+    s.parent.clone().unwrap_or_else(|| s.clone())
+}
+
+/// `hasSameRuleAs`.
+fn same_rule(a: &Stack, b: &Stack) -> bool {
+    let mut el = Some(a);
+    while let Some(e) = el {
+        if e.enter_pos != b.enter_pos {
+            return false;
+        }
+        if e.rule == b.rule {
+            return true;
+        }
+        el = e.parent.as_ref();
+    }
+    false
+}
+
+/// The stack with every frame's positions reset (`reset()`: a new line).
+pub(crate) fn reset(s: &Stack) -> Stack {
+    let mut needs = false;
+    let mut el = Some(s);
+    while let Some(e) = el {
+        needs |= e.enter_pos != -1 || e.anchor_pos != -1;
+        el = e.parent.as_ref();
+    }
+    if !needs {
+        return s.clone();
+    }
+    let parent = s.parent.as_ref().map(reset);
+    Arc::new(Frame {
+        parent,
+        rule: s.rule,
+        enter_pos: -1,
+        anchor_pos: -1,
+        begin_captured_eol: s.begin_captured_eol,
+        end_rule: s.end_rule.clone(),
+        name_scopes: s.name_scopes.clone(),
+        content_scopes: s.content_scopes.clone(),
+        depth: s.depth,
+    })
+}
+
+/// Whether two stacks are equal as vscode-textmate's `equals` has it.
+pub(crate) fn stacks_equal(a: &Stack, b: &Stack) -> bool {
+    if Arc::ptr_eq(a, b) {
+        return true;
+    }
+    let (mut x, mut y) = (Some(a), Some(b));
+    loop {
+        match (x, y) {
+            (None, None) => break,
+            (Some(p), Some(q)) => {
+                if Arc::ptr_eq(p, q) {
+                    break;
+                }
+                if p.depth != q.depth || p.rule != q.rule || p.end_rule != q.end_rule {
+                    return false;
+                }
+                x = p.parent.as_ref();
+                y = q.parent.as_ref();
+            }
+            _ => return false,
+        }
+    }
+    scopes_equal(&a.content_scopes, &b.content_scopes)
+}
+
+/// A token: a range of the line (the newline added at its end included)
+/// and its scopes.
+#[derive(Debug, Clone)]
+pub(crate) struct Token {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) scopes: Scopes,
+}
+
+#[derive(Default)]
+struct Tokens {
+    tokens: Vec<Token>,
+    last_end: usize,
+}
+
+impl Tokens {
+    /// `produceFromScopes`.
+    fn produce(&mut self, scopes: &Scopes, end: usize) {
+        if self.last_end >= end {
+            return;
+        }
+        self.tokens.push(Token {
+            start: self.last_end,
+            end,
+            scopes: scopes.clone(),
+        });
+        self.last_end = end;
+    }
+}
+
+/// Retokenized captures nested deeper than this are left as they are.
+const MAX_NESTING: u32 = 64;
+/// Scanners for patterns with back references filled in, kept up to this
+/// many.
+const MAX_DYNAMIC: usize = 1024;
+
+/// A scanner with back references filled in: (rule, the pattern filled in,
+/// `while` or not, `\A` allowed, `\G` allowed).
+type DynamicKey = (RuleId, Arc<str>, bool, bool, bool);
+
+/// Tokenizes lines with a grammar, keeping its buffers between lines.
+pub(crate) struct Tokenizer<'g> {
+    g: &'g Grammar,
+    cache: Cache,
+    dynamic: HashMap<DynamicKey, Arc<Scanner>>,
+    memo: ScanMemo,
+    /// The text being searched (a line, or a capture's part of it), as the
+    /// memo knows it.
+    epoch: u64,
+    next_epoch: u64,
+}
+
+impl<'g> Tokenizer<'g> {
+    pub(crate) fn new(g: &'g Grammar) -> Tokenizer<'g> {
+        Tokenizer {
+            g,
+            cache: Cache::default(),
+            dynamic: HashMap::new(),
+            memo: ScanMemo::default(),
+            epoch: 0,
+            next_epoch: 1,
+        }
+    }
+
+    /// The stack before the first line.
+    pub(crate) fn initial(&self) -> Stack {
+        let root = self.g.root;
+        let name = self.g.rule(root).name("", None);
+        let scopes = push_scopes(&None, Some(name.as_deref().unwrap_or("unknown")));
+        Arc::new(Frame {
+            parent: None,
+            rule: root,
+            enter_pos: -1,
+            anchor_pos: -1,
+            begin_captured_eol: false,
+            end_rule: None,
+            name_scopes: scopes.clone(),
+            content_scopes: scopes,
+            depth: 1,
+        })
+    }
+
+    /// Tokenizes `line` (without its line break) after `prev` (`None` for
+    /// the first line). The tokens cover the line and the `\n` added to it,
+    /// as vscode-textmate tokenizes; the stack is the state for the next
+    /// line.
+    pub(crate) fn tokenize_line(
+        &mut self,
+        line: &str,
+        prev: Option<&Stack>,
+    ) -> (Vec<Token>, Stack) {
+        let (first, stack) = match prev {
+            None => (true, self.initial()),
+            Some(s) => (false, reset(s)),
+        };
+        let mut text = String::with_capacity(line.len() + 1);
+        text.push_str(line);
+        text.push('\n');
+        let mut out = Tokens::default();
+        self.epoch = self.fresh_epoch();
+        let stack = self.tokenize_string(&text, first, 0, stack, &mut out, true, 0);
+        (out.tokens, stack)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn tokenize_string(
+        &mut self,
+        line: &str,
+        mut is_first_line: bool,
+        mut line_pos: usize,
+        mut stack: Stack,
+        out: &mut Tokens,
+        check_while: bool,
+        nesting: u32,
+    ) -> Stack {
+        let line_length = line.len();
+        let mut anchor: i64 = -1;
+        if check_while {
+            let r = self.check_while(line, is_first_line, line_pos, stack, out, nesting);
+            stack = r.0;
+            line_pos = r.1;
+            is_first_line = r.2;
+            anchor = r.3;
+        }
+        let g = self.g;
+        loop {
+            let Some((matched, caps)) =
+                self.match_rule_or_injections(line, is_first_line, line_pos, &stack, anchor)
+            else {
+                out.produce(&stack.content_scopes, line_length);
+                return stack;
+            };
+            let (start0, end0) = caps.get(0).unwrap_or((line_pos, line_pos));
+            let advanced = end0 > line_pos;
+            if matched == END_RULE {
+                let popped_rule = stack.rule;
+                out.produce(&stack.content_scopes, start0);
+                stack = with_content(&stack, stack.name_scopes.clone());
+                if let Kind::BeginEnd { end_captures, .. } = &g.rule(popped_rule).kind {
+                    self.handle_captures(
+                        line,
+                        is_first_line,
+                        &stack,
+                        out,
+                        end_captures,
+                        &caps,
+                        nesting,
+                    );
+                }
+                out.produce(&stack.content_scopes, end0);
+                let popped = stack.clone();
+                stack = pop(&stack);
+                anchor = popped.anchor_pos;
+                if !advanced && popped.enter_pos == line_pos as i64 {
+                    // Pushed and popped without advancing: stop.
+                    stack = popped;
+                    out.produce(&stack.content_scopes, line_length);
+                    return stack;
+                }
+            } else {
+                let rule = g.rule(matched);
+                out.produce(&stack.content_scopes, start0);
+                let before = stack.clone();
+                let scope_name = rule.name(line, Some(&caps));
+                let names = push_scopes(&stack.content_scopes, scope_name.as_deref());
+                stack = push(
+                    &stack,
+                    matched,
+                    line_pos as i64,
+                    anchor,
+                    end0 == line_length,
+                    None,
+                    names.clone(),
+                    names.clone(),
+                );
+                match &rule.kind {
+                    Kind::BeginEnd {
+                        begin_captures,
+                        end,
+                        ..
+                    } => {
+                        self.handle_captures(
+                            line,
+                            is_first_line,
+                            &stack,
+                            out,
+                            begin_captures,
+                            &caps,
+                            nesting,
+                        );
+                        out.produce(&stack.content_scopes, end0);
+                        anchor = end0 as i64;
+                        let content_name = rule.content_name(line, &caps);
+                        let content = push_scopes(&names, content_name.as_deref());
+                        stack = with_content(&stack, content);
+                        if end.has_back_references {
+                            let resolved = end.resolve_back_references(line, &caps);
+                            stack = with_end_rule(&stack, &resolved);
+                        }
+                        if !advanced && same_rule(&before, &stack) {
+                            stack = pop(&stack);
+                            out.produce(&stack.content_scopes, line_length);
+                            return stack;
+                        }
+                    }
+                    Kind::BeginWhile {
+                        begin_captures,
+                        while_,
+                        ..
+                    } => {
+                        self.handle_captures(
+                            line,
+                            is_first_line,
+                            &stack,
+                            out,
+                            begin_captures,
+                            &caps,
+                            nesting,
+                        );
+                        out.produce(&stack.content_scopes, end0);
+                        anchor = end0 as i64;
+                        let content_name = rule.content_name(line, &caps);
+                        let content = push_scopes(&names, content_name.as_deref());
+                        stack = with_content(&stack, content);
+                        if while_.has_back_references {
+                            let resolved = while_.resolve_back_references(line, &caps);
+                            stack = with_end_rule(&stack, &resolved);
+                        }
+                        if !advanced && same_rule(&before, &stack) {
+                            stack = pop(&stack);
+                            out.produce(&stack.content_scopes, line_length);
+                            return stack;
+                        }
+                    }
+                    Kind::Match { captures, .. } => {
+                        self.handle_captures(
+                            line,
+                            is_first_line,
+                            &stack,
+                            out,
+                            captures,
+                            &caps,
+                            nesting,
+                        );
+                        out.produce(&stack.content_scopes, end0);
+                        stack = pop(&stack);
+                        if !advanced {
+                            stack = pop(&stack);
+                            out.produce(&stack.content_scopes, line_length);
+                            return stack;
+                        }
+                    }
+                    Kind::IncludeOnly { .. } | Kind::Capture { .. } => {
+                        // A scanner holds no such rule.
+                        stack = pop(&stack);
+                    }
+                }
+            }
+            if end0 > line_pos {
+                line_pos = end0;
+                is_first_line = false;
+            }
+        }
+    }
+
+    /// `_checkWhileConditions`: each begin/while rule on the stack, from the
+    /// bottom, must match its `while` here; the stack is cut at the first
+    /// that doesn't. Returns (stack, position, first line, anchor).
+    fn check_while(
+        &mut self,
+        line: &str,
+        mut is_first_line: bool,
+        mut line_pos: usize,
+        stack: Stack,
+        out: &mut Tokens,
+        nesting: u32,
+    ) -> (Stack, usize, bool, i64) {
+        let g = self.g;
+        let mut anchor: i64 = if stack.begin_captured_eol { 0 } else { -1 };
+        let mut whiles: Vec<Stack> = Vec::new();
+        let mut node = Some(stack.clone());
+        while let Some(n) = node {
+            if matches!(g.rule(n.rule).kind, Kind::BeginWhile { .. }) {
+                whiles.push(n.clone());
+            }
+            node = n.parent.clone();
+        }
+        let mut stack = stack;
+        while let Some(w) = whiles.pop() {
+            let allow_g = line_pos as i64 == anchor;
+            let found = self.search(
+                w.rule,
+                w.end_rule.as_ref(),
+                true,
+                line,
+                line_pos,
+                is_first_line,
+                allow_g,
+            );
+            match found {
+                Some((id, caps)) => {
+                    if id != WHILE_RULE {
+                        stack = pop(&w);
+                        break;
+                    }
+                    if let Some((s, e)) = caps.get(0) {
+                        out.produce(&w.content_scopes, s);
+                        if let Kind::BeginWhile { while_captures, .. } = &g.rule(w.rule).kind {
+                            self.handle_captures(
+                                line,
+                                is_first_line,
+                                &w,
+                                out,
+                                while_captures,
+                                &caps,
+                                nesting,
+                            );
+                        }
+                        out.produce(&w.content_scopes, e);
+                        anchor = e as i64;
+                        if e > line_pos {
+                            line_pos = e;
+                            is_first_line = false;
+                        }
+                    }
+                }
+                None => {
+                    stack = pop(&w);
+                    break;
+                }
+            }
+        }
+        (stack, line_pos, is_first_line, anchor)
+    }
+
+    fn match_rule_or_injections(
+        &mut self,
+        line: &str,
+        is_first_line: bool,
+        line_pos: usize,
+        stack: &Stack,
+        anchor: i64,
+    ) -> Option<(RuleId, Captures)> {
+        let allow_g = line_pos as i64 == anchor;
+        let found = self.search(
+            stack.rule,
+            stack.end_rule.as_ref(),
+            false,
+            line,
+            line_pos,
+            is_first_line,
+            allow_g,
+        );
+        if self.g.injections.is_empty() {
+            return found;
+        }
+        let injected = self.match_injections(line, is_first_line, line_pos, stack, allow_g);
+        let Some((priority, inj)) = injected else {
+            return found;
+        };
+        let Some(found) = found else {
+            return Some(inj);
+        };
+        let at = |c: &Captures| c.get(0).map_or(usize::MAX, |r| r.0);
+        let (rule_at, inj_at) = (at(&found.1), at(&inj.1));
+        if inj_at < rule_at || (priority && inj_at == rule_at) {
+            Some(inj)
+        } else {
+            Some(found)
+        }
+    }
+
+    /// The best injection match: (whether it has priority, the match).
+    fn match_injections(
+        &mut self,
+        line: &str,
+        is_first_line: bool,
+        line_pos: usize,
+        stack: &Stack,
+        allow_g: bool,
+    ) -> Option<(bool, (RuleId, Captures))> {
+        let names = scope_names(&stack.content_scopes);
+        let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+        let mut best: Option<(usize, i8, (RuleId, Captures))> = None;
+        let g = self.g;
+        for inj in &g.injections {
+            if !inj.matcher.matches(&names) {
+                continue;
+            }
+            let Some(m) = self.search(
+                inj.rule,
+                None,
+                false,
+                line,
+                line_pos,
+                is_first_line,
+                allow_g,
+            ) else {
+                continue;
+            };
+            let at = m.1.get(0).map_or(usize::MAX, |r| r.0);
+            if best.as_ref().is_some_and(|(b, _, _)| at >= *b) {
+                continue;
+            }
+            best = Some((at, inj.priority, m));
+            if at == line_pos {
+                break;
+            }
+        }
+        best.map(|(_, p, m)| (p == -1, m))
+    }
+
+    fn fresh_epoch(&mut self) -> u64 {
+        self.next_epoch += 1;
+        self.next_epoch
+    }
+
+    /// Searches with a rule's scanner (or its `while` scanner) from
+    /// `line_pos`.
+    #[allow(clippy::too_many_arguments)]
+    fn search(
+        &mut self,
+        rule: RuleId,
+        end_rule: Option<&Arc<str>>,
+        while_: bool,
+        line: &str,
+        line_pos: usize,
+        allow_a: bool,
+        allow_g: bool,
+    ) -> Option<(RuleId, Captures)> {
+        let g = self.g;
+        let dynamic = match &g.rule(rule).kind {
+            Kind::BeginEnd { end, .. } if !while_ => end.has_back_references,
+            Kind::BeginWhile { while_: w, .. } if while_ => w.has_back_references,
+            _ => false,
+        };
+        if !dynamic {
+            let scanner = if while_ {
+                g.while_scanner(rule, allow_a, allow_g)
+            } else {
+                g.scanner(rule, allow_a, allow_g)
+            };
+            return scanner.find(line, line_pos, &mut self.cache, &mut self.memo, self.epoch);
+        }
+        let end: Arc<str> = end_rule.cloned().unwrap_or_else(|| "".into());
+        let key = (rule, end.clone(), while_, allow_a, allow_g);
+        let scanner = match self.dynamic.get(&key) {
+            Some(s) => s.clone(),
+            None => {
+                if self.dynamic.len() >= MAX_DYNAMIC {
+                    self.dynamic.clear();
+                    self.memo.clear();
+                }
+                let sources = if while_ {
+                    g.while_source(rule, Some(&end), allow_a, allow_g)
+                } else {
+                    g.scanner_sources(rule, Some(&end), allow_a, allow_g)
+                };
+                let s = Arc::new(Scanner::new(&sources));
+                self.dynamic.insert(key, s.clone());
+                s
+            }
+        };
+        scanner.find(line, line_pos, &mut self.cache, &mut self.memo, self.epoch)
+    }
+
+    /// `handleCaptures`: the scopes of a match's captures, nested as the
+    /// captures nest; captures with patterns tokenized again.
+    #[allow(clippy::too_many_arguments)]
+    fn handle_captures(
+        &mut self,
+        line: &str,
+        is_first_line: bool,
+        stack: &Stack,
+        out: &mut Tokens,
+        captures: &[Option<RuleId>],
+        caps: &Captures,
+        nesting: u32,
+    ) {
+        if captures.is_empty() {
+            return;
+        }
+        let g = self.g;
+        let len = captures.len().min(caps.len());
+        let mut local: Vec<(Scopes, usize)> = Vec::new();
+        let max_end = caps.get(0).map_or(0, |r| r.1);
+        for (i, capture) in captures.iter().enumerate().take(len) {
+            let Some(capture) = *capture else { continue };
+            // A group that didn't match, or matched nothing.
+            let Some((start, end)) = caps.get(i) else {
+                continue;
+            };
+            if start == end {
+                continue;
+            }
+            if start > max_end {
+                break;
+            }
+            while let Some((scopes, e)) = local.last() {
+                if *e > start {
+                    break;
+                }
+                out.produce(scopes, *e);
+                local.pop();
+            }
+            match local.last() {
+                Some((scopes, _)) => out.produce(scopes, start),
+                None => out.produce(&stack.content_scopes, start),
+            }
+            let rule = g.rule(capture);
+            if let Kind::Capture {
+                retokenize: Some(retokenize),
+            } = rule.kind
+            {
+                if nesting >= MAX_NESTING {
+                    continue;
+                }
+                let name = rule.name(line, Some(caps));
+                let names = push_scopes(&stack.content_scopes, name.as_deref());
+                let content_name = rule.content_name(line, caps);
+                let content = push_scopes(&names, content_name.as_deref());
+                let clone = push(
+                    stack,
+                    retokenize,
+                    start as i64,
+                    -1,
+                    false,
+                    None,
+                    names,
+                    content,
+                );
+                // Another text: the memo mustn't mix them up.
+                let outer = self.epoch;
+                self.epoch = self.fresh_epoch();
+                self.tokenize_string(
+                    &line[..end],
+                    is_first_line && start == 0,
+                    start,
+                    clone,
+                    out,
+                    false,
+                    nesting + 1,
+                );
+                self.epoch = outer;
+                continue;
+            }
+            if let Some(name) = rule.name(line, Some(caps)) {
+                let base = match local.last() {
+                    Some((scopes, _)) => scopes.clone(),
+                    None => stack.content_scopes.clone(),
+                };
+                local.push((push_scopes(&base, Some(&name)), end));
+            }
+        }
+        while let Some((scopes, e)) = local.pop() {
+            out.produce(&scopes, e);
+        }
+    }
+}
+
+/// The tokens as vscode-textmate's `getResult` returns them: without the
+/// one for the added newline alone, and at least one.
+pub(crate) fn vscode_tokens(
+    mut tokens: Vec<Token>,
+    stack: &Stack,
+    line_length: usize,
+) -> Vec<Token> {
+    if tokens.last().is_some_and(|t| t.start + 1 == line_length) {
+        tokens.pop();
+    }
+    if tokens.is_empty() {
+        tokens.push(Token {
+            start: 0,
+            end: line_length,
+            scopes: stack.content_scopes.clone(),
+        });
+    }
+    tokens
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{RawGrammar, Registry};
+    use super::*;
+
+    /// Each line's tokens as (text, innermost scope).
+    fn tokens(registry: &Registry, scope: &str, text: &str) -> Vec<Vec<(String, String)>> {
+        let g = registry.grammar(scope).unwrap();
+        let mut t = Tokenizer::new(&g);
+        let mut state: Option<Stack> = None;
+        let mut out = Vec::new();
+        for line in text.split('\n') {
+            let (toks, stack) = t.tokenize_line(line, state.as_ref());
+            let toks = vscode_tokens(toks, &stack, line.len() + 1);
+            // Tokens with the same scopes joined, as VS Code's tests record
+            // them.
+            let mut merged: Vec<(String, String, Vec<Scope>)> = Vec::new();
+            for k in &toks {
+                let e = k.end.min(line.len());
+                let text = &line[k.start.min(e)..e];
+                let names = scope_names(&k.scopes);
+                match merged.last_mut() {
+                    Some(last) if last.2 == names => last.0.push_str(text),
+                    _ => merged.push((
+                        text.to_string(),
+                        names.last().map_or("", |s| s.as_str()).to_string(),
+                        names,
+                    )),
+                }
+            }
+            merged.retain(|m| !m.0.is_empty());
+            out.push(merged.into_iter().map(|(a, b, _)| (a, b)).collect());
+            state = Some(stack);
+        }
+        out
+    }
+
+    fn registry(grammars: &[&str]) -> Registry {
+        let mut r = Registry::default();
+        for g in grammars {
+            r.add(RawGrammar::from_json(g).unwrap());
+        }
+        r
+    }
+
+    #[test]
+    fn begin_end_captures_and_back_references() {
+        let r = registry(&[r##"{"scopeName": "source.t", "patterns": [
+            {"match": "\\b(let)\\s+(\\w+)", "captures": {"1": {"name": "keyword.t"}, "2": {"name": "variable.t"}}},
+            {"begin": "<<(\\w+)", "end": "^\\1$", "name": "string.heredoc.t", "contentName": "body.t"},
+            {"begin": "/\\*", "end": "\\*/", "name": "comment.block.t"}
+        ]}"##]);
+        let t = tokens(&r, "source.t", "let x /* a\nb */ <<EOT\nlet y\nEOT");
+        assert_eq!(
+            t[0],
+            [
+                ("let".into(), "keyword.t".into()),
+                (" ".into(), "source.t".into()),
+                ("x".into(), "variable.t".into()),
+                (" ".into(), "source.t".into()),
+                ("/* a".into(), "comment.block.t".into()),
+            ]
+        );
+        assert_eq!(t[1][0], ("b */".into(), "comment.block.t".into()));
+        assert_eq!(t[1][2], ("<<EOT".into(), "string.heredoc.t".into()));
+        // Inside the here-document, rules don't apply; its end refers back.
+        assert_eq!(t[2], [("let y".into(), "body.t".into())]);
+        assert_eq!(t[3], [("EOT".into(), "string.heredoc.t".into())]);
+    }
+
+    #[test]
+    fn while_rules_and_includes() {
+        let r = registry(&[
+            r##"{"scopeName": "text.q", "patterns": [
+                {"begin": "^>", "while": "^>", "name": "markup.quote.q", "patterns": [{"include": "source.w#word"}]}
+            ]}"##,
+            r##"{"scopeName": "source.w", "patterns": [], "repository": {"word": {"match": "\\w+", "name": "word.w"}}}"##,
+        ]);
+        let t = tokens(&r, "text.q", "> hi\n> there\nout");
+        assert_eq!(
+            t[0],
+            [
+                ("> ".into(), "markup.quote.q".into()),
+                ("hi".into(), "word.w".into())
+            ]
+        );
+        assert_eq!(t[1][1], ("there".into(), "word.w".into()));
+        assert_eq!(t[2], [("out".into(), "text.q".into())]);
+    }
+
+    #[test]
+    fn injections() {
+        let mut r = registry(&[
+            r##"{"scopeName": "source.c", "patterns": [{"begin": "//", "end": "$", "name": "comment.line.c"}]}"##,
+            r##"{"scopeName": "todo.injection", "injectionSelector": "L:comment", "patterns": [{"match": "TODO", "name": "keyword.todo"}]}"##,
+        ]);
+        r.inject("source.c", "todo.injection");
+        let t = tokens(&r, "source.c", "x // TODO later");
+        assert!(
+            t[0].contains(&("TODO".into(), "keyword.todo".into())),
+            "{t:?}"
+        );
+    }
+
+    #[test]
+    fn endless_loops_stop() {
+        // A rule that matches empty and pushes nothing can't loop forever.
+        let r = registry(&[
+            r##"{"scopeName": "source.e", "patterns": [{"match": "(?=x)", "name": "e"}, {"begin": "(?=y)", "end": "(?=y)", "name": "b"}]}"##,
+        ]);
+        let t = tokens(&r, "source.e", "axyb");
+        assert!(!t[0].is_empty());
+    }
+}

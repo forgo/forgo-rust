@@ -164,7 +164,12 @@ impl<'a> Parser<'a> {
         }
         let groups = self.groups;
         let mut group_nodes = self.group_nodes;
-        group_nodes[0] = Some(node.clone());
+        // Groups' patterns are needed by calls (and their lengths): kept
+        // only when there are calls.
+        if has_call(&node) {
+            collect_groups(&node, &mut group_nodes);
+            group_nodes[0] = Some(node.clone());
+        }
         // Calls to groups that don't exist.
         let mut bad = false;
         check_calls(&node, groups, &mut bad);
@@ -361,7 +366,7 @@ impl<'a> Parser<'a> {
             '$' => Atom::Anchor(Node::Assert(Assert::LineEnd)),
             '[' => {
                 let set = self.parse_class()?;
-                Atom::Node(Node::Set(Box::new(set)))
+                Atom::Node(settled_set(set))
             }
             '(' => return self.parse_group(),
             c => Atom::Node(self.char_node(c)),
@@ -373,10 +378,10 @@ impl<'a> Parser<'a> {
     fn char_node(&self, c: char) -> Node {
         if self.flags.ignore_case && self.flags.ascii_case {
             if c.is_ascii_alphabetic() {
-                return Node::Set(Box::new(CharSet::from_ranges([
+                return settled_set(CharSet::from_ranges([
                     (c.to_ascii_lowercase() as u32, c.to_ascii_lowercase() as u32),
                     (c.to_ascii_uppercase() as u32, c.to_ascii_uppercase() as u32),
-                ])));
+                ]));
             }
             return Node::Literal(vec![c]);
         }
@@ -394,7 +399,7 @@ impl<'a> Parser<'a> {
         if negated {
             set.negate();
         }
-        Node::Set(Box::new(set))
+        settled_set(set)
     }
 
     fn parse_escape(&mut self) -> Result<Atom, Error> {
@@ -411,7 +416,7 @@ impl<'a> Parser<'a> {
                 if c.is_ascii_uppercase() {
                     set.negate();
                 }
-                Ok(Atom::Node(Node::Set(Box::new(set))))
+                Ok(Atom::Node(settled_set(set)))
             }
             'p' | 'P' if self.peek() == Some('{') => {
                 let (mut set, negated, ascii) = self.parse_property(c == 'P')?;
@@ -419,7 +424,7 @@ impl<'a> Parser<'a> {
                     if negated {
                         set.negate();
                     }
-                    return Ok(Atom::Node(Node::Set(Box::new(set))));
+                    return Ok(Atom::Node(settled_set(set)));
                 }
                 Ok(Atom::Node(self.set_node(set, negated)))
             }
@@ -443,7 +448,7 @@ impl<'a> Parser<'a> {
                 let set = CharSet::from_ranges([(0x0A, 0x0D), (0x85, 0x85), (0x2028, 0x2029)]);
                 Ok(Atom::Node(Node::Atomic(Box::new(Node::Alt(vec![
                     Node::Literal(vec!['\r', '\n']),
-                    Node::Set(Box::new(set)),
+                    settled_set(set),
                 ])))))
             }
             'N' => Ok(Atom::Node(Node::AnyButNewline)),
@@ -711,6 +716,7 @@ impl<'a> Parser<'a> {
     /// Adds the case variants of a set, under `(?i)` (ASCII ones only under
     /// `(?I)`).
     fn case_close(&self, set: &mut CharSet) {
+        set.settle();
         if !self.flags.ignore_case {
             return;
         }
@@ -967,7 +973,6 @@ impl<'a> Parser<'a> {
             }
         }
         let node = self.parse_alts(Term::Paren)?;
-        self.group_nodes[n] = Some(node.clone());
         Ok(Atom::Node(Node::Group(n, Box::new(node))))
     }
 
@@ -1646,4 +1651,45 @@ fn merge_literals(seq: Vec<Node>) -> Vec<Node> {
         }
     }
     out
+}
+
+/// A set node, the set settled.
+fn settled_set(mut set: CharSet) -> Node {
+    set.settle();
+    Node::Set(Box::new(set))
+}
+
+fn has_call(node: &Node) -> bool {
+    match node {
+        Node::Call(_) => true,
+        Node::Concat(v) | Node::Alt(v) => v.iter().any(has_call),
+        Node::Group(_, n) | Node::Atomic(n) => has_call(n),
+        Node::Repeat { node, .. } | Node::Look { node, .. } => has_call(node),
+        Node::Cond { cond, yes, no } => {
+            matches!(cond, Cond::Expr(c) if has_call(c)) || has_call(yes) || has_call(no)
+        }
+        _ => false,
+    }
+}
+
+fn collect_groups(node: &Node, out: &mut [Option<Node>]) {
+    match node {
+        Node::Group(g, n) => {
+            if let Some(slot) = out.get_mut(*g) {
+                *slot = Some((**n).clone());
+            }
+            collect_groups(n, out);
+        }
+        Node::Concat(v) | Node::Alt(v) => v.iter().for_each(|n| collect_groups(n, out)),
+        Node::Atomic(n) => collect_groups(n, out),
+        Node::Repeat { node, .. } | Node::Look { node, .. } => collect_groups(node, out),
+        Node::Cond { cond, yes, no } => {
+            if let Cond::Expr(c) = cond {
+                collect_groups(c, out);
+            }
+            collect_groups(yes, out);
+            collect_groups(no, out);
+        }
+        _ => {}
+    }
 }

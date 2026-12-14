@@ -99,18 +99,27 @@ fn editor_color(s: &str) -> Setting {
 
 const MAX_INCLUDES: usize = 16;
 
-pub(crate) fn load(json: &str, include: &mut dyn FnMut(&str) -> Result<String>) -> Result<Theme> {
+/// Loads a theme; `kind` (VS Code's `uiTheme`) over its JSON's `type`.
+pub(crate) fn load(
+    json: &str,
+    include: &mut dyn FnMut(&str) -> Result<String>,
+    kind: Option<ThemeKind>,
+) -> Result<Theme> {
     let mut loaded = Loaded::default();
     load_into(json, include, &mut loaded, 0)?;
-    Ok(finish(loaded))
+    Ok(finish(loaded, kind))
 }
 
 /// Reads a theme file's text, following `include`s from `dir`.
-pub(crate) fn read(json: &str, dir: &Path) -> Result<Theme> {
-    load(json, &mut |path| {
-        let file = dir.join(path);
-        std::fs::read_to_string(&file).map_err(|e| Error::io(e, &file))
-    })
+pub(crate) fn read(json: &str, dir: &Path, kind: Option<ThemeKind>) -> Result<Theme> {
+    load(
+        json,
+        &mut |path| {
+            let file = dir.join(path);
+            std::fs::read_to_string(&file).map_err(|e| Error::io(e, &file))
+        },
+        kind,
+    )
 }
 
 fn type_name(v: &Value<'_>) -> &'static str {
@@ -308,7 +317,7 @@ pub(crate) fn from_raw(raw: &RawTheme<'_>) -> Theme {
             })
             .collect(),
     };
-    finish(loaded)
+    finish(loaded, None)
 }
 
 fn kind_of(kind: Option<&str>, background: Option<Color>) -> ThemeKind {
@@ -363,13 +372,13 @@ fn js_trim(s: &str) -> &str {
     s.trim_matches(ws)
 }
 
-fn finish(loaded: Loaded) -> Theme {
+fn finish(loaded: Loaded, kind: Option<ThemeKind>) -> Theme {
     let set = |s: &Option<Setting>| match s {
         Some(Setting::Color(c)) => Some(*c),
         _ => None,
     };
     let (fg, bg) = (set(&loaded.foreground), set(&loaded.background));
-    let kind = kind_of(loaded.kind.as_deref(), bg);
+    let kind = kind.unwrap_or_else(|| kind_of(loaded.kind.as_deref(), bg));
     let (default_fg, default_bg) = default_colors(kind);
 
     let mut parsed = Vec::new();

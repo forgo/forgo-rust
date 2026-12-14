@@ -25,6 +25,9 @@ pub(crate) struct Cache {
     empties: Vec<(usize, usize)>,
     /// Starts of groups recursion can re-enter: (group, position).
     opens: Vec<(u32, usize)>,
+    /// Everything is as a run starts: the last run failed, which undoes all
+    /// it did.
+    clean: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -158,15 +161,21 @@ impl Run<'_> {
     ) -> Result<bool, Limit> {
         let prog = self.prog;
         let text = self.text;
-        cache.slots.clear();
-        cache.slots.resize(prog.slots, NONE);
-        cache.stack.clear();
-        cache.calls.clear();
-        cache.counters.clear();
-        cache.counters.resize(prog.counters, 0);
-        cache.empties.clear();
-        cache.empties.resize(prog.empties, (NONE, 0));
-        cache.opens.clear();
+        let fits = cache.slots.len() == prog.slots
+            && cache.counters.len() == prog.counters
+            && cache.empties.len() == prog.empties;
+        if !(cache.clean && fits) {
+            cache.slots.clear();
+            cache.slots.resize(prog.slots, NONE);
+            cache.stack.clear();
+            cache.calls.clear();
+            cache.counters.clear();
+            cache.counters.resize(prog.counters, 0);
+            cache.empties.clear();
+            cache.empties.resize(prog.empties, (NONE, 0));
+            cache.opens.clear();
+        }
+        cache.clean = false;
         let mut keep = pos;
         let mut pc = start_pc as usize;
         let mut pos = pos;
@@ -481,6 +490,11 @@ impl Run<'_> {
             // Backtrack.
             loop {
                 let Some(frame) = cache.stack.pop() else {
+                    // Every change undone: the next run needn't reset.
+                    debug_assert!(cache.slots.iter().all(|&s| s == NONE));
+                    debug_assert!(cache.counters.iter().all(|&c| c == 0));
+                    debug_assert!(cache.calls.is_empty() && cache.opens.is_empty());
+                    cache.clean = true;
                     return Ok(false);
                 };
                 match frame {

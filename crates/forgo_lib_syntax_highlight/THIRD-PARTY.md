@@ -119,7 +119,9 @@ SOFTWARE.
 ## vscode-textmate (microsoft/vscode-textmate)
 
 The theme matching (`src/theme/`) follows vscode-textmate's `theme.ts`, and
-its theme tests are ported in `src/theme/tests.rs`.
+its theme tests are ported in `src/theme/tests.rs`. The tokenizer
+(`src/textmate/`) is a port of its `rule.ts`, `grammar.ts`,
+`tokenizeString.ts` and `matcher.ts`.
 
 ```text
 The MIT License (MIT)
