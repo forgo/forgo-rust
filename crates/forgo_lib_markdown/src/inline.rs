@@ -235,7 +235,7 @@ impl Parser<'_> {
         }
         self.process_emphasis(0);
         self.merge_text(root);
-        if self.options.autolinks {
+        if self.options.autolinks && self.content.contains('@') {
             self.email_autolinks(root);
         }
         root

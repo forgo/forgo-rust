@@ -230,3 +230,31 @@ fn debug_is_an_outline() {
         "Document\n  BlockQuote\n    List(List { marker: '-', tight: true })\n      Item(List { marker: '-', tight: true })\n        Paragraph \"one\""
     );
 }
+
+#[test]
+fn fenced_code_lines() {
+    // Lines of a top-level fenced block: plain ones, blank ones, ones that
+    // start with the fence character but don't close it, indented ones.
+    let text = "```\nplain\n\n`` not a close\n  indented\n\ttab\n~~~\n````\nafter\n";
+    let doc = Document::parse(text);
+    let blocks: Vec<_> = doc.root().children().collect();
+    assert_eq!(
+        blocks[0].content(),
+        "plain\n\n`` not a close\n  indented\n\ttab\n~~~\n"
+    );
+    assert_eq!(
+        &text[blocks[0].span()],
+        &text[..text.find("````").unwrap() + 4]
+    );
+    assert_eq!(blocks[1].content(), "after");
+    // An indented fence takes up to its indentation off each line.
+    let doc = Document::parse("  ```\n  a\n b\nc\n  ```\n");
+    assert_eq!(doc.root().children().next().unwrap().content(), "a\nb\nc\n");
+    // In a list item the full rules apply.
+    let doc = Document::parse("- ```\n  x\n y\n");
+    let html = doc.to_html();
+    assert_eq!(
+        html,
+        "<ul>\n<li>\n<pre><code>x\n</code></pre>\n</li>\n</ul>\n<p>y</p>\n"
+    );
+}

@@ -617,6 +617,21 @@ impl<'s> Parser<'s> {
         self.partially_consumed_tab = false;
         self.fence_opened = false;
         self.thematic_break_kill = start;
+        // A line of a fenced code block at the top level (where most
+        // are): unless it may close the block, it's simply a line of it.
+        let current = self.current;
+        if let Kind::CodeBlock(code) = self.blocks[current as usize].kind
+            && code.fenced
+            && code.fence_offset == 0
+            && self.blocks[current as usize].parent == 0
+            && !matches!(self.b.get(start), Some(&c) if c == b' ' || c == b'\t' || c == code.fence_char)
+        {
+            self.set_blank(current, false);
+            self.set_blank(0, false);
+            self.push_line(current, start, 0);
+            self.prev_line_end = end;
+            return;
+        }
         let mut all_matched = false;
         if let Some(last_matched) = self.check_open_blocks(&mut all_matched) {
             let mut container = last_matched;
