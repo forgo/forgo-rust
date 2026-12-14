@@ -100,7 +100,12 @@ mod tests {
     fn copies_are_identical() {
         let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         let mine = include_str!("swar.rs");
-        for lib in ["forgo_lib_json", "forgo_lib_markdown", "forgo_lib_yaml"] {
+        for lib in [
+            "forgo_lib_json",
+            "forgo_lib_markdown",
+            "forgo_lib_syntax_highlight",
+            "forgo_lib_yaml",
+        ] {
             // Outside the workspace (a published crate), there is nothing
             // to compare.
             if let Ok(theirs) = std::fs::read_to_string(crates.join(lib).join("src/swar.rs")) {

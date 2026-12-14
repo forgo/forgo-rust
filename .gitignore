@@ -62,3 +62,7 @@ crates/forgo_lib_markdown/tests/commonmark-spec-data/
 # cmark-gfm's GFM tests (fetched, not committed; BSD-2-Clause)
 # To set up: crates/forgo_lib_markdown/scripts/fetch-gfm-spec.sh
 crates/forgo_lib_markdown/tests/gfm-spec-data/
+
+# The built-in themes' JSON at a pinned commit (fetched, not committed; MIT)
+# To set up: crates/forgo_lib_syntax_highlight/scripts/fetch-themes.sh
+crates/forgo_lib_syntax_highlight/theme-data/
