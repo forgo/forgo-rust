@@ -60,6 +60,8 @@ mod render;
 mod scope;
 mod style;
 mod swar;
+#[allow(dead_code)]
+mod textmate;
 mod theme;
 
 pub use error::{Error, ErrorKind, Result};

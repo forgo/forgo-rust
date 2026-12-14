@@ -159,6 +159,15 @@ A backtracking VM for the Oniguruma syntax that TextMate grammars use:
 - **Speed:** literal prefixes and required literals found at compile time; one-pass and DFA-like fast paths for the many simple patterns (keyword alternations, `\b(?:a|b|c)\b`).
 - **Tests:** the Oniguruma test cases for the syntax we support (the `test_utf8.c` corpus, adapted), plus every regex of every bundled grammar compiled in CI.
 
+### What H4a settled
+
+The tokenizer is a port of vscode-textmate, so its output is VS Code's: the
+colorize tests of VS Code are its golden tests (tokens and scopes of all
+109 fixtures, and colours with VS Code's default themes). H4 comes in two
+parts: H4a, the tokenizer (internal) and those tests; H4b, the public
+`textmate` backend (built-in languages from compiled grammars, grammars
+loaded at runtime, the `Highlighter` running them).
+
 ## Front ends
 
 - **Rust crate** features:

@@ -5,9 +5,11 @@ use super::unicode;
 
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub(crate) struct CharSet {
-    /// Sorted, disjoint, not adjacent; inclusive.
+    /// Sorted, disjoint, not adjacent; inclusive (once settled).
     ranges: Vec<(u32, u32)>,
     ascii: [u64; 2],
+    /// Ranges were added since the last sort: `settle` before reading.
+    dirty: bool,
 }
 
 impl CharSet {
@@ -31,6 +33,7 @@ impl CharSet {
         let mut s = CharSet {
             ranges: ranges.to_vec(),
             ascii: [0; 2],
+            dirty: false,
         };
         s.fill_ascii();
         s
@@ -56,6 +59,7 @@ impl CharSet {
     }
 
     pub(crate) fn ranges(&self) -> &[(u32, u32)] {
+        debug_assert!(!self.dirty);
         &self.ranges
     }
 
@@ -63,9 +67,17 @@ impl CharSet {
         self.ranges.is_empty()
     }
 
+    /// Adds a range; sorted when the set is next settled.
     pub(crate) fn add(&mut self, a: u32, b: u32) {
         self.ranges.push((a, b));
-        self.normalize();
+        self.dirty = true;
+    }
+
+    /// Sorts and merges what was added: the set is ready to read.
+    pub(crate) fn settle(&mut self) {
+        if self.dirty {
+            self.normalize();
+        }
     }
 
     pub(crate) fn add_char(&mut self, c: u32) {
@@ -78,6 +90,7 @@ impl CharSet {
     }
 
     pub(crate) fn negate(&mut self) {
+        self.settle();
         let mut out = Vec::with_capacity(self.ranges.len() + 1);
         let mut next = 0u32;
         for &(a, b) in &self.ranges {
@@ -100,6 +113,16 @@ impl CharSet {
     }
 
     pub(crate) fn intersect(&mut self, other: &CharSet) {
+        self.settle();
+        let settled;
+        let other = if other.dirty {
+            let mut o = other.clone();
+            o.settle();
+            settled = o;
+            &settled
+        } else {
+            other
+        };
         let (a, b) = (&self.ranges, &other.ranges);
         let mut out = Vec::new();
         let (mut i, mut j) = (0, 0);
@@ -122,6 +145,7 @@ impl CharSet {
     /// Adds every character that folds together with one in the set
     /// (simple case folding), for case-insensitive matching.
     pub(crate) fn add_case_variants(&mut self) {
+        self.settle();
         let mut extra = Vec::new();
         for &(folded, start, len) in unicode::FOLD_GROUPS.iter() {
             let members = &unicode::FOLD_MEMBERS[start as usize..start as usize + len as usize];
@@ -138,6 +162,7 @@ impl CharSet {
 
     #[inline]
     pub(crate) fn contains(&self, c: u32) -> bool {
+        debug_assert!(!self.dirty);
         if c < 128 {
             return self.ascii[(c >> 6) as usize] >> (c & 63) & 1 != 0;
         }
@@ -148,6 +173,7 @@ impl CharSet {
 
     /// Whether the set holds every character from 0 to 0x10FFFF.
     pub(crate) fn is_full(&self) -> bool {
+        debug_assert!(!self.dirty);
         self.ranges == [(0, 0x10FFFF)]
     }
 
@@ -162,6 +188,7 @@ impl CharSet {
     /// The bytes a character in the set can start with (its UTF-8 lead
     /// byte).
     pub(crate) fn first_bytes(&self, out: &mut [bool; 256]) {
+        debug_assert!(!self.dirty);
         for &(a, b) in &self.ranges {
             if a < 0x80 {
                 for c in a..=b.min(0x7F) {
@@ -181,6 +208,7 @@ impl CharSet {
     }
 
     fn normalize(&mut self) {
+        self.dirty = false;
         self.ranges.sort_unstable();
         let mut out: Vec<(u32, u32)> = Vec::with_capacity(self.ranges.len());
         for &(a, b) in &self.ranges {
@@ -258,6 +286,7 @@ pub(crate) fn fold_starters(c: u32) -> CharSet {
             set.add_char(from);
         }
     }
+    set.settle();
     set
 }
 

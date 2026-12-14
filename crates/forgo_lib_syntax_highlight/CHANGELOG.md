@@ -47,3 +47,10 @@ The first release (not yet published).
   limit; Unicode 14.0 properties and full case folding. It agrees with the
   real Oniguruma on every pattern of VS Code's grammars, and passes
   Oniguruma's own tests but for features no grammar uses.
+- A TextMate tokenizer (internal, for the coming `textmate` backend): a
+  port of vscode-textmate (rules, includes across grammars, injections,
+  begin/end/while, captures, back references), on the regex engine. It
+  gives every token and scope VS Code gives in all 109 of VS Code's
+  colorize tests, and with VS Code's default themes every colour.
+- `Theme::read_as`: a theme file read with the kind its extension gives
+  it, as VS Code reads it.

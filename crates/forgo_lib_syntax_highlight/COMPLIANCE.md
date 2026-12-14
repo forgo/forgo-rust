@@ -1,8 +1,9 @@
 # Compliance
 
-forgo_lib_syntax_highlight colours scopes as VS Code does: it reads theme
-files as VS Code reads them, and matches scopes against a theme as
-vscode-textmate does.
+forgo_lib_syntax_highlight tokenizes and colours code as VS Code does: it
+runs TextMate grammars as vscode-textmate runs them (on a regex engine with
+Oniguruma's meaning), reads theme files as VS Code reads them, and matches
+scopes against a theme as vscode-textmate does.
 
 | Check | Inputs | Result |
 |---|---|---|
@@ -11,6 +12,8 @@ vscode-textmate does.
 | Built-in themes | the seven theme files, fetched at the pinned commit | loading each file gives the same theme as the built-in data, stylesheets compared byte for byte |
 | Stylesheets for scope classes | every built-in theme, 4,000 random scope stacks each, through a CSS cascade that matches as browsers match | every colour, italic and bold as `Theme::style` has it; underlines and strikethroughs differ in about 1% of stacks, as CSS can't take a decoration off inside a scope |
 | Renderers | 3,000 random sequences of scopes and text, balanced or not, through every HTML mode (with and without lines) and every ANSI colour depth | the text comes out whole; HTML spans balance and nest; ANSI codes strip away, every line ends reset |
+| VS Code's colorize tests | the 109 fixtures of `extensions/vscode-colorize-tests` (VS Code 1.150.0), each tokenized with VS Code's grammars, its language guessed and its injections set up as VS Code's extensions contribute them | every token's text and scopes as VS Code records them, in all 109 |
+| Colours, against VS Code | the same tokens with VS Code's 10 default themes (Dark+, Light+, Visual Studio, Dark and Light Modern, 2026, both high contrasts), each read with its kind as its extension gives it | all 196,910 colours as VS Code records them |
 | Regex engine against Oniguruma | every pattern of VS Code 1.150.0's 83 grammars (5,876 distinct; back references in `end` and `while` filled in), compiled by the real Oniguruma 6.9.8 (built from source as a test oracle) and by ours, then each searched over 14 lines of code from two positions | the same patterns compile, with the same groups; all 161,672 searches give the same captures |
 | Oniguruma's own tests | `test/test_utf8.c` at 6.9.8: 1,443 cases | 1,328 pass; the 115 others are listed in `tests/oniguruma_known_failures.txt`, each with why (below) |
 
@@ -121,3 +124,34 @@ to another, a conditional among a look-behind's alternatives, nested
 absent operators (which Oniguruma's own test calls strange), and one
 pattern whose exponential backtracking Oniguruma's match cache avoids and
 the limit here stops.
+
+## The tokenizer
+
+`src/textmate/` follows vscode-textmate (`rule.ts`, `grammar.ts`,
+`tokenizeString.ts`, `matcher.ts`) step by step:
+
+- **Rules** are compiled as `RuleFactory` compiles them: match,
+  begin/end, begin/while and include-only rules; captures, with patterns
+  tokenizing a capture's text again; repositories, merged where a rule has
+  its own; includes of `$self`, `$base`, `#name`, other grammars and their
+  repositories (each included grammar once, its `$base` the includer's);
+  patterns whose includes all went missing skipped. Values count as
+  JavaScript counts them (an empty `match` is no match, a present `begin`
+  makes a begin rule, `applyEndPatternLast: 1` is true).
+- **Patterns** are kept as `RegExpSource` keeps them: `\z` rewritten as
+  `$(?!\n)(?<!\n)`, `\A` and `\G` disabled (replaced by U+FFFF) where they
+  can't match, back references in `end` and `while` filled with the
+  `begin` captures' text, escaped.
+- **Scanning** searches every pattern of the current rule from the
+  position and takes the earliest match, the first pattern on a tie (as
+  vscode-oniguruma's scanner), remembering each pattern's last result on
+  the line as vscode-oniguruma does.
+- **Tokenizing** is `_tokenizeString`: the newline added to each line, the
+  `while` conditions checked from the bottom of the stack first, end
+  patterns, injections (with their `L:` and `R:` priorities, matched
+  against the scopes with vscode-textmate's selector rules), the anchor
+  position for `\G`, the guards against rules that push and pop without
+  advancing, and the last token dropped when it holds only the newline.
+
+Grammars in the property list form (`.tmLanguage`, such as VS Code's
+regular expression grammar for JavaScript) are read too.

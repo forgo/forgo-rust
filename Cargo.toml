@@ -22,3 +22,9 @@ exclude = [
     "crates/forgo_lib_toml_bench",
     "crates/forgo_lib_yaml_bench",
 ]
+
+# The highlighter's tests run its regex engine and tokenizer over every
+# pattern of VS Code's grammars and VS Code's colorize fixtures: optimized,
+# with debug assertions kept, they take seconds instead of minutes.
+[profile.test.package.forgo_lib_syntax_highlight]
+opt-level = 2

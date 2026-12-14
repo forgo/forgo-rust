@@ -464,14 +464,18 @@ impl Theme {
     /// Comments and trailing commas are allowed, as in VS Code. A theme in
     /// TextMate's JSON form (a `settings` array) loads too.
     pub fn from_vscode_json(json: &str) -> Result<Theme> {
-        vscode::load(json, &mut |path| {
-            Err(crate::Error::new(
-                crate::ErrorKind::Io,
-                format!(
-                    "the theme includes `{path}`, which needs Theme::read or Theme::from_vscode_json_with"
-                ),
-            ))
-        })
+        vscode::load(
+            json,
+            &mut |path| {
+                Err(crate::Error::new(
+                    crate::ErrorKind::Io,
+                    format!(
+                        "the theme includes `{path}`, which needs Theme::read or Theme::from_vscode_json_with"
+                    ),
+                ))
+            },
+            None,
+        )
     }
 
     /// Loads a VS Code colour theme from its JSON, reading the files it
@@ -481,22 +485,36 @@ impl Theme {
         json: &str,
         mut include: impl FnMut(&str) -> Option<String>,
     ) -> Result<Theme> {
-        vscode::load(json, &mut |path| {
-            include(path).ok_or_else(|| {
-                crate::Error::new(
-                    crate::ErrorKind::Io,
-                    format!("can't read `{path}`, which the theme includes"),
-                )
-            })
-        })
+        vscode::load(
+            json,
+            &mut |path| {
+                include(path).ok_or_else(|| {
+                    crate::Error::new(
+                        crate::ErrorKind::Io,
+                        format!("can't read `{path}`, which the theme includes"),
+                    )
+                })
+            },
+            None,
+        )
     }
 
     /// Reads a VS Code colour theme file, and the files it `include`s.
     pub fn read(path: impl AsRef<Path>) -> Result<Theme> {
-        let path = path.as_ref();
+        Theme::read_inner(path.as_ref(), None)
+    }
+
+    /// Reads a VS Code colour theme file as `kind`: VS Code takes a theme's
+    /// kind from the extension that contributes it (`uiTheme`), not from
+    /// the file, and the kind picks the colours the theme doesn't set.
+    pub fn read_as(path: impl AsRef<Path>, kind: ThemeKind) -> Result<Theme> {
+        Theme::read_inner(path.as_ref(), Some(kind))
+    }
+
+    fn read_inner(path: &Path, kind: Option<ThemeKind>) -> Result<Theme> {
         let text = std::fs::read_to_string(path).map_err(|e| crate::Error::io(e, path))?;
         let dir = path.parent().unwrap_or(Path::new(""));
-        vscode::read(&text, dir).map_err(|e| e.with_file(path))
+        vscode::read(&text, dir, kind).map_err(|e| e.with_file(path))
     }
 }
 
