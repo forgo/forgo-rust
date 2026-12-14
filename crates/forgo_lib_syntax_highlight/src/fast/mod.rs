@@ -18,8 +18,21 @@ use std::sync::OnceLock;
 #[cfg(any(feature = "lang-json", feature = "lang-jsonc", feature = "lang-jsonl"))]
 mod json;
 
+#[cfg(feature = "lang-rust")]
+mod rust;
 #[cfg(test)]
 mod tests;
+
+/// A lexer's scope names: `NAMES`, and a constant for each one's index.
+macro_rules! names {
+    ($($id:ident = $name:literal,)*) => {
+        #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
+        enum Name { $($id,)* }
+        $(const $id: u16 = Name::$id as u16;)*
+        const NAMES: &[&str] = &[$($name,)*];
+    };
+}
+pub(crate) use names;
 
 /// A fast lexer: a language's scope names, and the code that gives them.
 pub(crate) struct Lexer {
@@ -84,6 +97,8 @@ pub(crate) fn lexer(id: &str) -> Option<&'static Lexer> {
         "jsonc" => Some(&json::JSONC),
         #[cfg(feature = "lang-jsonl")]
         "jsonl" => Some(&json::JSONL),
+        #[cfg(feature = "lang-rust")]
+        "rust" => Some(&rust::RUST),
         _ => None,
     }
 }
@@ -93,7 +108,7 @@ pub(crate) fn lexer(id: &str) -> Option<&'static Lexer> {
 /// left as the line ends.
 pub(crate) fn line(
     lexer: &Lexer,
-    contexts: &mut Vec<u8>,
+    contexts: &mut Vec<u32>,
     open: &mut Vec<Scope>,
     content: &str,
     ending: &str,
@@ -123,7 +138,7 @@ pub(crate) struct Line<'a> {
     /// The text before this is written.
     written: usize,
     /// The lexer's contexts (its own numbers), the innermost last.
-    pub(crate) contexts: &'a mut Vec<u8>,
+    pub(crate) contexts: &'a mut Vec<u32>,
     open: &'a mut Vec<Scope>,
     names: &'a [Scope],
     out: &'a mut dyn Render,
@@ -187,6 +202,87 @@ impl Line<'_> {
         }
         let c = self.src[i..].chars().next().unwrap_or('\0');
         (c, c.len_utf8())
+    }
+
+    /// The byte at `i`: the `\n` the grammars see at `text.len()`, and 0
+    /// past it.
+    #[inline]
+    pub(crate) fn byte(&self, i: usize) -> u8 {
+        match self.text.get(i) {
+            Some(&b) => b,
+            None if i == self.text.len() => b'\n',
+            None => 0,
+        }
+    }
+
+    /// Whether the character at `i` is in `\w` (the `\n` at the end isn't).
+    #[inline]
+    pub(crate) fn word_at(&self, i: usize) -> bool {
+        match self.text.get(i) {
+            Some(&b) if b < 0x80 => b.is_ascii_alphanumeric() || b == b'_',
+            Some(_) => crate::regex::is_word(self.char_at(i).0),
+            None => false,
+        }
+    }
+
+    /// Whether the character before `i` is in `\w`.
+    #[inline]
+    pub(crate) fn word_before(&self, i: usize) -> bool {
+        match i.checked_sub(1).map(|j| self.text[j]) {
+            None => false,
+            Some(b) if b < 0x80 => b.is_ascii_alphanumeric() || b == b'_',
+            Some(_) => self.char_before(i).is_some_and(crate::regex::is_word),
+        }
+    }
+
+    /// `\b` at `i`.
+    #[inline]
+    pub(crate) fn boundary(&self, i: usize) -> bool {
+        self.word_before(i) != self.word_at(i)
+    }
+
+    /// The end of the `\s` characters from `i`, within the line (the `\n`
+    /// at its end not counted).
+    #[inline]
+    pub(crate) fn spaces(&self, mut i: usize) -> usize {
+        while i < self.text.len() {
+            let b = self.text[i];
+            if b < 0x80 {
+                if !matches!(b, b'\t'..=b'\r' | b' ') {
+                    break;
+                }
+                i += 1;
+            } else {
+                let (c, len) = self.char_at(i);
+                if !crate::regex::is_space(c) {
+                    break;
+                }
+                i += len;
+            }
+        }
+        i
+    }
+
+    /// The end of the bytes from `i` that `f` takes.
+    #[inline]
+    pub(crate) fn run(&self, mut i: usize, f: impl Fn(u8) -> bool) -> usize {
+        while i < self.text.len() && f(self.text[i]) {
+            i += 1;
+        }
+        i
+    }
+
+    /// The end of the characters from `i` that `f` takes.
+    #[inline]
+    pub(crate) fn chars(&self, mut i: usize, f: impl Fn(char) -> bool) -> usize {
+        while i < self.text.len() {
+            let (c, len) = self.char_at(i);
+            if !f(c) {
+                break;
+            }
+            i += len;
+        }
+        i
     }
 
     /// The character before `i`, if any.

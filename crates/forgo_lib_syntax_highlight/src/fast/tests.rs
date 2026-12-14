@@ -146,8 +146,18 @@ fn check(fast: &Language, textmate: &Language, name: &str, text: &str, failures:
 #[test]
 fn every_fast_language_has_a_grammar() {
     let pairs = pairs();
-    #[cfg(feature = "lang-json")]
-    assert!(pairs.iter().any(|(l, _)| l.name() == "json"));
+    for (feature, name) in [
+        (cfg!(feature = "lang-json"), "json"),
+        (cfg!(feature = "lang-jsonc"), "jsonc"),
+        (cfg!(feature = "lang-jsonl"), "jsonl"),
+        (cfg!(feature = "lang-rust"), "rust"),
+    ] {
+        assert_eq!(
+            pairs.iter().any(|(l, _)| l.name() == name),
+            feature,
+            "{name}"
+        );
+    }
     for (fast, textmate) in &pairs {
         assert_eq!(fast.scope(), textmate.scope());
     }
@@ -177,6 +187,10 @@ fn same_as_textmate_on_files() {
     if suite.exists() {
         files.push(suite);
     }
+    // Real Rust: this crate's own code (not its generated tables).
+    files.push(root.join("src"));
+    files.push(root.join("src/fast"));
+    files.push(root.join("src/textmate"));
     let mut failures = Vec::new();
     let mut checked = 0;
     for dir in files {
@@ -189,6 +203,9 @@ fn same_as_textmate_on_files() {
             let Ok(text) = std::fs::read_to_string(dir.join(&name)) else {
                 continue;
             };
+            if text.len() > 200_000 {
+                continue;
+            }
             for (fast, textmate) in &pairs {
                 // Other languages' fixtures only through a lexer of
                 // their own kind of syntax: brackets and strings.
@@ -220,10 +237,163 @@ impl Rng {
     }
 }
 
-/// Pieces of text for random documents: each language's syntax, its
-/// edges, and characters whose class (word, digit, space) only Unicode
-/// knows.
-const PIECES: &[&str] = &[
+/// Pieces of text for random documents: characters whose class (word,
+/// digit, space) only Unicode knows, and some of everything.
+const COMMON: &[&str] = &[
+    " ", " ", "\n", "\n", "\t", "\r\n", "\r", "é", "\u{663}", "\u{a0}", "\u{2028}", "\u{b}",
+    "\u{85}", "\u{3000}", "x", "_", "0", "1", "#", "'", "`", "$", "(", ")", "<", ">", "=", ";",
+    "{", "}", "[", "]", "\"", ":", ",", "/", "*", "\\", ".", "-", "+",
+];
+
+/// Each language's syntax and its edges.
+fn pieces(language: &str) -> &'static [&'static str] {
+    match language {
+        "rust" => RUST,
+        _ => JSON,
+    }
+}
+
+const RUST: &[&str] = &[
+    "fn ",
+    "fn",
+    "foo",
+    "Foo",
+    "FOO",
+    "MAX_X",
+    "r#",
+    "r#crate",
+    "r#foo",
+    "'a",
+    "&'a",
+    "'a'",
+    "b'",
+    "b\"",
+    "br#\"",
+    "r#\"",
+    "\"#",
+    "\"##",
+    "cr\"",
+    "cr#\"",
+    "c\"",
+    "#[",
+    "#![",
+    "::",
+    "==",
+    "=>",
+    "->",
+    "<-",
+    "!",
+    "!=",
+    "&&",
+    "||",
+    "|",
+    "&",
+    "&=",
+    "+=",
+    "<<=",
+    ">>=",
+    "<<",
+    ">>",
+    "^",
+    "%",
+    "..",
+    "..=",
+    "...",
+    "@",
+    "?",
+    "$",
+    "$crate",
+    "$x:expr",
+    "$T: ty",
+    "$x : pat_param",
+    "macro_rules! m {",
+    "macro_rules! M {",
+    "mod ",
+    "xmod a",
+    "use ",
+    "use",
+    "extern crate ",
+    "pub",
+    "pub(",
+    "self",
+    "Self",
+    "super",
+    "myself::",
+    "const ",
+    "const X",
+    "true",
+    "false",
+    "1.5",
+    "1e5",
+    "1.5E-3f64",
+    "0x1F",
+    "0o7",
+    "0b1",
+    "1u8",
+    "2.0f32",
+    "1f32",
+    "1.5a",
+    "1.",
+    "1_000",
+    "\\u{1F600}",
+    "\\u{1_F}",
+    "\\x7f",
+    "\\x8f",
+    "\\n",
+    "{}",
+    "{x}",
+    "Some",
+    "None",
+    "Ok",
+    "Err",
+    "bool",
+    "char",
+    "str",
+    "u8",
+    "i64",
+    "f32",
+    "usize",
+    "struct ",
+    "enum ",
+    "trait ",
+    "type ",
+    "impl",
+    "let ",
+    "mut ",
+    "x.y",
+    "..x",
+    " < ",
+    ") > (",
+    "] < [",
+    "*x",
+    "*",
+    "/*",
+    "*/",
+    "/**",
+    "/**/",
+    "///",
+    "//",
+    "as",
+    "dyn",
+    "foo::<T>(",
+    "Vec<",
+    "Option<",
+    "<[",
+    "_A",
+    "_a",
+    "a!",
+    "A!",
+    "x(",
+    "if ",
+    "while",
+    "match",
+    "return",
+    "await",
+    "unsafe",
+    "where",
+];
+
+const JSON: &[&str] = &[
     "{",
     "}",
     "[",
@@ -294,12 +464,18 @@ const PIECES: &[&str] = &[
 #[test]
 fn same_as_textmate_on_random_text() {
     let pairs = pairs();
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let mut failures = Vec::new();
-    for case in 0..3000 {
-        let len = rng.below(80);
-        let text: String = (0..len).map(|_| PIECES[rng.below(PIECES.len())]).collect();
-        for (fast, textmate) in &pairs {
+    for (fast, textmate) in &pairs {
+        let own = pieces(fast.name());
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        for case in 0..3000 {
+            let len = rng.below(80);
+            let text: String = (0..len)
+                .map(|_| match rng.below(3) {
+                    0 => COMMON[rng.below(COMMON.len())],
+                    _ => own[rng.below(own.len())],
+                })
+                .collect();
             check(
                 fast,
                 textmate,

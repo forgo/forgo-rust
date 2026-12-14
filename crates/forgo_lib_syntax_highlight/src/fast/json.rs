@@ -93,14 +93,14 @@ pub(super) static JSONC: Lexer =
 pub(super) static JSONL: Lexer = Lexer::new("source.json.lines", NAMES, (".json", ".lines"), line);
 
 // Contexts. The top level is no context.
-const TOP: u8 = 0;
-const IN_ARRAY: u8 = 1;
-const IN_OBJECT: u8 = 2;
-const IN_VALUE: u8 = 3;
-const IN_STRING: u8 = 4;
-const IN_KEY: u8 = 5;
-const IN_DOC_COMMENT: u8 = 6;
-const IN_BLOCK_COMMENT: u8 = 7;
+const TOP: u32 = 0;
+const IN_ARRAY: u32 = 1;
+const IN_OBJECT: u32 = 2;
+const IN_VALUE: u32 = 3;
+const IN_STRING: u32 = 4;
+const IN_KEY: u32 = 5;
+const IN_DOC_COMMENT: u32 = 6;
+const IN_BLOCK_COMMENT: u32 = 7;
 
 fn line(l: &mut Line<'_>) {
     let n = l.text.len();
@@ -116,7 +116,7 @@ fn line(l: &mut Line<'_>) {
 }
 
 /// Inside a string or key: up to its end or an escape.
-fn string(l: &mut Line<'_>, context: u8, p: usize) -> usize {
+fn string(l: &mut Line<'_>, context: u32, p: usize) -> usize {
     let t = l.text;
     let Some(i) = t[p..].iter().position(|&b| b == b'"' || b == b'\\') else {
         return t.len();
@@ -171,7 +171,7 @@ fn comment_end(l: &mut Line<'_>, p: usize) -> usize {
 
 /// At the top level, or in an array, object or value region: from `p` to
 /// the first match, which it writes; the line's end if none.
-fn structure(l: &mut Line<'_>, context: u8, p: usize) -> usize {
+fn structure(l: &mut Line<'_>, context: u32, p: usize) -> usize {
     let t = l.text;
     let n = t.len();
     let mut q = p;
