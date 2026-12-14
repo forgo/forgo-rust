@@ -168,12 +168,38 @@ parts: H4a, the tokenizer (internal) and those tests; H4b, the public
 `textmate` backend (built-in languages from compiled grammars, grammars
 loaded at runtime, the `Highlighter` running them).
 
+### What H4b settled
+
+- **Grammars ship as minified JSON for now, not binary blobs.**
+  `scripts/grammars.py` writes VS Code's grammars to `grammars/` (4.9 MB
+  for all 83, committed, as decision 3 has it), and each is embedded with
+  `include_str!` behind its features. A language's grammar is read and
+  compiled on first use (a `OnceLock`), and its regexes are compiled as
+  the tokenizer first needs them, so a program pays only for the
+  languages it highlights. The binary form (the rule graph and compiled
+  regexes) waits for measurements: H9's cold-start benchmark says whether
+  it is worth its complexity, and the wasm package (H6) may want it for
+  size.
+- **Features:** `languages` (on by default) turns on every `lang-<id>`,
+  one per VS Code language id. Grammars without a language of their own
+  (embedded ones, injections) come with the languages that include them
+  or that they're injected into.
+- **Lookups:** `Language::find` (ids, aliases, extensions, and the names
+  VS Code's Markdown grammar knows code blocks by), `for_path` and
+  `for_first_line` (VS Code's guesses, checked on every colorize fixture).
+- **Runtime grammars:** `Grammars`, a registry of grammars by scope, with
+  or without the built-in ones; a `Language` made from it shares the
+  registry, so its grammar can include any grammar added to it.
+- **Line state:** `State` holds the TextMate rule stack. It compares and
+  hashes by the stack's rules and scopes, so an editor can stop
+  re-highlighting at the first line whose end state is unchanged.
+
 ## Front ends
 
 - **Rust crate** features:
   - `fast` (default);
   - `textmate`;
-  - one feature per language (`lang-rust`, ...) and a `langs-all`;
+  - one feature per language (`lang-rust`, ...) and `languages` for all (H4b);
   - `themes` (the built-in ones, default).
 
   The renderers are not features: code a program doesn't call is left out of its binary anyway. Features gate data that lookups by name would otherwise pull in (themes, languages).

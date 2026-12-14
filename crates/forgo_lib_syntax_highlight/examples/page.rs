@@ -3,39 +3,18 @@
 //!
 //! `cargo run --example page > page.html`, then open it.
 
-use forgo_lib_syntax_highlight::{CssOptions, Render, Scope, Theme, html};
+use forgo_lib_syntax_highlight::{CssOptions, Highlighter, Language, Theme, html};
+
+const CODE: &str = r#"fn main() {
+    // say hello
+    println!("hello, {}\n", 42);
+}
+"#;
 
 fn main() {
-    // Scopes as a Rust grammar gives them (the grammars come next).
-    let code: &[(&[&str], &str)] = &[
-        (&["storage.type.function.rust"], "fn"),
-        (&[], " "),
-        (&["entity.name.function.rust"], "main"),
-        (&["punctuation.brackets.round.rust"], "()"),
-        (&[], " {\n    "),
-        (&["comment.line.double-slash.rust"], "// say hello"),
-        (&[], "\n    "),
-        (&["support.macro.rust"], "println!"),
-        (&["punctuation.brackets.round.rust"], "("),
-        (&["string.quoted.double.rust"], "\"hello, {}\\n\""),
-        (&[], ", "),
-        (&["constant.numeric.decimal.rust"], "42"),
-        (&["punctuation.brackets.round.rust"], ")"),
-        (&[], ";\n}\n"),
-    ];
-    let mut w = html::Writer::new(&html::Options::scopes().with_lines(true));
-    w.push(Scope::new("source.rust"));
-    for (scopes, text) in code {
-        for s in *scopes {
-            w.push(Scope::new(s));
-        }
-        w.text(text);
-        for _ in *scopes {
-            w.pop();
-        }
-    }
-    w.pop();
-    let body = w.finish();
+    let rust = Language::find("rust").expect("the lang-rust feature");
+    let options = html::Options::scopes().with_lines(true);
+    let body = Highlighter::new(rust).to_html(CODE, &options);
 
     let light = Theme::github_light_default().css(&CssOptions::scopes());
     let dark = Theme::github_dark_default().css(&CssOptions::scopes());

@@ -1,28 +1,38 @@
-//! [`Language`] and [`State`]: what to highlight code as, and where a line
-//! leaves off.
+//! [`Language`], [`Grammars`] and [`State`]: what to highlight code as, the
+//! TextMate grammars it can be, and where a line leaves off.
 
+use crate::error::{Error, ErrorKind, Result};
 use crate::scope::Scope;
+use crate::textmate::{self, RawGrammar, Registry};
+use std::hash::{Hash, Hasher};
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 /// A language code can be highlighted as: its names, the files it is for,
 /// and its grammar.
 ///
-/// Plain text is the only language so far; the grammars come next.
+/// The built-in languages are VS Code's (each behind a `lang-*` feature,
+/// all on by default), found by name ([`Language::find`]) or by file
+/// ([`Language::for_path`]). Plain text is always there. Other TextMate
+/// grammars load at runtime through [`Grammars`].
 ///
 /// ```
 /// use forgo_lib_syntax_highlight::Language;
 ///
 /// let text = Language::find("Text").unwrap();
-/// assert_eq!(text.name(), "text");
+/// assert_eq!(text.name(), "plaintext");
 /// assert_eq!(text.scope().as_str(), "text.plain");
-/// assert_eq!(Language::for_path("notes.txt").map(|l| l.name()), Some("text"));
+/// assert_eq!(Language::for_path("notes.txt").map(|l| l.name()), Some("plaintext"));
 /// assert!(Language::find("cobol").is_none());
 /// ```
 pub struct Language {
-    name: &'static str,
-    aliases: &'static [&'static str],
-    extensions: &'static [&'static str],
-    scope: &'static str,
+    name: String,
+    aliases: Vec<String>,
+    extensions: Vec<String>,
+    filenames: Vec<String>,
+    patterns: Vec<String>,
+    first_line: Option<String>,
+    scope: String,
     pub(crate) grammar: Grammar,
 }
 
@@ -30,69 +40,154 @@ pub struct Language {
 pub(crate) enum Grammar {
     /// No scopes but the language's own.
     Plain,
+    /// A TextMate grammar (and the grammars it includes), compiled on first
+    /// use.
+    TextMate {
+        registry: Arc<Registry>,
+        compiled: OnceLock<Option<textmate::Grammar>>,
+    },
 }
 
-static PLAIN_TEXT: Language = Language {
-    name: "text",
-    aliases: &["plaintext", "plain", "txt"],
-    extensions: &["txt", "text"],
-    scope: "text.plain",
-    grammar: Grammar::Plain,
-};
-
-static ALL: [&Language; 1] = [&PLAIN_TEXT];
-
 impl Language {
-    /// Plain text: no scopes but `text.plain`.
-    pub fn plain_text() -> &'static Language {
-        &PLAIN_TEXT
+    fn plain() -> Language {
+        Language {
+            name: "plaintext".into(),
+            aliases: vec![
+                "text".into(),
+                "plain".into(),
+                "txt".into(),
+                "Plain Text".into(),
+            ],
+            extensions: vec![".txt".into()],
+            filenames: Vec::new(),
+            patterns: Vec::new(),
+            first_line: None,
+            scope: "text.plain".into(),
+            grammar: Grammar::Plain,
+        }
     }
 
-    /// The language with this name or alias, ignoring ASCII case (as a
-    /// Markdown code block names it: `rust`, `js`, `text`).
+    /// Plain text: no scopes but `text.plain`.
+    pub fn plain_text() -> &'static Language {
+        &builtin()[0]
+    }
+
+    /// The language with this name, ignoring ASCII case: its id (`rust`,
+    /// `shellscript`), an alias (`Rust`, `bash`, `sh`), a name VS Code's
+    /// Markdown grammar knows a code block by (`shell`, `golang`, `py3`),
+    /// or one of its extensions without the dot (`rs`). Plain text is
+    /// `plaintext`, `text` or `txt`.
+    ///
+    /// ```
+    /// use forgo_lib_syntax_highlight::Language;
+    ///
+    /// # #[cfg(feature = "languages")] {
+    /// assert_eq!(Language::find("Rust").map(|l| l.name()), Some("rust"));
+    /// assert_eq!(Language::find("shell").map(|l| l.name()), Some("shellscript"));
+    /// assert_eq!(Language::find("yml").map(|l| l.name()), Some("yaml"));
+    /// assert_eq!(Language::find("c++").map(|l| l.name()), Some("cpp"));
+    /// # }
+    /// assert_eq!(Language::find("txt").map(|l| l.name()), Some("plaintext"));
+    /// ```
     pub fn find(name: &str) -> Option<&'static Language> {
-        ALL.iter().copied().find(|l| {
-            l.name.eq_ignore_ascii_case(name)
-                || l.aliases.iter().any(|a| a.eq_ignore_ascii_case(name))
+        let all = builtin();
+        let name = name.trim();
+        all.iter()
+            .find(|l| l.name.eq_ignore_ascii_case(name))
+            .or_else(|| {
+                all.iter()
+                    .find(|l| l.aliases.iter().any(|a| a.eq_ignore_ascii_case(name)))
+            })
+            .or_else(|| {
+                let ext = format!(".{name}");
+                all.iter()
+                    .find(|l| l.extensions.iter().any(|e| e.eq_ignore_ascii_case(&ext)))
+            })
+    }
+
+    /// The language for a file, as VS Code picks it: by its whole name
+    /// (`Dockerfile`, `Makefile`), then a name pattern, then its longest
+    /// matching extension (`.d.ts` over `.ts`), ignoring case.
+    pub fn for_path(path: impl AsRef<Path>) -> Option<&'static Language> {
+        let name = path.as_ref().file_name()?.to_str()?;
+        let all = builtin();
+        let lower = name.to_lowercase();
+        if let Some(l) = all
+            .iter()
+            .find(|l| l.filenames.iter().any(|f| f.to_lowercase() == lower))
+        {
+            return Some(l);
+        }
+        if let Some(l) = all
+            .iter()
+            .find(|l| l.patterns.iter().any(|p| glob(p, name)))
+        {
+            return Some(l);
+        }
+        let mut best: Option<(&Language, usize)> = None;
+        for l in all {
+            for e in &l.extensions {
+                if lower.ends_with(&e.to_lowercase()) && best.is_none_or(|(_, n)| e.len() > n) {
+                    best = Some((l, e.len()));
+                }
+            }
+        }
+        best.map(|(l, _)| l)
+    }
+
+    /// The language a file's first line says it is (`#!/bin/bash`,
+    /// `<?xml`), as VS Code's languages recognize them.
+    pub fn for_first_line(line: &str) -> Option<&'static Language> {
+        let mut cache = crate::regex::Cache::default();
+        builtin().iter().find(|l| {
+            l.first_line.as_deref().is_some_and(|f| {
+                crate::regex::Regex::new(f)
+                    .ok()
+                    .and_then(|re| re.search(line, 0, &mut cache).ok().flatten())
+                    .is_some()
+            })
         })
     }
 
-    /// The language for a file, by its extension (ignoring ASCII case).
-    pub fn for_path(path: impl AsRef<Path>) -> Option<&'static Language> {
-        let ext = path.as_ref().extension()?.to_str()?;
-        ALL.iter()
-            .copied()
-            .find(|l| l.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
-    }
-
-    /// Every language this build has.
+    /// Every built-in language this build has (plain text first).
     pub fn all() -> impl Iterator<Item = &'static Language> {
-        ALL.iter().copied()
+        builtin().iter()
     }
 
-    /// The language's name.
-    pub fn name(&self) -> &'static str {
-        self.name
+    /// The language's name (VS Code's language id: `rust`, `javascript`,
+    /// `shellscript`).
+    pub fn name(&self) -> &str {
+        &self.name
     }
 
     /// Other names it is found by.
-    pub fn aliases(&self) -> &'static [&'static str] {
-        self.aliases
+    pub fn aliases(&self) -> &[String] {
+        &self.aliases
     }
 
-    /// The file extensions it is for, without dots.
-    pub fn extensions(&self) -> &'static [&'static str] {
-        self.extensions
+    /// The file extensions it is for, with their dots (`.rs`).
+    pub fn extensions(&self) -> &[String] {
+        &self.extensions
     }
 
     /// The scope of all its code: `source.rust`, `text.plain`.
     pub fn scope(&self) -> Scope {
-        Scope::new(self.scope)
+        Scope::new(&self.scope)
     }
 
     /// The state before the first line.
     pub fn start(&self) -> State {
         State::default()
+    }
+
+    /// The compiled TextMate grammar, if it has one (and it compiles).
+    pub(crate) fn textmate(&self) -> Option<&textmate::Grammar> {
+        match &self.grammar {
+            Grammar::Plain => None,
+            Grammar::TextMate { registry, compiled } => compiled
+                .get_or_init(|| registry.grammar(&self.scope))
+                .as_ref(),
+        }
     }
 }
 
@@ -100,7 +195,162 @@ impl std::fmt::Debug for Language {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Language")
             .field("name", &self.name)
+            .field("scope", &self.scope)
             .finish()
+    }
+}
+
+/// A glob with `*` and `?`, ignoring case.
+fn glob(pattern: &str, name: &str) -> bool {
+    let p: Vec<char> = pattern.to_lowercase().chars().collect();
+    let n: Vec<char> = name.to_lowercase().chars().collect();
+    fn go(p: &[char], n: &[char]) -> bool {
+        match p.first() {
+            None => n.is_empty(),
+            Some('*') => (0..=n.len()).any(|i| go(&p[1..], &n[i..])),
+            Some('?') => !n.is_empty() && go(&p[1..], &n[1..]),
+            Some(c) => n.first() == Some(c) && go(&p[1..], &n[1..]),
+        }
+    }
+    go(&p, &n)
+}
+
+/// The built-in grammars, read once.
+fn builtin_registry() -> &'static Arc<Registry> {
+    static REGISTRY: OnceLock<Arc<Registry>> = OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut r = Registry::default();
+        for g in textmate::builtin_grammars() {
+            // The built-in grammars are VS Code's, checked when generated.
+            if let Ok(raw) = RawGrammar::from_json(g.json) {
+                r.add(raw);
+            }
+            for target in g.inject_to {
+                r.inject(target, g.scope);
+            }
+        }
+        Arc::new(r)
+    })
+}
+
+/// The built-in languages: plain text, then VS Code's.
+fn builtin() -> &'static [Language] {
+    static LANGUAGES: OnceLock<Vec<Language>> = OnceLock::new();
+    LANGUAGES.get_or_init(|| {
+        let mut v = vec![Language::plain()];
+        let languages = textmate::builtin_languages();
+        if languages.is_empty() {
+            return v;
+        }
+        let registry = builtin_registry();
+        for l in languages {
+            let owned = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+            v.push(Language {
+                name: l.id.to_string(),
+                aliases: owned(l.aliases),
+                extensions: owned(l.extensions),
+                filenames: owned(l.filenames),
+                patterns: owned(l.patterns),
+                first_line: l.first_line.map(String::from),
+                scope: l.scope.to_string(),
+                grammar: Grammar::TextMate {
+                    registry: registry.clone(),
+                    compiled: OnceLock::new(),
+                },
+            });
+        }
+        v
+    })
+}
+
+/// TextMate grammars to highlight with: your own (any `.tmLanguage.json`
+/// or `.tmLanguage`), with the built-in ones or without.
+///
+/// Grammars include each other by scope name (an HTML grammar's `<style>`
+/// is CSS), so add all a grammar needs, then make a [`Language`] of it.
+///
+/// ```
+/// use forgo_lib_syntax_highlight::{Grammars, Highlighter, html};
+///
+/// let mut grammars = Grammars::new();
+/// let scope = grammars.add_json(r#"{
+///     "scopeName": "source.demo",
+///     "patterns": [{ "match": "\\b(if|else)\\b", "name": "keyword.control.demo" }]
+/// }"#)?;
+/// let demo = grammars.language(&scope).unwrap();
+/// let html = Highlighter::new(&demo).to_html("if x", &html::Options::scopes().with_pre(false));
+/// assert_eq!(
+///     html,
+///     "<span class=\"hl-source.demo\"><span class=\"hl-keyword.control.demo\">if</span> x</span>"
+/// );
+/// # Ok::<(), forgo_lib_syntax_highlight::Error>(())
+/// ```
+#[derive(Clone, Default)]
+pub struct Grammars {
+    registry: Registry,
+}
+
+impl Grammars {
+    /// No grammars yet.
+    pub fn new() -> Grammars {
+        Grammars::default()
+    }
+
+    /// The built-in grammars this build has, to add to.
+    pub fn builtin() -> Grammars {
+        Grammars {
+            registry: (**builtin_registry()).clone(),
+        }
+    }
+
+    /// Adds a grammar written as JSON (`.tmLanguage.json`, as VS Code's):
+    /// its scope name, by which it's found and included.
+    pub fn add_json(&mut self, json: &str) -> Result<String> {
+        let raw = RawGrammar::from_json(json).map_err(|e| Error::new(ErrorKind::Grammar, e.0))?;
+        Ok(self.add_raw(raw))
+    }
+
+    /// Adds a grammar written as a property list (`.tmLanguage`, as
+    /// TextMate's): its scope name.
+    pub fn add_plist(&mut self, xml: &str) -> Result<String> {
+        let raw = RawGrammar::from_plist(xml).map_err(|e| Error::new(ErrorKind::Grammar, e.0))?;
+        Ok(self.add_raw(raw))
+    }
+
+    fn add_raw(&mut self, raw: RawGrammar) -> String {
+        let scope = raw.scope_name.clone();
+        self.registry.add(raw);
+        scope
+    }
+
+    /// Injects the grammar `injector` into grammars of `target` (VS Code's
+    /// `injectTo`): its rules apply where its `injectionSelector` matches.
+    pub fn inject(&mut self, target: &str, injector: &str) {
+        self.registry.inject(target, injector);
+    }
+
+    /// A language of the grammar with this scope name, if added.
+    pub fn language(&self, scope: &str) -> Option<Language> {
+        let raw = self.registry.raw(scope)?;
+        Some(Language {
+            name: scope.to_string(),
+            aliases: Vec::new(),
+            extensions: raw.file_types.iter().map(|e| format!(".{e}")).collect(),
+            filenames: Vec::new(),
+            patterns: Vec::new(),
+            first_line: raw.first_line_match.clone(),
+            scope: scope.to_string(),
+            grammar: Grammar::TextMate {
+                registry: Arc::new(self.registry.clone()),
+                compiled: OnceLock::new(),
+            },
+        })
+    }
+}
+
+impl std::fmt::Debug for Grammars {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Grammars").finish_non_exhaustive()
     }
 }
 
@@ -110,11 +360,13 @@ impl std::fmt::Debug for Language {
 /// Keep one per line to highlight an edited line again without the lines
 /// before it, and stop at the first line whose state comes out unchanged:
 /// the lines after it are as they were.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default)]
 pub struct State {
     /// The scopes open at the end of the line, inside the language's own,
     /// the outermost first.
     pub(crate) scopes: Vec<Scope>,
+    /// A TextMate grammar's rule stack.
+    pub(crate) stack: Option<textmate::Stack>,
 }
 
 impl State {
@@ -122,5 +374,27 @@ impl State {
     /// the outermost first.
     pub fn scopes(&self) -> &[Scope] {
         &self.scopes
+    }
+}
+
+impl PartialEq for State {
+    fn eq(&self, other: &State) -> bool {
+        self.scopes == other.scopes
+            && match (&self.stack, &other.stack) {
+                (None, None) => true,
+                (Some(a), Some(b)) => textmate::stacks_equal(a, b),
+                _ => false,
+            }
+    }
+}
+
+impl Eq for State {}
+
+impl Hash for State {
+    fn hash<H: Hasher>(&self, h: &mut H) {
+        self.scopes.hash(h);
+        if let Some(s) = &self.stack {
+            textmate::hash_stack(s, h);
+        }
     }
 }

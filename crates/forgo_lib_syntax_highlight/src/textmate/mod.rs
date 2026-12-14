@@ -8,6 +8,8 @@
 //! - `tokenize.rs` tokenizes lines (`_tokenizeString`).
 //! - `matcher.rs` parses injection selectors.
 
+mod builtin;
+mod builtin_types;
 mod grammar;
 mod matcher;
 mod plist;
@@ -22,5 +24,9 @@ mod golden;
 pub(crate) use grammar::{Grammar, Registry};
 #[allow(unused_imports)]
 pub(crate) use raw::RawGrammar;
+#[cfg(test)]
+pub(crate) use tokenize::vscode_tokens;
 #[allow(unused_imports)]
-pub(crate) use tokenize::{Stack, Token, Tokenizer, scope_names, stacks_equal, vscode_tokens};
+pub(crate) use tokenize::{Stack, Token, Tokenizer, hash_stack, scope_names, stacks_equal};
+
+pub(crate) use builtin::{grammars as builtin_grammars, languages as builtin_languages};

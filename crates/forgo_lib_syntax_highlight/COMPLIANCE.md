@@ -13,6 +13,7 @@ scopes against a theme as vscode-textmate does.
 | Stylesheets for scope classes | every built-in theme, 4,000 random scope stacks each, through a CSS cascade that matches as browsers match | every colour, italic and bold as `Theme::style` has it; underlines and strikethroughs differ in about 1% of stacks, as CSS can't take a decoration off inside a scope |
 | Renderers | 3,000 random sequences of scopes and text, balanced or not, through every HTML mode (with and without lines) and every ANSI colour depth | the text comes out whole; HTML spans balance and nest; ANSI codes strip away, every line ends reset |
 | VS Code's colorize tests | the 109 fixtures of `extensions/vscode-colorize-tests` (VS Code 1.150.0), each tokenized with VS Code's grammars, its language guessed and its injections set up as VS Code's extensions contribute them | every token's text and scopes as VS Code records them, in all 109 |
+| The built-in languages | the same 109 fixtures, through the public API: `Language::for_path` and `for_first_line`, and `Highlighter` with the built-in grammars (minified, as the crate embeds them) | each fixture's language as VS Code guesses it, and every token's text and scopes as VS Code records them, in all 109 |
 | Colours, against VS Code | the same tokens with VS Code's 10 default themes (Dark+, Light+, Visual Studio, Dark and Light Modern, 2026, both high contrasts), each read with its kind as its extension gives it | all 196,910 colours as VS Code records them |
 | Regex engine against Oniguruma | every pattern of VS Code 1.150.0's 83 grammars (5,876 distinct; back references in `end` and `while` filled in), compiled by the real Oniguruma 6.9.8 (built from source as a test oracle) and by ours, then each searched over 14 lines of code from two positions | the same patterns compile, with the same groups; all 161,672 searches give the same captures |
 | Oniguruma's own tests | `test/test_utf8.c` at 6.9.8: 1,443 cases | 1,328 pass; the 115 others are listed in `tests/oniguruma_known_failures.txt`, each with why (below) |
@@ -155,3 +156,31 @@ the limit here stops.
 
 Grammars in the property list form (`.tmLanguage`, such as VS Code's
 regular expression grammar for JavaScript) are read too.
+
+## The built-in languages
+
+`scripts/grammars.py` makes them from VS Code 1.150.0's extensions
+(fetched and checked against `scripts/vscode.sha256`):
+
+- **Grammars:** every grammar an extension contributes, minified into
+  `grammars/<scope>.json` (property lists turned into JSON; the
+  `information_for_contributors`, `version` and `$schema` fields dropped,
+  nothing else changed), with the scopes it is injected into.
+- **Languages:** every language with a grammar, with the ids, aliases,
+  extensions, file names, file name patterns and first-line patterns its
+  extensions contribute. Each is a feature, `lang-<id>`, which also turns
+  on the grammars it needs that have no language of their own (those it
+  includes, and those injected into it).
+- **Lookups:** `Language::for_path` as VS Code guesses a language from a
+  file: its whole name, then a name pattern, then its longest extension,
+  ignoring case; `for_first_line` by the languages' first-line patterns.
+  `Language::find` takes ids, aliases, extensions, and the names VS Code's
+  Markdown grammar knows code blocks by (```` ```shell ````), each name
+  for the first language that has it.
+- **Licences:** each grammar's upstream project and licence, from VS
+  Code's `cgmanifest.json` files, with those projects' notices from its
+  `ThirdPartyNotices.txt`, in `grammars/NOTICES.md`. All are permissive:
+  MIT, BSD, Apache-2.0, and TextMate's bundle licence.
+
+VS Code's `source.c.platform` grammar, which no grammar includes, is left
+out.

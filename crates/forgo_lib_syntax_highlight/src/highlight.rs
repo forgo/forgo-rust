@@ -2,30 +2,38 @@
 
 use crate::ansi;
 use crate::html;
-use crate::language::{Grammar, Language, State};
+use crate::language::{Language, State};
 use crate::render::Render;
+use crate::scope::Scope;
+use crate::textmate::{Tokenizer, scope_names};
 
 /// Highlights code in one language, into any [`Render`]: HTML, ANSI, or
 /// your own. Keep one to highlight many pieces of code: it keeps its
 /// buffers.
 ///
 /// ```
-/// use forgo_lib_syntax_highlight::{Highlighter, Language, Theme, html};
+/// use forgo_lib_syntax_highlight::{Highlighter, Language, html};
 ///
-/// let mut h = Highlighter::new(Language::plain_text());
+/// let mut h = Highlighter::new(Language::find("python").unwrap());
 /// assert_eq!(
-///     h.to_html("a < b\n", &html::Options::scopes()),
-///     "<pre class=\"hl\"><code><span class=\"hl-text.plain\">a &lt; b\n</span></code></pre>"
+///     h.to_html("pass\n", &html::Options::scopes()),
+///     "<pre class=\"hl\"><code><span class=\"hl-source.python\">\
+///      <span class=\"hl-keyword.control.flow.python\">pass</span>\n</span></code></pre>"
 /// );
 /// ```
 pub struct Highlighter<'l> {
     language: &'l Language,
+    /// The TextMate grammar's tokenizer, made on first use.
+    tokenizer: Option<Tokenizer<'l>>,
 }
 
 impl<'l> Highlighter<'l> {
     /// A highlighter for `language`.
     pub fn new(language: &'l Language) -> Highlighter<'l> {
-        Highlighter { language }
+        Highlighter {
+            language,
+            tokenizer: None,
+        }
     }
 
     /// The language it highlights.
@@ -52,6 +60,35 @@ impl<'l> Highlighter<'l> {
     /// that left `state`, and updates `state` for the next line. Every
     /// scope it opens is closed again: the scopes the line starts inside
     /// (from `state`) open first, inside the language's scope.
+    ///
+    /// ```
+    /// use forgo_lib_syntax_highlight::{Highlighter, Language, State, html};
+    ///
+    /// let c = Language::find("c").unwrap();
+    /// let mut h = Highlighter::new(c);
+    /// // The state after each line, kept to highlight an edited line again.
+    /// let mut states: Vec<State> = vec![c.start()];
+    /// let mut lines = Vec::new();
+    /// for line in ["/* a\n", "b */ int x;\n"] {
+    ///     let mut state = states.last().unwrap().clone();
+    ///     let mut w = html::Writer::new(&html::Options::scopes().with_pre(false));
+    ///     h.render_line(&mut state, line, &mut w);
+    ///     lines.push(w.finish());
+    ///     states.push(state);
+    /// }
+    /// assert_eq!(
+    ///     lines[1],
+    ///     "<span class=\"hl-source.c\"><span class=\"hl-comment.block.c\">b \
+    ///      <span class=\"hl-punctuation.definition.comment.end.c\">*/</span></span> \
+    ///      <span class=\"hl-storage.type.built-in.primitive.c\">int</span> x\
+    ///      <span class=\"hl-punctuation.terminator.statement.c\">;</span>\n</span>"
+    /// );
+    /// // Edit the first line without ending its comment: the state after it
+    /// // is the same, so the second line stays as it is.
+    /// let mut state = states[0].clone();
+    /// h.render_line(&mut state, "/* b\n", &mut html::Writer::new(&html::Options::scopes()));
+    /// assert_eq!(state, states[1]);
+    /// ```
     pub fn render_line(&mut self, state: &mut State, line: &str, out: &mut impl Render) {
         out.push(self.language.scope());
         for &s in &state.scopes {
@@ -64,11 +101,39 @@ impl<'l> Highlighter<'l> {
         out.pop();
     }
 
-    /// One line, inside the scopes `state` has open.
-    fn line(&mut self, _state: &mut State, line: &str, out: &mut impl Render) {
-        match self.language.grammar {
-            Grammar::Plain => out.text(line),
+    /// One line, inside the scopes `state` has open; leaves open the
+    /// scopes the line ends inside, and records them in `state`.
+    fn line(&mut self, state: &mut State, line: &str, out: &mut impl Render) {
+        let Some(grammar) = self.language.textmate() else {
+            out.text(line);
+            return;
+        };
+        let tokenizer = self
+            .tokenizer
+            .get_or_insert_with(|| Tokenizer::new(grammar));
+        let (content, ending) = split_ending(line);
+        let (tokens, stack) = tokenizer.tokenize_line(content, state.stack.as_ref());
+        for t in &tokens {
+            // The text of the token; the one for the newline the tokenizer
+            // adds is the line's own ending.
+            let text = if t.start >= content.len() {
+                ending
+            } else {
+                &content[t.start..t.end.min(content.len())]
+            };
+            if text.is_empty() {
+                continue;
+            }
+            let scopes = scope_names(&t.scopes);
+            // The first is the grammar's own scope, open already.
+            reopen(&mut state.scopes, scopes.get(1..).unwrap_or(&[]), out);
+            out.text(text);
+            if t.end > content.len() && t.start < content.len() {
+                // A token over the last character and the newline.
+                out.text(ending);
+            }
         }
+        state.stack = Some(stack);
     }
 
     /// `code` as HTML.
@@ -83,5 +148,29 @@ impl<'l> Highlighter<'l> {
         let mut w = ansi::Writer::new(options);
         self.render(code, &mut w);
         w.finish()
+    }
+}
+
+/// A line and its ending (`\n`, `\r\n`, or none).
+fn split_ending(line: &str) -> (&str, &str) {
+    if let Some(c) = line.strip_suffix("\r\n") {
+        (c, &line[c.len()..])
+    } else if let Some(c) = line.strip_suffix('\n') {
+        (c, &line[c.len()..])
+    } else {
+        (line, "")
+    }
+}
+
+/// Closes and opens scopes so that `open` becomes `want`.
+fn reopen(open: &mut Vec<Scope>, want: &[Scope], out: &mut impl Render) {
+    let common = open.iter().zip(want).take_while(|(a, b)| a == b).count();
+    for _ in common..open.len() {
+        out.pop();
+    }
+    open.truncate(common);
+    for &s in &want[common..] {
+        out.push(s);
+        open.push(s);
     }
 }

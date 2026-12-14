@@ -209,6 +209,19 @@ pub(crate) fn stacks_equal(a: &Stack, b: &Stack) -> bool {
     scopes_equal(&a.content_scopes, &b.content_scopes)
 }
 
+/// Hashes what [`stacks_equal`] compares.
+pub(crate) fn hash_stack<H: std::hash::Hasher>(s: &Stack, h: &mut H) {
+    use std::hash::Hash;
+    let mut el = Some(s);
+    while let Some(e) = el {
+        (e.depth, e.rule, e.end_rule.as_deref()).hash(h);
+        el = e.parent.as_ref();
+    }
+    for scope in scope_names(&s.content_scopes) {
+        scope.hash(h);
+    }
+}
+
 /// A token: a range of the line (the newline added at its end included)
 /// and its scopes.
 #[derive(Debug, Clone)]
@@ -771,6 +784,7 @@ impl<'g> Tokenizer<'g> {
 
 /// The tokens as vscode-textmate's `getResult` returns them: without the
 /// one for the added newline alone, and at least one.
+#[cfg(test)]
 pub(crate) fn vscode_tokens(
     mut tokens: Vec<Token>,
     stack: &Stack,

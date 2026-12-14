@@ -1,9 +1,17 @@
 # Third-party notices
 
-Data from these projects is in this crate: the built-in themes, the
-Unicode tables of the regex engine, and the theme matching rules. Test
-data fetched at test time (VS Code's grammars, Oniguruma's tests, and
-Oniguruma itself, built as a test oracle) isn't committed.
+Data from these projects is in this crate: the built-in grammars and
+themes, the Unicode tables of the regex engine, and the rules of theme
+matching and tokenizing. Test data fetched at test time (VS Code's
+colorize tests and default themes, Oniguruma's tests, and Oniguruma
+itself, built as a test oracle) isn't committed.
+
+The built-in grammars (`grammars/`) are VS Code's (microsoft/vscode at
+commit `c1c08d4bc39acf595a956a93846b9cd257d466af`, release 1.150.0, under
+the MIT licence below, as for the Solarized themes). Many come to VS Code
+from other projects: [`grammars/NOTICES.md`](grammars/NOTICES.md) lists
+each grammar's upstream project and licence, and reproduces those
+projects' notices.
 
 The built-in themes (`src/theme/builtin.rs`) are generated from VS Code
 theme files, as collected by Shiki's tm-themes package
