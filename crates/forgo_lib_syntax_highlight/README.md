@@ -9,8 +9,8 @@ dependencies outside this repository, no `unsafe`.
   vscode-textmate, on a regex engine with Oniguruma's meaning), so every
   token and scope is the one VS Code gives. Find a language by name, file
   name or first line; any other TextMate grammar loads at runtime.
-- **Fast lexers of our own** for the most used languages (JSON so far,
-  more coming): plain Rust, no regex engine, giving every character the
+- **Fast lexers of our own** for the most used languages (JSON and Rust
+  so far, more coming): plain Rust, no regex engine, giving every character the
   scopes VS Code's grammar gives it. Tests hold each to that, against
   the grammar, on VS Code's fixtures and on random text.
 - **VS Code's colours, exactly.** Any VS Code colour theme loads, and each
@@ -38,7 +38,7 @@ Status: the TextMate backend is complete. On VS Code's own colorize
 tests it gives every token and scope VS Code gives, and with VS Code's
 default themes every colour (see [COMPLIANCE.md](COMPLIANCE.md)). Fast
 lexers for the common languages are coming one by one, each checked
-against it ([DESIGN.md](DESIGN.md)); JSON's is the first.
+against it ([DESIGN.md](DESIGN.md)); JSON's and Rust's are done.
 
 ## Quick start
 

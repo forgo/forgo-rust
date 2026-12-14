@@ -395,7 +395,7 @@ pub struct State {
     /// A TextMate grammar's rule stack.
     pub(crate) stack: Option<textmate::Stack>,
     /// A fast lexer's contexts.
-    pub(crate) contexts: Vec<u8>,
+    pub(crate) contexts: Vec<u32>,
 }
 
 impl State {

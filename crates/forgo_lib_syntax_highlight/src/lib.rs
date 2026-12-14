@@ -35,7 +35,7 @@
 //! |---|---|---|
 //! | `themes` | on | the built-in themes: GitHub Light and Dark (default and high contrast), One Dark Pro, Solarized Light and Dark |
 //! | `languages` | on | all of VS Code's built-in languages (72), each a `lang-*` feature below |
-//! | `fast` | on | fast lexers of our own for the languages that have one (JSON, JSON with comments, JSON Lines so far): VS Code's scopes, character for character, without a regex engine; without it, every language runs its TextMate grammar |
+//! | `fast` | on | fast lexers of our own for the languages that have one (JSON, JSON with comments, JSON Lines and Rust so far): VS Code's scopes, character for character, without a regex engine; without it, every language runs its TextMate grammar |
 //! | `lang-<id>` | with `languages` | one language, named by its VS Code id (`lang-rust`, `lang-javascript`, `lang-shellscript`), with the grammars it includes (HTML's CSS and JavaScript) |
 //!
 //! Code is tokenized exactly as VS Code tokenizes it (vscode-textmate's
@@ -56,10 +56,16 @@ pub mod ansi;
 mod error;
 mod escape;
 #[cfg(feature = "fast")]
-// Without a language that has a fast lexer, the framework goes unused.
+// The lexers share a toolkit: a build without all of them leaves some of it
+// unused (the build with every feature still checks it all).
 #[cfg_attr(
-    not(any(feature = "lang-json", feature = "lang-jsonc", feature = "lang-jsonl")),
-    allow(dead_code)
+    not(all(
+        feature = "lang-json",
+        feature = "lang-jsonc",
+        feature = "lang-jsonl",
+        feature = "lang-rust"
+    )),
+    allow(dead_code, unused_macros, unused_imports)
 )]
 mod fast;
 mod highlight;

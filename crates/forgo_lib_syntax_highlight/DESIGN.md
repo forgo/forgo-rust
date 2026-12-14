@@ -143,6 +143,23 @@ names).
   roughly 150–350 MB/s, against 1.5–3.5 MB/s for its TextMate grammar.
   HTML output then bounds the speed (30–100 MB/s), for H9 and H10.
 
+### What H2b settled
+
+Rust's grammar is regexes, not a few contexts: about a hundred rules, with
+look-arounds, `\b`, and backtracking that changes matches. The lexer
+keeps one function per rule, named after the grammar's repository entry
+and commented with its regex, and the contexts call them in the grammar's
+order at every position (most rules have no `\b` at their start, so they
+match inside words: `xmod a` holds a module). Each regex's backtracking
+is worked out by hand where it can change the match (`1.5a` is the float
+`1.`, as the grammar has it). The random tests and the repository's own
+Rust (354 files) find no difference.
+
+At about 50 MB/s of CPU time (quick measure, busy machine) it is some
+60 times the TextMate grammar's speed. JSON's lexer, with few rules, runs
+at several hundred. The rest is for H10: classifying a word once per
+position instead of once per rule.
+
 ## Backend 2: `textmate`
 
 Runs real `.tmLanguage.json` grammars (VS Code's built-in ones, and others with permissive licenses), as vscode-textmate does:

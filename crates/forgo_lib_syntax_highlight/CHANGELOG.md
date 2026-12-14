@@ -47,9 +47,9 @@ The first release (not yet published).
   Code's Markdown knows code blocks by, or extension; `for_path` (file
   names, patterns, extensions) and `for_first_line` as VS Code guesses;
   `all()`. Plain text is `plaintext` (`text`, `txt`).
-- Fast lexers (feature `fast`, on by default): JSON, JSON with comments
-  and JSON Lines, written in Rust without a regex engine, giving every
-  character the scopes VS Code's grammars give. `Language::find("json")`
+- Fast lexers (feature `fast`, on by default): JSON, JSON with comments,
+  JSON Lines and Rust, written in Rust without a regex engine, giving
+  every character the scopes VS Code's grammars give. `Language::find("json")`
   uses it; `Grammars::builtin().language("source.json")` gives the
   TextMate grammar instead.
 - `Grammars`: TextMate grammars loaded at runtime (JSON or property

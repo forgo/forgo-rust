@@ -14,7 +14,7 @@ scopes against a theme as vscode-textmate does.
 | Renderers | 3,000 random sequences of scopes and text, balanced or not, through every HTML mode (with and without lines) and every ANSI colour depth | the text comes out whole; HTML spans balance and nest; ANSI codes strip away, every line ends reset |
 | VS Code's colorize tests | the 109 fixtures of `extensions/vscode-colorize-tests` (VS Code 1.150.0), each tokenized with VS Code's grammars, its language guessed and its injections set up as VS Code's extensions contribute them | every token's text and scopes as VS Code records them, in all 109 |
 | The built-in languages | the same 109 fixtures, through the public API: `Language::for_path` and `for_first_line`, and `Highlighter` with the built-in grammars (minified, as the crate embeds them) | each fixture's language as VS Code guesses it, and every token's text and scopes as VS Code records them, in all 109 |
-| Fast lexers, against the TextMate backend | each fast lexer (JSON, JSONC, JSONL) and VS Code's grammar for its language, through the public `Highlighter`: VS Code's 109 colorize fixtures (whatever their language), JSONTestSuite's 318 files where `forgo_lib_json` has fetched them, 3,000 random texts of the languages' syntax and Unicode's edge characters, and text nested 100,000 deep | every character's scopes, the line breaks' included, the same; and the same again highlighted line by line from each line's `State` |
+| Fast lexers, against the TextMate backend | each fast lexer (JSON, JSONC, JSONL, Rust) and VS Code's grammar for its language, through the public `Highlighter`: VS Code's 109 colorize fixtures (whatever their language), this crate's own Rust sources, JSONTestSuite's 318 files where `forgo_lib_json` has fetched them, 3,000 random texts per lexer of its language's syntax and Unicode's edge characters, and text nested 100,000 deep | every character's scopes, the line breaks' included, the same; and the same again highlighted line by line from each line's `State` |
 | Colours, against VS Code | the same tokens with VS Code's 10 default themes (Dark+, Light+, Visual Studio, Dark and Light Modern, 2026, both high contrasts), each read with its kind as its extension gives it | all 196,910 colours as VS Code records them |
 | Regex engine against Oniguruma | every pattern of VS Code 1.150.0's 83 grammars (5,876 distinct; back references in `end` and `while` filled in), compiled by the real Oniguruma 6.9.8 (built from source as a test oracle) and by ours, then each searched over 14 lines of code from two positions | the same patterns compile, with the same groups; all 161,672 searches give the same captures |
 | Oniguruma's own tests | `test/test_utf8.c` at 6.9.8: 1,443 cases | 1,328 pass; the 115 others are listed in `tests/oniguruma_known_failures.txt`, each with why (below) |
@@ -167,7 +167,11 @@ order and the earliest match taken, `\w`, `\d` and `\s` with Unicode's
 meaning as Oniguruma's, and characters no rule matches given the scopes
 open around them. Each file names the grammar it follows and lists its
 rules. A grammar's quirks are kept: JSON's line comments are
-`comment.line.double-slash.js`, as VS Code's JSON grammar names them.
+`comment.line.double-slash.js`, as VS Code's JSON grammar names them;
+Rust's grammar finds a module in `xmod a` and the float `1.` in `1.5a`,
+and so does its lexer. Beyond the tests, the Rust lexer gives the
+grammar's scopes on every Rust file of this repository (354 files,
+4.1 MB) and on 50,000 random texts.
 
 ## The built-in languages
 
