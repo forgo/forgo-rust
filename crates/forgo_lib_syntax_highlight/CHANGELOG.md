@@ -47,6 +47,11 @@ The first release (not yet published).
   Code's Markdown knows code blocks by, or extension; `for_path` (file
   names, patterns, extensions) and `for_first_line` as VS Code guesses;
   `all()`. Plain text is `plaintext` (`text`, `txt`).
+- Fast lexers (feature `fast`, on by default): JSON, JSON with comments
+  and JSON Lines, written in Rust without a regex engine, giving every
+  character the scopes VS Code's grammars give. `Language::find("json")`
+  uses it; `Grammars::builtin().language("source.json")` gives the
+  TextMate grammar instead.
 - `Grammars`: TextMate grammars loaded at runtime (JSON or property
   lists), with the built-in ones to include or without; `inject` for
   VS Code's `injectTo`; `language(scope)` makes a `Language` of one.
@@ -63,5 +68,8 @@ The first release (not yet published).
   begin/end/while, captures, back references), on the regex engine. It
   gives every token and scope VS Code gives in all 109 of VS Code's
   colorize tests, and with VS Code's default themes every colour.
+- Text nested a hundred thousand deep highlights: the TextMate backend's
+  stacks no longer recurse when dropped or reset, and a token's scopes are
+  compared with the last token's only where they differ.
 - `Theme::read_as`: a theme file read with the kind its extension gives
   it, as VS Code reads it.

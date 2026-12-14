@@ -5,7 +5,8 @@ use crate::html;
 use crate::language::{Language, State};
 use crate::render::Render;
 use crate::scope::Scope;
-use crate::textmate::{Tokenizer, scope_names};
+use crate::textmate::{ScopeNode, Scopes, Tokenizer, scope_names};
+use std::sync::Arc;
 
 /// Highlights code in one language, into any [`Render`]: HTML, ANSI, or
 /// your own. Keep one to highlight many pieces of code: it keeps its
@@ -104,6 +105,19 @@ impl<'l> Highlighter<'l> {
     /// One line, inside the scopes `state` has open; leaves open the
     /// scopes the line ends inside, and records them in `state`.
     fn line(&mut self, state: &mut State, line: &str, out: &mut impl Render) {
+        #[cfg(feature = "fast")]
+        if let Some(lexer) = self.language.fast() {
+            let (content, ending) = split_ending(line);
+            crate::fast::line(
+                lexer,
+                &mut state.contexts,
+                &mut state.scopes,
+                content,
+                ending,
+                out,
+            );
+            return;
+        }
         let Some(grammar) = self.language.textmate() else {
             out.text(line);
             return;
@@ -113,6 +127,9 @@ impl<'l> Highlighter<'l> {
             .get_or_insert_with(|| Tokenizer::new(grammar));
         let (content, ending) = split_ending(line);
         let (tokens, stack) = tokenizer.tokenize_line(content, state.stack.as_ref());
+        // The scopes of the token before: tokens share their scopes'
+        // outer part, so each needs comparing only below it.
+        let mut before: Option<&Scopes> = None;
         for t in &tokens {
             // The text of the token; the one for the newline the tokenizer
             // adds is the line's own ending.
@@ -124,9 +141,15 @@ impl<'l> Highlighter<'l> {
             if text.is_empty() {
                 continue;
             }
-            let scopes = scope_names(&t.scopes);
-            // The first is the grammar's own scope, open already.
-            reopen(&mut state.scopes, scopes.get(1..).unwrap_or(&[]), out);
+            match before {
+                Some(b) if reopen_below(b, &t.scopes, &mut state.scopes, out) => {}
+                _ => {
+                    let scopes = scope_names(&t.scopes);
+                    // The first is the grammar's own scope, open already.
+                    reopen(&mut state.scopes, scopes.get(1..).unwrap_or(&[]), out);
+                }
+            }
+            before = Some(&t.scopes);
             out.text(text);
             if t.end > content.len() && t.start < content.len() {
                 // A token over the last character and the newline.
@@ -160,6 +183,59 @@ fn split_ending(line: &str) -> (&str, &str) {
     } else {
         (line, "")
     }
+}
+
+/// As [`reopen`], from the scopes `before` (whose names are the language's
+/// scope and then `open`) to `now`, walking the two lists only up to where
+/// they meet. False if they don't (so `open` is left as it is).
+fn reopen_below(
+    before: &Scopes,
+    now: &Scopes,
+    open: &mut Vec<Scope>,
+    out: &mut impl Render,
+) -> bool {
+    let depth = |n: Option<&Arc<ScopeNode>>| n.map_or(0, |n| n.depth);
+    let (mut a, mut b) = (now.as_ref(), before.as_ref());
+    // The scopes of `now` below where they meet, the innermost first.
+    let mut tail = Vec::new();
+    while depth(a) > depth(b) {
+        let n = a.unwrap();
+        tail.push(n.scope);
+        a = n.parent.as_ref();
+    }
+    while depth(b) > depth(a) {
+        b = b.unwrap().parent.as_ref();
+    }
+    loop {
+        match (a, b) {
+            (Some(x), Some(y)) if Arc::ptr_eq(x, y) => break,
+            (Some(x), Some(y)) => {
+                tail.push(x.scope);
+                a = x.parent.as_ref();
+                b = y.parent.as_ref();
+            }
+            _ => return false,
+        }
+    }
+    // `open` doesn't hold the language's own scope.
+    let Some(keep) = (depth(a) as usize).checked_sub(1) else {
+        return false;
+    };
+    tail.reverse();
+    let same = open[keep..]
+        .iter()
+        .zip(&tail)
+        .take_while(|(x, y)| x == y)
+        .count();
+    for _ in keep + same..open.len() {
+        out.pop();
+    }
+    open.truncate(keep + same);
+    for &s in &tail[same..] {
+        out.push(s);
+        open.push(s);
+    }
+    true
 }
 
 /// Closes and opens scopes so that `open` becomes `want`.

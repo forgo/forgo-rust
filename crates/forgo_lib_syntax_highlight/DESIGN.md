@@ -116,6 +116,33 @@ lexer! {
   - they are compared at the level a theme can see: the style each character gets under a reference theme, so harmless differences in nesting don't fail;
   - every difference is either fixed or listed, as with the Markdown spec's known failures.
 
+### What H2a settled
+
+H2 comes in parts, one or a few languages each; H2a is the framework and
+JSON (with JSONC and JSON Lines, whose grammars are JSON's under other
+names).
+
+- **Lexers are plain Rust, not a DSL.** The grammars give scopes by
+  context (a function's name after `fn`, a key before `:`), which takes
+  code more than token rules, and plain code over the line's bytes is the
+  fastest there is. Each lexer (`src/fast/<language>.rs`) is a small
+  state machine over a shared `Line`, which writes scopes straight to
+  the renderer and keeps the line's `State` (the lexer's contexts and the
+  scopes open). There are no regexes and no tables to load.
+- **Exactly the grammar's scopes, not only its colours.** A lexer follows
+  its grammar rule for rule (the earliest match, the rules' order,
+  Unicode's `\w`, `\d` and `\s`, the line break's scopes), and the
+  tests compare every character's scopes with the TextMate backend: on
+  VS Code's fixtures, on random text, line by line. Comparing scopes, not
+  styles, means every theme agrees, and the HTML is the same.
+- **Choosing a backend:** with `fast` on, a built-in language that has a
+  fast lexer uses it; `Grammars::builtin().language(scope)` gives the
+  TextMate grammar. TextMate grammars that embed the language (JSON in a
+  Markdown code block) embed its TextMate grammar.
+- **Speed**, measured quickly on a busy machine: JSON tokenizes at
+  roughly 150–350 MB/s, against 1.5–3.5 MB/s for its TextMate grammar.
+  HTML output then bounds the speed (30–100 MB/s), for H9 and H10.
+
 ## Backend 2: `textmate`
 
 Runs real `.tmLanguage.json` grammars (VS Code's built-in ones, and others with permissive licenses), as vscode-textmate does:

@@ -143,7 +143,7 @@ fn back(text: &[u8], pos: usize) -> Option<usize> {
     Some(p)
 }
 
-fn is_word(c: u32, ascii: bool) -> bool {
+pub(super) fn is_word(c: u32, ascii: bool) -> bool {
     if ascii || c < 128 {
         return c < 128 && (c as u8).is_ascii_alphanumeric() || c == '_' as u32;
     }

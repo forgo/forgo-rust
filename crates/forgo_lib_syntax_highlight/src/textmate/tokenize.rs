@@ -19,6 +19,28 @@ pub(crate) struct ScopeNode {
     pub(crate) depth: u32,
 }
 
+// A list or stack may be as deep as the text nests (a hundred thousand
+// `[` in a row): dropping one must not recurse down it.
+impl Drop for ScopeNode {
+    fn drop(&mut self) {
+        let mut next = self.parent.take();
+        while let Some(node) = next.and_then(Arc::into_inner) {
+            let mut node = node;
+            next = node.parent.take();
+        }
+    }
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        let mut next = self.parent.take();
+        while let Some(frame) = next.and_then(Arc::into_inner) {
+            let mut frame = frame;
+            next = frame.parent.take();
+        }
+    }
+}
+
 /// `pushAttributed`: the scopes of `path` (space separated) pushed on.
 pub(crate) fn push_scopes(list: &Scopes, path: Option<&str>) -> Scopes {
     let Some(path) = path else {
@@ -161,27 +183,33 @@ fn same_rule(a: &Stack, b: &Stack) -> bool {
 
 /// The stack with every frame's positions reset (`reset()`: a new line).
 pub(crate) fn reset(s: &Stack) -> Stack {
-    let mut needs = false;
+    // The frames, the innermost first; those outside the outermost one
+    // with a position set are kept as they are, the others made again.
+    let mut frames = Vec::new();
     let mut el = Some(s);
     while let Some(e) = el {
-        needs |= e.enter_pos != -1 || e.anchor_pos != -1;
+        frames.push(e);
         el = e.parent.as_ref();
     }
-    if !needs {
-        return s.clone();
+    let mut i = frames.len();
+    while i > 0 && frames[i - 1].enter_pos == -1 && frames[i - 1].anchor_pos == -1 {
+        i -= 1;
     }
-    let parent = s.parent.as_ref().map(reset);
-    Arc::new(Frame {
-        parent,
-        rule: s.rule,
-        enter_pos: -1,
-        anchor_pos: -1,
-        begin_captured_eol: s.begin_captured_eol,
-        end_rule: s.end_rule.clone(),
-        name_scopes: s.name_scopes.clone(),
-        content_scopes: s.content_scopes.clone(),
-        depth: s.depth,
-    })
+    let mut out = frames.get(i).map(|f| Arc::clone(f));
+    for f in frames[..i].iter().rev() {
+        out = Some(Arc::new(Frame {
+            parent: out,
+            rule: f.rule,
+            enter_pos: -1,
+            anchor_pos: -1,
+            begin_captured_eol: f.begin_captured_eol,
+            end_rule: f.end_rule.clone(),
+            name_scopes: f.name_scopes.clone(),
+            content_scopes: f.content_scopes.clone(),
+            depth: f.depth,
+        }));
+    }
+    out.unwrap_or_else(|| s.clone())
 }
 
 /// Whether two stacks are equal as vscode-textmate's `equals` has it.

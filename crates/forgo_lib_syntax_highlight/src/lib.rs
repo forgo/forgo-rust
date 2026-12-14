@@ -35,6 +35,7 @@
 //! |---|---|---|
 //! | `themes` | on | the built-in themes: GitHub Light and Dark (default and high contrast), One Dark Pro, Solarized Light and Dark |
 //! | `languages` | on | all of VS Code's built-in languages (72), each a `lang-*` feature below |
+//! | `fast` | on | fast lexers of our own for the languages that have one (JSON, JSON with comments, JSON Lines so far): VS Code's scopes, character for character, without a regex engine; without it, every language runs its TextMate grammar |
 //! | `lang-<id>` | with `languages` | one language, named by its VS Code id (`lang-rust`, `lang-javascript`, `lang-shellscript`), with the grammars it includes (HTML's CSS and JavaScript) |
 //!
 //! Code is tokenized exactly as VS Code tokenizes it (vscode-textmate's
@@ -54,6 +55,13 @@ pub struct ReadmeDoctests;
 pub mod ansi;
 mod error;
 mod escape;
+#[cfg(feature = "fast")]
+// Without a language that has a fast lexer, the framework goes unused.
+#[cfg_attr(
+    not(any(feature = "lang-json", feature = "lang-jsonc", feature = "lang-jsonl")),
+    allow(dead_code)
+)]
+mod fast;
 mod highlight;
 pub mod html;
 mod language;
