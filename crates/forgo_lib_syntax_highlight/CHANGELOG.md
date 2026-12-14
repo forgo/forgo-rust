@@ -41,3 +41,9 @@ The first release (not yet published).
   line. Plain text is the only language so far.
 - `Color` (`from_hex`, alpha, `over`, `luminance`), `FontStyle`,
   `Style`, and `Error` for loading themes.
+- A regex engine for TextMate grammars (internal, for the coming
+  `textmate` backend): Oniguruma 6.9.8's syntax and meaning, as VS Code
+  runs it, on a backtracking VM with its own stack and a backtracking
+  limit; Unicode 14.0 properties and full case folding. It agrees with the
+  real Oniguruma on every pattern of VS Code's grammars, and passes
+  Oniguruma's own tests but for features no grammar uses.

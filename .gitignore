@@ -66,3 +66,11 @@ crates/forgo_lib_markdown/tests/gfm-spec-data/
 # The built-in themes' JSON at a pinned commit (fetched, not committed; MIT)
 # To set up: crates/forgo_lib_syntax_highlight/scripts/fetch-themes.sh
 crates/forgo_lib_syntax_highlight/theme-data/
+
+# VS Code's grammars and Oniguruma's tests at pinned commits (fetched, not
+# committed; MIT and BSD-2-Clause). To set up:
+# crates/forgo_lib_syntax_highlight/scripts/fetch-grammars.sh
+# crates/forgo_lib_syntax_highlight/scripts/fetch-oniguruma-tests.sh
+# (scripts/build-oniguruma.sh builds Oniguruma into target/.)
+crates/forgo_lib_syntax_highlight/grammar-data/
+crates/forgo_lib_syntax_highlight/tests/oniguruma-data/

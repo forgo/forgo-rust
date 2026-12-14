@@ -1,0 +1,119 @@
+# Cases of Oniguruma's test_utf8.c (v6.9.8, the version vscode-oniguruma
+# bundles) that fail here, by line, and why. None is a construct VS Code's
+# grammars use. src/regex/tests.rs fails if one of these passes (remove it)
+# or if any case not listed fails.
+319 case folding to several characters in a bracket expression ([ß] matching ss): not supported
+320 case folding to several characters in a bracket expression ([ß] matching ss): not supported
+673 a conditional inside a look-behind's alternatives: Oniguruma's result differs
+721 empty-loop check with captures (empty to empty): Oniguruma's finer rule
+730 back references with a recursion level (\k<n+level>): not supported
+731 back references with a recursion level (\k<n+level>): not supported
+732 back references with a recursion level (\k<n+level>): not supported
+829 nested absent operators: Oniguruma notes its own result as strange
+843 absent expressions and range cutters ((?~|...)): not supported
+844 absent expressions and range cutters ((?~|...)): not supported
+845 absent expressions and range cutters ((?~|...)): not supported
+846 absent expressions and range cutters ((?~|...)): not supported
+847 absent expressions and range cutters ((?~|...)): not supported
+848 absent expressions and range cutters ((?~|...)): not supported
+849 absent expressions and range cutters ((?~|...)): not supported
+850 absent expressions and range cutters ((?~|...)): not supported
+851 absent expressions and range cutters ((?~|...)): not supported
+852 absent expressions and range cutters ((?~|...)): not supported
+853 absent expressions and range cutters ((?~|...)): not supported
+854 absent expressions and range cutters ((?~|...)): not supported
+855 absent expressions and range cutters ((?~|...)): not supported
+856 absent expressions and range cutters ((?~|...)): not supported
+857 absent expressions and range cutters ((?~|...)): not supported
+858 absent expressions and range cutters ((?~|...)): not supported
+859 absent expressions and range cutters ((?~|...)): not supported
+860 absent expressions and range cutters ((?~|...)): not supported
+861 absent expressions and range cutters ((?~|...)): not supported
+862 absent expressions and range cutters ((?~|...)): not supported
+863 absent expressions and range cutters ((?~|...)): not supported
+866 absent expressions and range cutters ((?~|...)): not supported
+867 absent expressions and range cutters ((?~|...)): not supported
+868 absent expressions and range cutters ((?~|...)): not supported
+869 absent expressions and range cutters ((?~|...)): not supported
+870 absent expressions and range cutters ((?~|...)): not supported
+871 absent expressions and range cutters ((?~|...)): not supported
+872 absent expressions and range cutters ((?~|...)): not supported
+873 absent expressions and range cutters ((?~|...)): not supported
+874 absent expressions and range cutters ((?~|...)): not supported
+875 absent expressions and range cutters ((?~|...)): not supported
+876 absent expressions and range cutters ((?~|...)): not supported
+877 absent expressions and range cutters ((?~|...)): not supported
+1243 text segment boundaries (\y, \Y, (?y{..})): not supported
+1244 text segment boundaries (\y, \Y, (?y{..})): not supported
+1247 text segment boundaries (\y, \Y, (?y{..})): not supported
+1248 text segment boundaries (\y, \Y, (?y{..})): not supported
+1249 text segment boundaries (\y, \Y, (?y{..})): not supported
+1251 text segment boundaries (\y, \Y, (?y{..})): not supported
+1253 text segment boundaries (\y, \Y, (?y{..})): not supported
+1254 text segment boundaries (\y, \Y, (?y{..})): not supported
+1256 text segment boundaries (\y, \Y, (?y{..})): not supported
+1257 text segment boundaries (\y, \Y, (?y{..})): not supported
+1259 text segment boundaries (\y, \Y, (?y{..})): not supported
+1260 text segment boundaries (\y, \Y, (?y{..})): not supported
+1262 text segment boundaries (\y, \Y, (?y{..})): not supported
+1263 text segment boundaries (\y, \Y, (?y{..})): not supported
+1266 text segment boundaries (\y, \Y, (?y{..})): not supported
+1267 text segment boundaries (\y, \Y, (?y{..})): not supported
+1268 text segment boundaries (\y, \Y, (?y{..})): not supported
+1271 extended grapheme clusters (\X): not supported
+1272 extended grapheme clusters (\X): not supported
+1274 extended grapheme clusters (\X): not supported
+1275 extended grapheme clusters (\X): not supported
+1277 extended grapheme clusters (\X): not supported
+1278 extended grapheme clusters (\X): not supported
+1280 extended grapheme clusters (\X): not supported
+1281 extended grapheme clusters (\X): not supported
+1283 extended grapheme clusters (\X): not supported
+1284 extended grapheme clusters (\X): not supported
+1286 extended grapheme clusters (\X): not supported
+1287 extended grapheme clusters (\X): not supported
+1289 extended grapheme clusters (\X): not supported
+1292 extended grapheme clusters (\X): not supported
+1295 text segment boundaries (\y, \Y, (?y{..})): not supported
+1296 text segment boundaries (\y, \Y, (?y{..})): not supported
+1297 text segment boundaries (\y, \Y, (?y{..})): not supported
+1298 text segment boundaries (\y, \Y, (?y{..})): not supported
+1299 text segment boundaries (\y, \Y, (?y{..})): not supported
+1300 text segment boundaries (\y, \Y, (?y{..})): not supported
+1301 text segment boundaries (\y, \Y, (?y{..})): not supported
+1302 text segment boundaries (\y, \Y, (?y{..})): not supported
+1303 text segment boundaries (\y, \Y, (?y{..})): not supported
+1304 text segment boundaries (\y, \Y, (?y{..})): not supported
+1305 text segment boundaries (\y, \Y, (?y{..})): not supported
+1306 text segment boundaries (\y, \Y, (?y{..})): not supported
+1307 text segment boundaries (\y, \Y, (?y{..})): not supported
+1308 text segment boundaries (\y, \Y, (?y{..})): not supported
+1309 text segment boundaries (\y, \Y, (?y{..})): not supported
+1310 text segment boundaries (\y, \Y, (?y{..})): not supported
+1311 text segment boundaries (\y, \Y, (?y{..})): not supported
+1312 text segment boundaries (\y, \Y, (?y{..})): not supported
+1313 text segment boundaries (\y, \Y, (?y{..})): not supported
+1314 text segment boundaries (\y, \Y, (?y{..})): not supported
+1315 text segment boundaries (\y, \Y, (?y{..})): not supported
+1316 text segment boundaries (\y, \Y, (?y{..})): not supported
+1317 text segment boundaries (\y, \Y, (?y{..})): not supported
+1330 callouts: not supported
+1331 callouts: not supported
+1332 callouts: not supported
+1335 callouts: not supported
+1336 callouts: not supported
+1392 extended grapheme clusters (\X): not supported
+1538 case folding to several characters in a bracket expression ([ß] matching ss): not supported
+1576 ranges with code point sequences (\x{...} with spaces) in a bracket expression: not supported
+1579 ranges with code point sequences (\x{...} with spaces) in a bracket expression: not supported
+1583 ranges with code point sequences (\x{...} with spaces) in a bracket expression: not supported
+1584 ranges with code point sequences (\x{...} with spaces) in a bracket expression: not supported
+1585 ranges with code point sequences (\x{...} with spaces) in a bracket expression: not supported
+1586 ranges with code point sequences (\x{...} with spaces) in a bracket expression: not supported
+1594 ranges with code point sequences (\x{...} with spaces) in a bracket expression: not supported
+1595 ranges with code point sequences (\x{...} with spaces) in a bracket expression: not supported
+1596 ranges with code point sequences (\x{...} with spaces) in a bracket expression: not supported
+1621 whole-pattern options: 6.9.8's rule for what may follow them
+1622 whole-pattern options: 6.9.8's rule for what may follow them
+1625 find-longest matching ((?L)): not supported
+1633 exponential backtracking: Oniguruma's match cache avoids it; here the limit stops it

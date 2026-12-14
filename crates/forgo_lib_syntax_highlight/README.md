@@ -25,10 +25,12 @@ dependencies outside this repository, no `unsafe`.
 - **Bring your own scopes.** The writers take scopes and text from
   anything (another parser, a language server), through one small trait.
 
-Status: themes, HTML and ANSI output are complete. Grammars come next:
-fast lexers of our own for the common languages, then VS Code's grammars
-run by our own regex engine ([DESIGN.md](DESIGN.md)). Until then the only
-language is plain text.
+Status: themes, HTML and ANSI output are complete, and so is the regex
+engine VS Code's grammars need (Oniguruma's syntax and meaning, checked
+against the real Oniguruma on every pattern of those grammars). The
+grammars come next: VS Code's run by that engine, then fast lexers of our
+own for the common languages ([DESIGN.md](DESIGN.md)). Until then the
+only language is plain text.
 
 ## Quick start
 

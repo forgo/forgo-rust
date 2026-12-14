@@ -54,6 +54,8 @@ mod highlight;
 pub mod html;
 mod language;
 mod paint;
+#[allow(dead_code)]
+mod regex;
 mod render;
 mod scope;
 mod style;

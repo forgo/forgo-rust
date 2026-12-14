@@ -1,0 +1,764 @@
+//! [`Node`]s into a [`Prog`] for the backtracking VM.
+
+use super::ast::{Assert, Cond, INFINITE, Node};
+use super::charset::CharSet;
+use super::parse::Parsed;
+use super::{Error, ErrorKind};
+
+#[derive(Clone, Debug)]
+pub(crate) enum Inst {
+    Match,
+    /// These bytes, exactly.
+    Bytes(Box<[u8]>),
+    /// These characters, each compared folded.
+    Fold(Box<[char]>),
+    /// One character in a set.
+    Set(u32),
+    AnyButNewline,
+    Any,
+    Assert(Assert),
+    /// Try `.0`; on failure, `.1`.
+    Split(u32, u32),
+    Jmp(u32),
+    /// The position, into a capture slot.
+    Save(u32),
+    Keep,
+    /// Start of an iteration that may match empty: remember the position.
+    EmptyStart(u32),
+    /// End of it: if nothing was matched, leave the loop (`.1`).
+    EmptyEnd(u32, u32),
+    /// A counted loop: counter `.0` to zero.
+    CountInit(u32),
+    /// Decide whether to run the body (at `body`) again or leave (`exit`).
+    CountLoop {
+        counter: u32,
+        min: u32,
+        max: u32,
+        greedy: bool,
+        body: u32,
+        exit: u32,
+    },
+    CountInc(u32),
+    AtomicStart,
+    AtomicEnd,
+    /// Look-ahead or look-behind; the body follows, ends with `LookEnd`,
+    /// and execution goes on at `next`.
+    LookStart {
+        behind: bool,
+        negative: bool,
+        min: u32,
+        max: u32,
+        next: u32,
+    },
+    LookEnd,
+    Backref {
+        groups: Box<[u32]>,
+        fold: bool,
+    },
+    Call(u32),
+    Ret,
+    /// Go on if a group has matched, else jump.
+    IfGroup {
+        groups: Box<[u32]>,
+        no: u32,
+    },
+    /// The start of a group that recursion can re-enter: its starts are
+    /// stacked, so each end pairs with its own start (Oniguruma's
+    /// `MEM_START_PUSH` and `MEM_END_REC`).
+    OpenRec(u32),
+    CloseRec(u32),
+}
+
+pub(crate) struct Prog {
+    pub(crate) insts: Vec<Inst>,
+    pub(crate) sets: Vec<CharSet>,
+    /// Capture slots: two per group, group 0 included.
+    pub(crate) slots: usize,
+    pub(crate) counters: usize,
+    pub(crate) empties: usize,
+    /// Where matching starts.
+    pub(crate) start: u32,
+    /// The bytes a match can start with, if limited (no empty match).
+    pub(crate) first: Option<Box<[bool; 256]>>,
+    /// Matches can only start where the search starts (`\G`), or at the
+    /// text's start (`\A`).
+    pub(crate) anchor: Anchor,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Anchor {
+    None,
+    SearchStart,
+    TextStart,
+}
+
+/// Programs no bigger than this.
+const MAX_INSTS: usize = 1 << 22;
+/// Counted repeats are written out when the copies stay this small.
+const EXPAND_LIMIT: usize = 512;
+
+pub(crate) fn compile(parsed: &Parsed) -> Result<Prog, Error> {
+    let mut c = Compiler {
+        insts: Vec::new(),
+        sets: Vec::new(),
+        counters: 0,
+        empties: 0,
+        groups: &parsed.groups,
+        called: vec![false; parsed.groups.len()],
+        subs: vec![None; parsed.groups.len()],
+        patches: Vec::new(),
+    };
+    mark_called(&parsed.node, &mut c.called);
+    for g in parsed.groups.iter().flatten() {
+        mark_called(g, &mut c.called);
+    }
+    // Recursion that can go round without matching anything never ends.
+    for (g, called) in c.called.iter().enumerate() {
+        if *called
+            && let Some(Some(node)) = parsed.groups.get(g)
+            && calls_before_consuming(node, g, parsed, &mut vec![false; parsed.groups.len()])
+        {
+            return Err(Error {
+                kind: ErrorKind::NeverEndingRecursion,
+                offset: 0,
+            });
+        }
+    }
+    let start = c.insts.len() as u32;
+    if c.called[0] {
+        // The whole pattern can be called: it's a subroutine too.
+        c.emit(Inst::Call(0));
+        let call = c.insts.len() - 1;
+        c.patches.push((call, 0));
+        c.emit(Inst::Match);
+    } else {
+        c.node(&parsed.node)?;
+        c.emit(Inst::Match);
+    }
+    // Subroutines for called groups (each compiled once; calls inside
+    // them add more).
+    let mut done = vec![false; parsed.groups.len()];
+    loop {
+        let todo: Vec<usize> = (0..parsed.groups.len())
+            .filter(|&g| c.called[g] && !done[g])
+            .collect();
+        if todo.is_empty() {
+            break;
+        }
+        for g in todo {
+            done[g] = true;
+            let at = c.insts.len() as u32;
+            c.subs[g] = Some(at);
+            let Some(Some(node)) = parsed.groups.get(g) else {
+                return Err(Error {
+                    kind: ErrorKind::UndefinedGroup,
+                    offset: 0,
+                });
+            };
+            if g == 0 {
+                c.node(node)?;
+            } else {
+                c.emit(Inst::OpenRec(g as u32));
+                c.node(node)?;
+                c.emit(Inst::CloseRec(g as u32));
+            }
+            c.emit(Inst::Ret);
+        }
+    }
+    for &(at, g) in &c.patches {
+        let target = c.subs[g].ok_or(Error {
+            kind: ErrorKind::UndefinedGroup,
+            offset: 0,
+        })?;
+        c.insts[at] = Inst::Call(target);
+    }
+    if c.insts.len() > MAX_INSTS {
+        return Err(Error {
+            kind: ErrorKind::TooBig,
+            offset: 0,
+        });
+    }
+    let anchor = anchor_of(&parsed.node);
+    let first = first_bytes(&parsed.node);
+    Ok(Prog {
+        insts: c.insts,
+        sets: c.sets,
+        slots: 2 * parsed.groups.len(),
+        counters: c.counters,
+        empties: c.empties,
+        start,
+        first,
+        anchor,
+    })
+}
+
+struct Compiler<'a> {
+    insts: Vec<Inst>,
+    sets: Vec<CharSet>,
+    counters: usize,
+    empties: usize,
+    groups: &'a [Option<Node>],
+    /// Groups called with `\g`: compiled as subroutines, and called where
+    /// they stand too.
+    called: Vec<bool>,
+    subs: Vec<Option<u32>>,
+    /// Calls to patch with their subroutine's address: (instruction,
+    /// group).
+    patches: Vec<(usize, usize)>,
+}
+
+impl Compiler<'_> {
+    fn emit(&mut self, inst: Inst) -> u32 {
+        self.insts.push(inst);
+        self.insts.len() as u32 - 1
+    }
+
+    fn pc(&self) -> u32 {
+        self.insts.len() as u32
+    }
+
+    fn check_size(&self) -> Result<(), Error> {
+        if self.insts.len() > MAX_INSTS {
+            return Err(Error {
+                kind: ErrorKind::TooBig,
+                offset: 0,
+            });
+        }
+        Ok(())
+    }
+
+    fn node(&mut self, node: &Node) -> Result<(), Error> {
+        self.check_size()?;
+        match node {
+            Node::Empty => {}
+            Node::Literal(chars) => {
+                let s: String = chars.iter().collect();
+                self.emit(Inst::Bytes(s.into_bytes().into_boxed_slice()));
+            }
+            Node::LiteralFold(chars) => {
+                self.emit(Inst::Fold(chars.clone().into_boxed_slice()));
+            }
+            Node::Set(set) => {
+                if set.is_full() {
+                    self.emit(Inst::Any);
+                } else {
+                    let i = self.sets.len() as u32;
+                    self.sets.push((**set).clone());
+                    self.emit(Inst::Set(i));
+                }
+            }
+            Node::AnyButNewline => {
+                self.emit(Inst::AnyButNewline);
+            }
+            Node::Any => {
+                self.emit(Inst::Any);
+            }
+            Node::Assert(a) => {
+                self.emit(Inst::Assert(*a));
+            }
+            Node::Keep => {
+                self.emit(Inst::Keep);
+            }
+            Node::Concat(v) => {
+                for n in v {
+                    self.node(n)?;
+                }
+            }
+            Node::Alt(v) => {
+                // Split(a, next) a Jmp(end) Split(b, next) b Jmp(end) ... z
+                let mut jumps = Vec::new();
+                for (i, n) in v.iter().enumerate() {
+                    if i + 1 < v.len() {
+                        let split = self.emit(Inst::Split(0, 0));
+                        self.node(n)?;
+                        jumps.push(self.emit(Inst::Jmp(0)));
+                        let next = self.pc();
+                        self.insts[split as usize] = Inst::Split(split + 1, next);
+                    } else {
+                        self.node(n)?;
+                    }
+                }
+                let end = self.pc();
+                for j in jumps {
+                    self.insts[j as usize] = Inst::Jmp(end);
+                }
+            }
+            Node::Group(g, n) => {
+                if self.called[*g] {
+                    let at = self.emit(Inst::Call(0)) as usize;
+                    self.patches.push((at, *g));
+                } else if has_call(n) {
+                    self.emit(Inst::OpenRec(*g as u32));
+                    self.node(n)?;
+                    self.emit(Inst::CloseRec(*g as u32));
+                } else {
+                    self.emit(Inst::Save(2 * *g as u32));
+                    self.node(n)?;
+                    self.emit(Inst::Save(2 * *g as u32 + 1));
+                }
+            }
+            Node::Repeat {
+                node,
+                min,
+                max,
+                greedy,
+            } => self.repeat(node, *min, *max, *greedy)?,
+            Node::Atomic(n) => {
+                self.emit(Inst::AtomicStart);
+                self.node(n)?;
+                self.emit(Inst::AtomicEnd);
+            }
+            Node::Look {
+                node: body,
+                behind,
+                negative,
+            } => self.look(body, *behind, *negative)?,
+            Node::Backref { groups, fold } => {
+                self.emit(Inst::Backref {
+                    groups: groups.iter().map(|&g| g as u32).collect(),
+                    fold: *fold,
+                });
+            }
+            Node::Call(g) => {
+                let at = self.emit(Inst::Call(0)) as usize;
+                self.patches.push((at, *g));
+            }
+            Node::Cond {
+                cond: Cond::Groups(groups),
+                yes,
+                no,
+            } => {
+                let test = self.emit(Inst::IfGroup {
+                    groups: Box::new([]),
+                    no: 0,
+                });
+                self.node(yes)?;
+                let jump = self.emit(Inst::Jmp(0));
+                let no_at = self.pc();
+                self.node(no)?;
+                let end = self.pc();
+                self.insts[test as usize] = Inst::IfGroup {
+                    groups: groups.iter().map(|&g| g as u32).collect(),
+                    no: no_at,
+                };
+                self.insts[jump as usize] = Inst::Jmp(end);
+            }
+            Node::Cond {
+                cond: Cond::Expr(cond),
+                yes,
+                no,
+            } => {
+                // As Oniguruma: the condition is atomic, and once it has
+                // matched, `no` isn't tried.
+                self.emit(Inst::AtomicStart);
+                let split = self.emit(Inst::Split(0, 0));
+                self.node(cond)?;
+                self.emit(Inst::AtomicEnd);
+                self.node(yes)?;
+                let jump = self.emit(Inst::Jmp(0));
+                let no_at = self.emit(Inst::AtomicEnd);
+                self.node(no)?;
+                let end = self.pc();
+                self.insts[split as usize] = Inst::Split(split + 1, no_at);
+                self.insts[jump as usize] = Inst::Jmp(end);
+            }
+        }
+        Ok(())
+    }
+
+    fn look(&mut self, body: &Node, behind: bool, negative: bool) -> Result<(), Error> {
+        let (min, max) = if behind {
+            // Alternatives of different fixed lengths are look-behinds of
+            // their own, tried in order (Oniguruma's
+            // `divide_look_behind_alternatives`).
+            if let Node::Alt(alts) = body {
+                let lens: Vec<(u32, Option<u32>)> =
+                    alts.iter().map(|a| a.char_lengths(self.groups)).collect();
+                let fixed = lens.iter().all(|&(lo, hi)| hi == Some(lo));
+                if fixed && lens.iter().any(|l| *l != lens[0]) {
+                    let looks = alts
+                        .iter()
+                        .map(|a| Node::Look {
+                            node: Box::new(a.clone()),
+                            behind: true,
+                            negative,
+                        })
+                        .collect();
+                    return self.node(&if negative {
+                        Node::Concat(looks)
+                    } else {
+                        Node::Alt(looks)
+                    });
+                }
+            }
+            let (lo, hi) = body.char_lengths(self.groups);
+            (lo, hi.unwrap_or(INFINITE))
+        } else {
+            (0, 0)
+        };
+        let start = self.emit(Inst::LookStart {
+            behind,
+            negative,
+            min,
+            max,
+            next: 0,
+        });
+        self.node(body)?;
+        self.emit(Inst::LookEnd);
+        let next = self.pc();
+        self.insts[start as usize] = Inst::LookStart {
+            behind,
+            negative,
+            min,
+            max,
+            next,
+        };
+        Ok(())
+    }
+
+    fn repeat(&mut self, node: &Node, min: u32, max: u32, greedy: bool) -> Result<(), Error> {
+        if max == 0 {
+            return Ok(());
+        }
+        let can_be_empty = node.char_lengths(self.groups).0 == 0;
+        // Small enough: write the copies out.
+        let size = self.size_of(node);
+        let copies = if max == INFINITE {
+            min as usize + 1
+        } else {
+            max as usize
+        };
+        if size.saturating_mul(copies) <= EXPAND_LIMIT
+            || (min <= 1 && (max == INFINITE || max <= 1))
+        {
+            for _ in 0..min {
+                self.node(node)?;
+            }
+            if max == INFINITE {
+                self.star(node, greedy, can_be_empty)?;
+            } else {
+                // Nested optionals: (x(x(x)?)?)?
+                let mut exits = Vec::new();
+                for _ in min..max {
+                    let split = self.emit(Inst::Split(0, 0));
+                    exits.push(split);
+                    self.node(node)?;
+                }
+                let end = self.pc();
+                for s in exits {
+                    self.insts[s as usize] = if greedy {
+                        Inst::Split(s + 1, end)
+                    } else {
+                        Inst::Split(end, s + 1)
+                    };
+                }
+            }
+            return Ok(());
+        }
+        // A counter.
+        let counter = self.counters as u32;
+        self.counters += 1;
+        self.emit(Inst::CountInit(counter));
+        let looped = self.emit(Inst::CountLoop {
+            counter,
+            min,
+            max,
+            greedy,
+            body: 0,
+            exit: 0,
+        });
+        let body = self.pc();
+        let empty = if can_be_empty {
+            let e = self.empties as u32;
+            self.empties += 1;
+            self.emit(Inst::EmptyStart(e));
+            Some(e)
+        } else {
+            None
+        };
+        self.node(node)?;
+        let empty_end = empty.map(|e| self.emit(Inst::EmptyEnd(e, 0)));
+        self.emit(Inst::CountInc(counter));
+        self.emit(Inst::Jmp(looped));
+        let exit = self.pc();
+        self.insts[looped as usize] = Inst::CountLoop {
+            counter,
+            min,
+            max,
+            greedy,
+            body,
+            exit,
+        };
+        if let (Some(e), Some(at)) = (empty, empty_end) {
+            // An empty iteration counts, then the loop ends if the
+            // minimum is met: go to the increment and on.
+            self.insts[at as usize] = Inst::EmptyEnd(e, exit);
+        }
+        Ok(())
+    }
+
+    /// `x*` (or `x*?`).
+    fn star(&mut self, node: &Node, greedy: bool, can_be_empty: bool) -> Result<(), Error> {
+        let split = self.emit(Inst::Split(0, 0));
+        let body = self.pc();
+        let empty = if can_be_empty {
+            let e = self.empties as u32;
+            self.empties += 1;
+            self.emit(Inst::EmptyStart(e));
+            Some(e)
+        } else {
+            None
+        };
+        self.node(node)?;
+        let empty_end = empty.map(|e| self.emit(Inst::EmptyEnd(e, 0)));
+        self.emit(Inst::Jmp(split));
+        let exit = self.pc();
+        self.insts[split as usize] = if greedy {
+            Inst::Split(body, exit)
+        } else {
+            Inst::Split(exit, body)
+        };
+        if let (Some(e), Some(at)) = (empty, empty_end) {
+            self.insts[at as usize] = Inst::EmptyEnd(e, exit);
+        }
+        Ok(())
+    }
+
+    /// Roughly how many instructions a node compiles to.
+    fn size_of(&self, node: &Node) -> usize {
+        match node {
+            Node::Concat(v) | Node::Alt(v) => v.iter().map(|n| self.size_of(n) + 2).sum(),
+            Node::Group(_, n) | Node::Atomic(n) => self.size_of(n) + 2,
+            Node::Look { node, .. } => self.size_of(node) + 2,
+            Node::Repeat { node, min, max, .. } => {
+                let copies = if *max == INFINITE {
+                    *min as usize + 1
+                } else {
+                    *max as usize
+                };
+                self.size_of(node).saturating_mul(copies.max(1)) + 3
+            }
+            Node::Cond { cond, yes, no } => {
+                let c = match cond {
+                    Cond::Expr(n) => self.size_of(n),
+                    Cond::Groups(_) => 1,
+                };
+                c + self.size_of(yes) + self.size_of(no) + 4
+            }
+            _ => 1,
+        }
+    }
+}
+
+fn has_call(node: &Node) -> bool {
+    match node {
+        Node::Call(_) => true,
+        Node::Concat(v) | Node::Alt(v) => v.iter().any(has_call),
+        Node::Group(_, n) | Node::Atomic(n) => has_call(n),
+        Node::Repeat { node, .. } | Node::Look { node, .. } => has_call(node),
+        Node::Cond { cond, yes, no } => {
+            matches!(cond, Cond::Expr(c) if has_call(c)) || has_call(yes) || has_call(no)
+        }
+        _ => false,
+    }
+}
+
+fn mark_called(node: &Node, called: &mut [bool]) {
+    match node {
+        Node::Call(g) => {
+            if let Some(c) = called.get_mut(*g) {
+                *c = true;
+            }
+        }
+        Node::Concat(v) | Node::Alt(v) => v.iter().for_each(|n| mark_called(n, called)),
+        Node::Group(_, n) | Node::Atomic(n) => mark_called(n, called),
+        Node::Repeat { node, .. } | Node::Look { node, .. } => mark_called(node, called),
+        Node::Cond { cond, yes, no } => {
+            if let Cond::Expr(c) = cond {
+                mark_called(c, called);
+            }
+            mark_called(yes, called);
+            mark_called(no, called);
+        }
+        _ => {}
+    }
+}
+
+/// Whether `node` can reach a call of group `target` before matching any
+/// character (so the recursion never ends).
+fn calls_before_consuming(
+    node: &Node,
+    target: usize,
+    parsed: &Parsed,
+    seen: &mut Vec<bool>,
+) -> bool {
+    walk_first(node, target, parsed, seen).0
+}
+
+/// (reaches a call of `target` first, can match empty).
+fn walk_first(node: &Node, target: usize, parsed: &Parsed, seen: &mut Vec<bool>) -> (bool, bool) {
+    match node {
+        Node::Call(g) => {
+            if *g == target {
+                return (true, false);
+            }
+            if seen.get(*g).copied().unwrap_or(true) {
+                return (false, false);
+            }
+            seen[*g] = true;
+            let r = match parsed.groups.get(*g) {
+                Some(Some(n)) => walk_first(n, target, parsed, seen),
+                _ => (false, false),
+            };
+            seen[*g] = false;
+            r
+        }
+        Node::Concat(v) => {
+            for n in v {
+                let (hit, empty) = walk_first(n, target, parsed, seen);
+                if hit {
+                    return (true, false);
+                }
+                if !empty {
+                    return (false, false);
+                }
+            }
+            (false, true)
+        }
+        Node::Alt(v) => {
+            let mut any_empty = false;
+            for n in v {
+                let (hit, empty) = walk_first(n, target, parsed, seen);
+                if hit {
+                    return (true, false);
+                }
+                any_empty |= empty;
+            }
+            (false, any_empty)
+        }
+        Node::Group(_, n) | Node::Atomic(n) => walk_first(n, target, parsed, seen),
+        Node::Repeat { max: 0, .. } => (false, true),
+        Node::Repeat { node, min, .. } => {
+            let (hit, empty) = walk_first(node, target, parsed, seen);
+            (hit, empty || *min == 0)
+        }
+        Node::Cond { cond, yes, no } => {
+            if let Cond::Expr(c) = cond {
+                let (hit, empty) = walk_first(c, target, parsed, seen);
+                if hit {
+                    return (true, false);
+                }
+                if !empty {
+                    let (h2, e2) = walk_first(no, target, parsed, seen);
+                    return (h2, e2);
+                }
+            }
+            let (h1, e1) = walk_first(yes, target, parsed, seen);
+            let (h2, e2) = walk_first(no, target, parsed, seen);
+            (h1 || h2, e1 || e2)
+        }
+        Node::Empty | Node::Assert(_) | Node::Keep | Node::Look { .. } => (false, true),
+        Node::Backref { .. } => (false, true),
+        _ => (false, false),
+    }
+}
+
+/// Whether every match must start where the search starts, or at the
+/// text's start.
+fn anchor_of(node: &Node) -> Anchor {
+    match node {
+        Node::Assert(Assert::SearchStart) => Anchor::SearchStart,
+        Node::Assert(Assert::TextStart) => Anchor::TextStart,
+        Node::Concat(v) => match v.first() {
+            Some(n) => anchor_of(n),
+            None => Anchor::None,
+        },
+        Node::Group(_, n) | Node::Atomic(n) => anchor_of(n),
+        Node::Alt(v) => {
+            let first = v.first().map_or(Anchor::None, anchor_of);
+            if v.iter().all(|n| anchor_of(n) == first) {
+                first
+            } else {
+                Anchor::None
+            }
+        }
+        _ => Anchor::None,
+    }
+}
+
+/// The bytes a match can start with, when it can't be empty.
+fn first_bytes(node: &Node) -> Option<Box<[bool; 256]>> {
+    let mut set = Box::new([false; 256]);
+    if first(node, &mut set) {
+        // It can match empty: any position.
+        return None;
+    }
+    Some(set)
+}
+
+/// Adds the bytes `node` can start with; returns whether it can match
+/// empty (so what follows can start the match too). Conservative: when
+/// unsure, every byte.
+fn first(node: &Node, out: &mut [bool; 256]) -> bool {
+    match node {
+        Node::Empty | Node::Keep => true,
+        Node::Assert(_) | Node::Look { .. } => true,
+        Node::Literal(s) => match s.first() {
+            Some(c) => {
+                let mut b = [0u8; 4];
+                out[c.encode_utf8(&mut b).as_bytes()[0] as usize] = true;
+                false
+            }
+            None => true,
+        },
+        Node::LiteralFold(s) => match s.first() {
+            Some(&c) => {
+                super::charset::fold_starters(c as u32).first_bytes(out);
+                false
+            }
+            None => true,
+        },
+        Node::Set(set) => {
+            set.first_bytes(out);
+            false
+        }
+        Node::AnyButNewline | Node::Any => {
+            out.iter_mut().for_each(|b| *b = true);
+            false
+        }
+        Node::Concat(v) => {
+            for n in v {
+                if !first(n, out) {
+                    return false;
+                }
+            }
+            true
+        }
+        Node::Alt(v) => {
+            let mut empty = false;
+            for n in v {
+                empty |= first(n, out);
+            }
+            empty
+        }
+        Node::Group(_, n) | Node::Atomic(n) => first(n, out),
+        Node::Repeat { node, min, .. } => {
+            let empty = first(node, out);
+            empty || *min == 0
+        }
+        Node::Cond { cond, yes, no } => {
+            let c = match cond {
+                Cond::Expr(c) => first(c, out),
+                Cond::Groups(_) => true,
+            };
+            let a = c && first(yes, out);
+            let b = first(no, out);
+            a || b
+        }
+        // Unknown: anything.
+        Node::Backref { .. } | Node::Call(_) => {
+            out.iter_mut().for_each(|b| *b = true);
+            true
+        }
+    }
+}
