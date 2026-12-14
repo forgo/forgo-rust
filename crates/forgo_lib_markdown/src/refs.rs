@@ -2,6 +2,8 @@
 //! the start of a paragraph's text, and link labels compared as CommonMark
 //! compares them.
 
+use crate::swar;
+
 /// The longest link label, in bytes between its brackets.
 const MAX_LABEL: usize = 999;
 
@@ -121,7 +123,23 @@ pub(crate) fn link_destination(s: &str, i: usize) -> Option<(usize, &str)> {
     }
     let mut j = i;
     let mut depth = 0u32;
-    while let Some(&c) = b.get(j) {
+    loop {
+        // Past what doesn't matter, eight bytes at a time.
+        while let Some(x) = swar::word(b, j) {
+            let m = swar::eq(x, b'\\')
+                | swar::eq(x, b'(')
+                | swar::eq(x, b')')
+                | swar::less_than(x, b' ' + 1)
+                | swar::eq(x, 0x7f);
+            if m != 0 {
+                j += swar::first(m);
+                break;
+            }
+            j += 8;
+        }
+        let Some(&c) = b.get(j) else {
+            break;
+        };
         match c {
             b'\\' if b.get(j + 1).is_some_and(u8::is_ascii_punctuation) => j += 2,
             b'(' => {
@@ -167,11 +185,89 @@ pub(crate) fn link_title(s: &str, i: usize) -> Option<(usize, &str)> {
     }
 }
 
+/// Link reference definitions by normalized label. The labels are kept
+/// in the document's side text, and the table holds only numbers, so a
+/// definition costs no allocation of its own. Hashed with std's randomly
+/// keyed hasher: labels are the document's, and may be built to collide.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Labels {
+    /// An entry's number + 1, or 0 for none; a power of two long (or
+    /// empty), at most half full.
+    slots: Vec<u32>,
+    /// Each label (a range of the side text) and its definition.
+    entries: Vec<(u32, u32, u32)>,
+    hasher: std::hash::RandomState,
+}
+
+impl Labels {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The definition of normalized label `key`, whose labels are in `side`.
+    pub(crate) fn get(&self, key: &str, side: &str) -> Option<u32> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut i = self.hash(key) & mask;
+        loop {
+            let slot = self.slots[i];
+            if slot == 0 {
+                return None;
+            }
+            let (a, b, def) = self.entries[slot as usize - 1];
+            if &side[a as usize..b as usize] == key {
+                return Some(def);
+            }
+            i = (i + 1) & mask;
+        }
+    }
+
+    /// Add the label at `range` of `side` for definition `def` (not
+    /// already there).
+    pub(crate) fn insert(&mut self, (a, b): (u32, u32), def: u32, side: &str) {
+        self.entries.push((a, b, def));
+        if self.entries.len() * 2 > self.slots.len() {
+            let len = (self.slots.len() * 2).max(16);
+            self.slots = vec![0; len];
+            for n in 0..self.entries.len() {
+                self.place(n, side);
+            }
+        } else {
+            self.place(self.entries.len() - 1, side);
+        }
+    }
+
+    fn place(&mut self, n: usize, side: &str) {
+        let (a, b, _) = self.entries[n];
+        let mask = self.slots.len() - 1;
+        let mut i = self.hash(&side[a as usize..b as usize]) & mask;
+        while self.slots[i] != 0 {
+            i = (i + 1) & mask;
+        }
+        self.slots[i] = n as u32 + 1;
+    }
+
+    fn hash(&self, key: &str) -> usize {
+        use std::hash::BuildHasher;
+        self.hasher.hash_one(key) as usize
+    }
+}
+
 /// A label as labels are matched: surrounding whitespace removed, inner
 /// whitespace one space, and case folded (as the reference implementation
 /// does: lowercased, then uppercased, so `ẞ` matches `SS`).
 pub(crate) fn normalize_label(label: &str) -> String {
     let mut out = String::with_capacity(label.len());
+    normalize_label_into(label, &mut out);
+    out
+}
+
+/// [`normalize_label`] into `out` (cleared first): without allocating when
+/// the label is ASCII and `out` has room.
+pub(crate) fn normalize_label_into(label: &str, out: &mut String) {
+    out.clear();
     for word in label
         .split([' ', '\t', '\n', '\r'])
         .filter(|w| !w.is_empty())
@@ -181,7 +277,11 @@ pub(crate) fn normalize_label(label: &str) -> String {
         }
         out.push_str(word);
     }
-    out.to_lowercase().to_uppercase()
+    if out.is_ascii() {
+        out.make_ascii_uppercase();
+    } else {
+        *out = out.to_lowercase().to_uppercase();
+    }
 }
 
 #[cfg(test)]
@@ -221,6 +321,23 @@ mod tests {
         assert_eq!(def("[a]: <b\nc>"), None);
         assert_eq!(def("[a]: /u(x(y)"), None);
         assert_eq!(def("[a\\]b]: /u"), Some((10, ("a\\]b", "/u", None))));
+    }
+
+    #[test]
+    fn label_table() {
+        let mut side = String::new();
+        let mut labels = Labels::default();
+        assert!(labels.is_empty() && labels.get("A", &side).is_none());
+        for i in 0..100u32 {
+            let a = side.len() as u32;
+            side.push_str(&format!("LABEL {i}"));
+            labels.insert((a, side.len() as u32), i, &side);
+        }
+        for i in 0..100u32 {
+            assert_eq!(labels.get(&format!("LABEL {i}"), &side), Some(i));
+        }
+        assert_eq!(labels.get("LABEL 100", &side), None);
+        assert!(!labels.is_empty());
     }
 
     #[test]

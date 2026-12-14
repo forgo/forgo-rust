@@ -15,7 +15,9 @@ use crate::doc::{
 use crate::escape;
 use crate::front_matter;
 use crate::refs;
+use crate::room::{room, room_text};
 use crate::scan::{self, at, is_space_or_tab};
+use crate::swar;
 
 const TAB_STOP: usize = 4;
 const CODE_INDENT: usize = 4;
@@ -32,10 +34,7 @@ pub(crate) fn parse(text: &str, options: &ParseOptions) -> Document {
         i = found.next;
     }
     while i < b.len() {
-        let end = b[i..]
-            .iter()
-            .position(|&c| c == b'\n' || c == b'\r')
-            .map_or(b.len(), |n| i + n);
+        let end = line_end(b, i);
         p.process_line(i, end);
         i = match b.get(end) {
             Some(b'\r') if b.get(end + 1) == Some(&b'\n') => end + 2,
@@ -44,6 +43,62 @@ pub(crate) fn parse(text: &str, options: &ParseOptions) -> Document {
         };
     }
     p.finish()
+}
+
+/// Bytes that may start a block (after up to three spaces): a block
+/// quote, heading, fence, HTML block, setext underline, thematic break,
+/// list marker, table delimiter row or footnote definition.
+const BLOCK_START: [bool; 256] = {
+    let mut t = [false; 256];
+    let starts = b">#`~<=-_*+|:[0123456789";
+    let mut i = 0;
+    while i < starts.len() {
+        t[starts[i] as usize] = true;
+        i += 1;
+    }
+    t
+};
+
+/// Whether `line` has `]:`, as a definition's label ends. Eight bytes at
+/// a time to each `]`.
+fn has_label_end(line: &[u8]) -> bool {
+    let mut i = 0;
+    loop {
+        while let Some(x) = swar::word(line, i) {
+            let m = swar::eq(x, b']');
+            if m != 0 {
+                i += swar::first(m);
+                break;
+            }
+            i += 8;
+        }
+        while i < line.len() && line[i] != b']' {
+            i += 1;
+        }
+        if i >= line.len() {
+            return false;
+        }
+        if line.get(i + 1) == Some(&b':') {
+            return true;
+        }
+        i += 1;
+    }
+}
+
+/// Where the line at `i` ends: its `\n` or `\r`, or the end of `b`.
+/// Eight bytes at a time.
+fn line_end(b: &[u8], mut i: usize) -> usize {
+    while let Some(x) = swar::word(b, i) {
+        let m = swar::eq(x, b'\n') | swar::eq(x, b'\r');
+        if m != 0 {
+            return i + swar::first(m);
+        }
+        i += 8;
+    }
+    b[i..]
+        .iter()
+        .position(|&c| c == b'\n' || c == b'\r')
+        .map_or(b.len(), |n| i + n)
 }
 
 struct Parser<'s> {
@@ -56,7 +111,7 @@ struct Parser<'s> {
     lines: Vec<Line>,
     side: String,
     definitions: Vec<DefinitionData>,
-    labels: HashMap<String, u32>,
+    labels: refs::Labels,
     /// The line being parsed: a range of the text, and its number.
     line_start: usize,
     line_end: usize,
@@ -83,6 +138,13 @@ struct Parser<'s> {
     thematic_break_kill: usize,
     /// The innermost open block.
     current: u32,
+    /// Working space: a paragraph's lines joined, where each starts, and a
+    /// normalized label.
+    scratch: String,
+    starts: Vec<usize>,
+    key: String,
+    /// A table row's cells.
+    cells: Vec<(usize, usize)>,
 }
 
 impl<'s> Parser<'s> {
@@ -92,24 +154,31 @@ impl<'s> Parser<'s> {
             b: src.as_bytes(),
             options,
             aligns: Vec::new(),
-            blocks: vec![BlockData {
-                kind: Kind::Document,
-                parent: NONE,
-                first: NONE,
-                last: NONE,
-                prev: NONE,
-                next: NONE,
-                start: 0,
-                end: NONE,
-                start_line: 1,
-                lines: (0, 0),
-                inline_root: NONE,
-                flags: OPEN,
-            }],
-            lines: Vec::new(),
-            side: String::new(),
+            // Starting sizes that typical text fills (they grow by
+            // progress from there): small documents, denser, get room
+            // for more of each, so they grow once or not at all.
+            blocks: {
+                let mut v = Vec::with_capacity((src.len() / 40).min(src.len() / 128 + 64) + 4);
+                v.push(BlockData {
+                    kind: Kind::Document,
+                    parent: NONE,
+                    first: NONE,
+                    last: NONE,
+                    prev: NONE,
+                    next: NONE,
+                    start: 0,
+                    end: NONE,
+                    start_line: 1,
+                    lines: (0, 0),
+                    inline_root: NONE,
+                    flags: OPEN,
+                });
+                v
+            },
+            lines: Vec::with_capacity((src.len() / 32).min(src.len() / 96 + 64) + 4),
+            side: String::with_capacity(src.len() / 64 + 16),
             definitions: Vec::new(),
-            labels: HashMap::new(),
+            labels: refs::Labels::default(),
             line_start: 0,
             line_end: 0,
             line_number: 0,
@@ -124,6 +193,10 @@ impl<'s> Parser<'s> {
             fence_opened: false,
             thematic_break_kill: 0,
             current: 0,
+            scratch: String::new(),
+            starts: Vec::new(),
+            key: String::new(),
+            cells: Vec::new(),
         }
     }
 
@@ -153,8 +226,9 @@ impl<'s> Parser<'s> {
             }
         }
         // Inlines last: links may refer to definitions further on.
-        let mut inlines = Vec::new();
-        let mut links = Vec::new();
+        let mut inlines =
+            Vec::with_capacity((self.src.len() / 16).min(self.src.len() / 48 + 128) + 8);
+        let mut links = Vec::with_capacity(self.src.len() / 256 + 4);
         crate::inline::Inlines {
             src: self.src,
             blocks: &mut self.blocks,
@@ -216,6 +290,7 @@ impl<'s> Parser<'s> {
         let id = self.blocks.len() as u32;
         let prev = self.blocks[parent as usize].last;
         let n = self.lines.len() as u32;
+        room(&mut self.blocks, 1, (self.line_start, self.b.len()));
         self.blocks.push(BlockData {
             kind,
             parent,
@@ -379,13 +454,21 @@ impl<'s> Parser<'s> {
         if a == b {
             return false;
         }
-        if self.b[self.lines[a as usize].start as usize] != b'[' {
+        let lines = &self.lines[a as usize..b as usize];
+        // A definition's label ends `]:`, on one line.
+        if self.b[lines[0].start as usize] != b'['
+            || !lines
+                .iter()
+                .any(|l| has_label_end(&self.b[l.start as usize..l.end as usize]))
+        {
             return true;
         }
         // The lines joined, and where each starts in the join.
-        let mut text = String::new();
-        let mut starts = Vec::with_capacity((b - a) as usize);
-        for line in &self.lines[a as usize..b as usize] {
+        let mut text = std::mem::take(&mut self.scratch);
+        let mut starts = std::mem::take(&mut self.starts);
+        text.clear();
+        starts.clear();
+        for line in lines {
             starts.push(text.len());
             text.push_str(&self.src[line.start as usize..line.end as usize]);
             text.push('\n');
@@ -399,6 +482,8 @@ impl<'s> Parser<'s> {
             pos += n;
         }
         let taken = starts.iter().take_while(|&&s| s < pos).count() as u32;
+        self.scratch = text;
+        self.starts = starts;
         let a = a + taken;
         self.data(id).lines.0 = a;
         if a < b {
@@ -409,12 +494,16 @@ impl<'s> Parser<'s> {
 
     fn add_definition(&mut self, raw: refs::RawDefinition<'_>) {
         let id = self.definitions.len() as u32;
-        self.labels
-            .entry(refs::normalize_label(raw.label))
-            .or_insert(id);
+        let mut key = std::mem::take(&mut self.key);
+        refs::normalize_label_into(raw.label, &mut key);
+        if self.labels.get(&key, &self.side).is_none() {
+            let range = self.push_side(&key);
+            self.labels.insert(range, id, &self.side);
+        }
+        self.key = key;
         let label = self.push_side(raw.label);
-        let destination = self.push_side(&escape::unescape(raw.destination));
-        let title = raw.title.map(|t| self.push_side(&escape::unescape(t)));
+        let destination = self.push_side_unescaped(raw.destination);
+        let title = raw.title.map(|t| self.push_side_unescaped(t));
         self.definitions.push(DefinitionData {
             label,
             destination,
@@ -422,8 +511,17 @@ impl<'s> Parser<'s> {
         });
     }
 
+    /// `s` with its escapes and references decoded, in the side text.
+    fn push_side_unescaped(&mut self, s: &str) -> (u32, u32) {
+        room_text(&mut self.side, s.len(), (self.line_start, self.b.len()));
+        let start = self.side.len() as u32;
+        escape::unescape_into(s, &mut self.side);
+        (start, self.side.len() as u32)
+    }
+
     fn push_side(&mut self, s: &str) -> (u32, u32) {
         let start = self.side.len() as u32;
+        room_text(&mut self.side, s.len(), (self.line_start, self.b.len()));
         self.side.push_str(s);
         (start, self.side.len() as u32)
     }
@@ -448,6 +546,16 @@ impl<'s> Parser<'s> {
     /// Move `count` bytes on, or with `columns`, `count` columns (a tab
     /// may be taken in part).
     fn advance_offset(&mut self, mut count: usize, columns: bool) {
+        // Without tabs, bytes are columns.
+        let end = (self.offset + count).min(self.line_end);
+        if !self.b[self.offset..end].contains(&b'\t') {
+            if end > self.offset {
+                self.partially_consumed_tab = false;
+            }
+            self.column += end - self.offset;
+            self.offset = end;
+            return;
+        }
         while count > 0 {
             let Some(c) = self.peek(self.offset) else {
                 break;
@@ -518,6 +626,21 @@ impl<'s> Parser<'s> {
         self.partially_consumed_tab = false;
         self.fence_opened = false;
         self.thematic_break_kill = start;
+        // A line of a fenced code block at the top level (where most
+        // are): unless it may close the block, it's simply a line of it.
+        let current = self.current;
+        if let Kind::CodeBlock(code) = self.blocks[current as usize].kind
+            && code.fenced
+            && code.fence_offset == 0
+            && self.blocks[current as usize].parent == 0
+            && !matches!(self.b.get(start), Some(&c) if c == b' ' || c == b'\t' || c == code.fence_char)
+        {
+            self.set_blank(current, false);
+            self.set_blank(0, false);
+            self.push_line(current, start, 0);
+            self.prev_line_end = end;
+            return;
+        }
         let mut all_matched = false;
         if let Some(last_matched) = self.check_open_blocks(&mut all_matched) {
             let mut container = last_matched;
@@ -550,7 +673,7 @@ impl<'s> Parser<'s> {
                 // A table goes on while its lines are rows.
                 Kind::Table { .. } => {
                     let (line, fns) = self.line();
-                    !self.blank && scan::table_row(line, fns).is_some()
+                    !self.blank && scan::table_row_into(line, fns, &mut self.cells)
                 }
                 Kind::FootnoteDefinition(_) => self.footnote_prefix(),
                 Kind::TableRow { .. } | Kind::TableCell { .. } => false,
@@ -648,6 +771,14 @@ impl<'s> Parser<'s> {
             }
             self.find_first_nonspace();
             let indented = self.indent >= CODE_INDENT;
+            // Most lines start with text: no block can start there.
+            if !indented
+                && !self
+                    .peek(self.first_nonspace)
+                    .is_some_and(|c| BLOCK_START[usize::from(c)])
+            {
+                break;
+            }
             let (line, fns) = self.line();
             let start = self.first_nonspace;
             let paragraph = kind == Kind::Paragraph;
@@ -671,7 +802,7 @@ impl<'s> Parser<'s> {
                 let fence_offset = self.indent as u32;
                 self.advance_offset(self.first_nonspace + len - self.offset, false);
                 let info = self.src[self.offset..self.line_end].trim_matches([' ', '\t']);
-                let info = self.push_side(&escape::unescape(info));
+                let info = self.push_side_unescaped(info);
                 let code = CodeData {
                     fenced: true,
                     fence_char: line[fns],
@@ -857,10 +988,12 @@ impl<'s> Parser<'s> {
             _ if self.blank => {}
             Kind::Table { .. } => {
                 let (line, fns) = self.line();
-                if let Some(cells) = scan::table_row(line, fns) {
+                let mut cells = std::mem::take(&mut self.cells);
+                if scan::table_row_into(line, fns, &mut cells) {
                     let span = (self.first_nonspace, self.line_end);
                     self.add_row(container, span, self.line_start, &cells, false);
                 }
+                self.cells = cells;
             }
             Kind::Heading { setext: true, .. } => {}
             Kind::Heading { .. } => {
@@ -977,6 +1110,7 @@ impl<'s> Parser<'s> {
             let cell = self.add_child(row, Kind::TableCell { column }, a as usize);
             let n = self.lines.len() as u32;
             if a < b {
+                room(&mut self.lines, 1, (self.line_start, self.b.len()));
                 self.lines.push(Line {
                     start: a,
                     end: b,
@@ -1017,6 +1151,7 @@ impl<'s> Parser<'s> {
             }
         }
         block.lines.1 = n + 1;
+        room(&mut self.lines, 1, (self.line_start, self.b.len()));
         self.lines.push(Line {
             start: start as u32,
             end: self.line_end as u32,
@@ -1047,4 +1182,20 @@ fn accepts_lines(kind: Kind) -> bool {
         kind,
         Kind::Paragraph | Kind::Heading { .. } | Kind::CodeBlock(_) | Kind::Table { .. }
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scans() {
+        assert!(has_label_end(b"[foo]: /url"));
+        assert!(has_label_end(b"a long line that ends with a label [x]:"));
+        assert!(!has_label_end(b"[foo](/url) and [bar] then : apart"));
+        assert!(!has_label_end(b"]"));
+        assert_eq!(line_end(b"abc\ndef", 0), 3);
+        assert_eq!(line_end(b"a line of some length\r\nnext", 0), 21);
+        assert_eq!(line_end(b"no end at all, though long", 3), 26);
+    }
 }

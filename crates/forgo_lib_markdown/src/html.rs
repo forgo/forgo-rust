@@ -88,7 +88,11 @@ pub(crate) fn render(doc: &Document, options: &HtmlOptions<'_>) -> String {
     let mut r = Renderer {
         doc,
         options,
-        out: String::with_capacity(doc.src.len() + doc.src.len() / 4),
+        // The text, and the tags around blocks and inlines (escapes beyond
+        // that grow it).
+        out: String::with_capacity(
+            doc.src.len() + doc.src.len() / 32 + 10 * doc.blocks.len() + 3 * doc.inlines.len(),
+        ),
         in_footnotes: false,
         backref_written: false,
         slugger: Slugger::new(),
@@ -276,11 +280,16 @@ impl Renderer<'_> {
                     self.out.push('"');
                 }
                 self.out.push('>');
-                for &line in doc.lines_of(id) {
-                    let (spaces, text) = doc.line_text(line);
-                    self.out.extend(std::iter::repeat_n(' ', spaces));
+                let lines = doc.lines_of(id);
+                if let Some(text) = doc.contiguous(lines, true) {
                     escape::html(text, &mut self.out);
-                    self.out.push('\n');
+                } else {
+                    for &line in lines {
+                        let (spaces, text) = doc.line_text(line);
+                        self.out.extend(std::iter::repeat_n(' ', spaces));
+                        escape::html(text, &mut self.out);
+                        self.out.push('\n');
+                    }
                 }
                 self.out.push_str("</code></pre>\n");
             }
