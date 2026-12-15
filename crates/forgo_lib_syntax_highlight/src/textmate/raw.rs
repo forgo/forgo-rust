@@ -153,26 +153,49 @@ impl Builder<'_> {
     /// A rule object; anything else isn't one.
     fn rule(&mut self, v: Value<'_>) -> Option<RawId> {
         let o = v.as_object()?;
-        let s = |k: &str| o.get(k).and_then(|v| v.as_str()).map(String::from);
+        // The keys a rule reads, found in one pass (the last of a repeated
+        // key, as JavaScript's `JSON.parse` keeps).
+        let mut f: [Option<Value<'_>>; 14] = [None; 14];
+        for (k, v) in o.iter() {
+            let i = match k {
+                "include" => 0,
+                "name" => 1,
+                "contentName" => 2,
+                "match" => 3,
+                "begin" => 4,
+                "end" => 5,
+                "while" => 6,
+                "applyEndPatternLast" => 7,
+                "captures" => 8,
+                "beginCaptures" => 9,
+                "endCaptures" => 10,
+                "whileCaptures" => 11,
+                "patterns" => 12,
+                "repository" => 13,
+                _ => continue,
+            };
+            f[i] = Some(v);
+        }
+        let s = |i: usize| f[i].and_then(|v| v.as_str()).map(String::from);
         let mut r = RawRule {
-            include: s("include"),
-            name: s("name"),
-            content_name: s("contentName"),
-            match_: s("match"),
-            begin: s("begin"),
-            end: s("end"),
-            while_: s("while"),
-            apply_end_pattern_last: o.get("applyEndPatternLast").is_some_and(truthy),
+            include: s(0),
+            name: s(1),
+            content_name: s(2),
+            match_: s(3),
+            begin: s(4),
+            end: s(5),
+            while_: s(6),
+            apply_end_pattern_last: f[7].is_some_and(truthy),
             ..RawRule::default()
         };
         // Reserve the rule's place, so a rule comes before the ones in it.
         let id = self.push(RawRule::default());
-        r.captures = o.get("captures").and_then(|v| self.captures(v));
-        r.begin_captures = o.get("beginCaptures").and_then(|v| self.captures(v));
-        r.end_captures = o.get("endCaptures").and_then(|v| self.captures(v));
-        r.while_captures = o.get("whileCaptures").and_then(|v| self.captures(v));
-        r.patterns = o.get("patterns").map(|v| self.patterns(v));
-        r.repository = o.get("repository").and_then(|v| self.repository(v));
+        r.captures = f[8].and_then(|v| self.captures(v));
+        r.begin_captures = f[9].and_then(|v| self.captures(v));
+        r.end_captures = f[10].and_then(|v| self.captures(v));
+        r.while_captures = f[11].and_then(|v| self.captures(v));
+        r.patterns = f[12].map(|v| self.patterns(v));
+        r.repository = f[13].and_then(|v| self.repository(v));
         self.g.rules[id as usize] = r;
         Some(id)
     }
@@ -262,6 +285,17 @@ mod tests {
         assert_eq!(g.rule(*a).captures.as_ref().unwrap()[0].0, "0");
         assert_eq!(g.injections[0].0, "L:source.x");
         assert_eq!(g.rule(g.as_rule).name.as_deref(), Some("X"));
+    }
+
+    #[test]
+    fn last_of_a_repeated_key() {
+        let g = RawGrammar::from_json(
+            r#"{"scopeName": "source.x", "patterns": [{"match": "a", "name": "n", "match": "b", "other": 1}]}"#,
+        )
+        .unwrap();
+        let r = g.rule(g.rule(g.self_rule).patterns.as_ref().unwrap()[0]);
+        assert_eq!(r.match_.as_deref(), Some("b"));
+        assert_eq!(r.name.as_deref(), Some("n"));
     }
 
     #[test]

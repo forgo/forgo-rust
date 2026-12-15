@@ -90,6 +90,11 @@ The first release (not yet published).
   were compiled 5,613 times. A program's first highlight (2 KB) takes
   14 ms instead of 88 in TypeScript, 16 instead of 135 in JavaScript,
   2.9 instead of 14 in Go, and 10.5 instead of 21 in CSS.
+- Grammars are read and their rules built in half the time: a rule's
+  keys are read in one pass, its patterns aren't copied character by
+  character, raw rules aren't cloned, and repositories aren't copied
+  into every rule that has its own. Markdown, whose code blocks can embed
+  95 grammars, builds its 30,311 rules in about a third of the time.
 - About a quarter of the allocations: matches of up to eight groups are
   kept in place, scope lists share their nodes as tokens repeat them,
   rule names are borrowed, injections' selectors are matched once per

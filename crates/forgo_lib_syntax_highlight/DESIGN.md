@@ -279,6 +279,36 @@ goes from 88 to 14 ms in TypeScript, 135 to 16 in JavaScript, 14 to 2.9
 in Go, 21 to 10.5 in CSS. A highlight after the first compiles nothing
 either way.
 
+### G1c: grammars read and built in half the time
+
+What a first highlight pays before any pattern is compiled: reading a
+grammar's JSON and building its rules, for every grammar it can include.
+That's 30,311 rules from 95 grammars for Markdown, whose code blocks embed
+every language, and 11,143 from 8 for C++. Profiled, the time went to
+copies and lookups:
+
+- each rule object's 14 keys were looked up one at a time, each a scan of
+  its members; now one pass over the members (the last of a repeated key
+  wins, as JavaScript's `JSON.parse` keeps);
+- every pattern was copied character by character to rewrite `\z`, which
+  few have; now a pass over the bytes finds `\z`, `\A` and `\G`, and
+  only patterns with `\z` are rewritten;
+- the builder cloned each raw rule (all its strings) and captures list
+  before reading it, and remembered compiled rules in a hashed map; now
+  it borrows them, and the memo is a table by grammar and rule;
+- an included grammar's repository was made again at each include, and a
+  rule with its own repository copied the whole repository it was in;
+  now each grammar's is made once, and a rule's own one sits in front of
+  the one it's in (as in vscode-textmate, only a rule without `begin`
+  has one);
+- scope names were checked for `$1` at every byte; now only at a `$`.
+
+Every built-in grammar builds the same rules as before (compared rule
+for rule). Building Markdown, C++, HTML, TypeScript and PHP takes half
+the CPU time; Markdown's rules about a third. Built lazily, an embedded
+grammar would cost nothing until a code block needs it, but every rule
+lookup would pay a check; not done.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the
