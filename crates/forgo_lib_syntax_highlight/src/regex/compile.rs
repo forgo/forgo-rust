@@ -107,6 +107,10 @@ pub(crate) struct Prog {
     /// the text's, or a byte (`(^|\G)...` and the like). It holds as well
     /// as `first`.
     pub(crate) starts: Option<Box<Starts>>,
+    /// What must come just before where a match starts, when every way to
+    /// start begins with a look-behind (or `^`): it holds as well as the
+    /// others.
+    pub(crate) before: Option<Box<Before>>,
     /// Matches can only start at a word boundary (`\b` before anything
     /// is matched): whether it's the ASCII one.
     pub(crate) boundary: Option<bool>,
@@ -130,6 +134,40 @@ pub(crate) enum Literal {
     Fold(Box<[char]>),
     /// An alternative that isn't a literal: its code's address.
     Code(u32),
+}
+
+/// What can come just before a match: see [`Prog::before`].
+#[derive(Debug)]
+pub(crate) struct Before {
+    /// Nothing: the text's start.
+    pub(crate) at_start: bool,
+    /// The byte just before.
+    pub(crate) bytes: [bool; 256],
+}
+
+impl Before {
+    fn new() -> Before {
+        Before {
+            at_start: false,
+            bytes: [false; 256],
+        }
+    }
+
+    /// The start of the text or of a line (`^`).
+    fn line() -> Before {
+        let mut b = Before::new();
+        b.at_start = true;
+        b.bytes[b'\n' as usize] = true;
+        b
+    }
+
+    fn add(mut self, other: Before) -> Before {
+        self.at_start |= other.at_start;
+        for (b, o) in self.bytes.iter_mut().zip(other.bytes) {
+            *b |= o;
+        }
+        self
+    }
 }
 
 /// The places a match can start: see [`Prog::starts`].
@@ -275,6 +313,11 @@ pub(crate) fn compile(parsed: &Parsed) -> Result<Prog, Error> {
     let first = first_bytes(&parsed.node);
     // (Only when an anchor is among them: bytes alone are what `first`
     // says.)
+    let before = if anchor == Anchor::None {
+        before_of(&parsed.node).map(Box::new)
+    } else {
+        None
+    };
     let starts = if anchor == Anchor::None {
         starts_of(&parsed.node)
             .filter(|s| s.line || s.search || s.text)
@@ -301,6 +344,7 @@ pub(crate) fn compile(parsed: &Parsed) -> Result<Prog, Error> {
         required: required.into_iter().map(Vec::into_boxed_slice).collect(),
         anchor,
         starts,
+        before,
         boundary,
     })
 }
@@ -1210,6 +1254,119 @@ fn anchor_of(node: &Node) -> Anchor {
             }
         }
         _ => Anchor::None,
+    }
+}
+
+/// What must come just before a match of `node`, if each way to start
+/// says: a look-behind it begins with, or `^`.
+fn before_of(node: &Node) -> Option<Before> {
+    match node {
+        Node::Assert(Assert::LineStart) => Some(Before::line()),
+        Node::Look {
+            node: body,
+            behind: true,
+            negative: false,
+        } => ends_of(body),
+        Node::Alt(v) => v
+            .iter()
+            .try_fold(Before::new(), |all, n| Some(all.add(before_of(n)?))),
+        Node::Group(_, n) | Node::Atomic(n) => before_of(n),
+        Node::Concat(v) => v.first().and_then(before_of),
+        _ => None,
+    }
+}
+
+/// What a match of a look-behind's `body` can end with, if each of its
+/// alternatives says: its last byte, or, matching nothing, `^` or `\A`.
+fn ends_of(body: &Node) -> Option<Before> {
+    match body {
+        Node::Alt(v) => v
+            .iter()
+            .try_fold(Before::new(), |all, n| Some(all.add(ends_of(n)?))),
+        Node::Group(_, n) | Node::Atomic(n) => ends_of(n),
+        Node::Assert(Assert::LineStart) => Some(Before::line()),
+        Node::Assert(Assert::TextStart) => {
+            let mut b = Before::new();
+            b.at_start = true;
+            Some(b)
+        }
+        _ => {
+            let mut b = Before::new();
+            (!last(body, &mut b.bytes)).then_some(b)
+        }
+    }
+}
+
+/// Adds the bytes `node` can end with (the last byte of its last
+/// character); returns whether it can match empty. Conservative: when
+/// unsure, every byte.
+fn last(node: &Node, out: &mut [bool; 256]) -> bool {
+    let all = |out: &mut [bool; 256]| out.iter_mut().for_each(|b| *b = true);
+    match node {
+        Node::Empty | Node::Keep | Node::Assert(_) | Node::Look { .. } => true,
+        Node::Literal(s) => match s.last() {
+            Some(c) => {
+                let mut b = [0u8; 4];
+                let bytes = c.encode_utf8(&mut b).as_bytes();
+                out[bytes[bytes.len() - 1] as usize] = true;
+                false
+            }
+            None => true,
+        },
+        // Folded, a character can be matched by others, or by several
+        // (`ß` by `ss`): only ASCII ones without case are certain.
+        Node::LiteralFold(s) => match s.last() {
+            Some(c) if c.is_ascii() && !c.is_ascii_alphabetic() => {
+                out[*c as usize] = true;
+                false
+            }
+            Some(_) => {
+                all(out);
+                false
+            }
+            None => true,
+        },
+        Node::Set(set) => {
+            for &(a, b) in set.ranges() {
+                for c in a..=b.min(0x7F) {
+                    out[c as usize] = true;
+                }
+                // Any character of several bytes ends with a continuation
+                // byte.
+                if b >= 0x80 {
+                    out[0x80..=0xBF].iter_mut().for_each(|x| *x = true);
+                }
+            }
+            false
+        }
+        Node::AnyButNewline | Node::Any => {
+            all(out);
+            false
+        }
+        Node::Concat(v) => {
+            for n in v.iter().rev() {
+                if !last(n, out) {
+                    return false;
+                }
+            }
+            true
+        }
+        Node::Alt(v) => {
+            let mut empty = false;
+            for n in v {
+                empty |= last(n, out);
+            }
+            empty
+        }
+        Node::Group(_, n) | Node::Atomic(n) => last(n, out),
+        Node::Repeat { node, min, .. } => {
+            let empty = last(node, out);
+            empty || *min == 0
+        }
+        Node::Cond { .. } | Node::Backref { .. } | Node::Call(_) => {
+            all(out);
+            true
+        }
     }
 }
 

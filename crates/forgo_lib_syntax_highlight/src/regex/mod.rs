@@ -339,7 +339,11 @@ impl Regex {
                 && self
                     .prog
                     .boundary
-                    .is_none_or(|ascii| vm::boundary_at(bytes, pos, ascii));
+                    .is_none_or(|ascii| vm::boundary_at(bytes, pos, ascii))
+                && self.prog.before.as_ref().is_none_or(|b| match pos {
+                    0 => b.at_start,
+                    _ => b.bytes[bytes[pos - 1] as usize],
+                });
             if try_here && run.run(self.prog.start, pos, cache)? {
                 return Ok(Some(Captures::new(&cache.slots)));
             }
