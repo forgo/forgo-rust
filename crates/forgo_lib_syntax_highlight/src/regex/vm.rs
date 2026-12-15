@@ -244,7 +244,7 @@ impl Run<'_> {
                 },
                 Inst::Literals(i) => {
                     match literal_from(&prog.literals[*i as usize], text, pos, 0) {
-                        Some((k, end, more)) => {
+                        Some((k, to, more)) => {
                             if more {
                                 cache.stack.push(Frame::Literals {
                                     pc: pc as u32,
@@ -252,8 +252,13 @@ impl Run<'_> {
                                     next: k + 1,
                                 });
                             }
-                            pos = end;
-                            pc += 1;
+                            match to {
+                                To::End(end) => {
+                                    pos = end;
+                                    pc += 1;
+                                }
+                                To::Code(at) => pc = at as usize,
+                            }
                             true
                         }
                         None => false,
@@ -605,7 +610,7 @@ impl Run<'_> {
                         let Inst::Literals(i) = &prog.insts[p as usize] else {
                             unreachable!("a Literals frame for another instruction");
                         };
-                        if let Some((k, end, more)) =
+                        if let Some((k, to, more)) =
                             literal_from(&prog.literals[*i as usize], text, at, next)
                         {
                             if self.budget == 0 {
@@ -619,8 +624,16 @@ impl Run<'_> {
                                     next: k + 1,
                                 });
                             }
-                            pc = p as usize + 1;
-                            pos = end;
+                            match to {
+                                To::End(end) => {
+                                    pc = p as usize + 1;
+                                    pos = end;
+                                }
+                                To::Code(code) => {
+                                    pc = code as usize;
+                                    pos = at;
+                                }
+                            }
                             continue 'run;
                         }
                     }
@@ -722,21 +735,31 @@ impl Run<'_> {
     }
 }
 
-/// The first of the literals that can start with the byte at `pos`, from
-/// the `from`-th, that matches there: its place among them, where it ends,
-/// and whether later ones are left to try.
-fn literal_from(lits: &Literals, text: &[u8], pos: usize, from: u32) -> Option<(u32, usize, bool)> {
+/// Where an alternative of an `Inst::Literals` goes on.
+enum To {
+    /// A literal matched: on after the instruction, from here.
+    End(usize),
+    /// Another alternative: its code, from where the instruction stood.
+    Code(u32),
+}
+
+/// The first of the alternatives that can start with the byte at `pos`,
+/// from the `from`-th, that matches there (a literal) or is to be tried
+/// (code): its place among them, where it goes on, and whether later ones
+/// are left to try.
+fn literal_from(lits: &Literals, text: &[u8], pos: usize, from: u32) -> Option<(u32, To, bool)> {
     let candidates = lits.by_byte.get(*text.get(pos)? as usize)?;
     for (k, &i) in candidates.iter().enumerate().skip(from as usize) {
-        let end = match &lits.alts[i as usize] {
+        let to = match &lits.alts[i as usize] {
             // The first byte is known to match.
             Literal::Bytes(b) => (text.len() >= pos + b.len()
                 && text[pos + 1..pos + b.len()] == b[1..])
-                .then(|| pos + b.len()),
-            Literal::Fold(chars) => fold_match(text, pos, chars),
+                .then(|| To::End(pos + b.len())),
+            Literal::Fold(chars) => fold_match(text, pos, chars).map(To::End),
+            Literal::Code(at) => Some(To::Code(*at)),
         };
-        if let Some(end) = end {
-            return Some((k as u32, end, k + 1 < candidates.len()));
+        if let Some(to) = to {
+            return Some((k as u32, to, k + 1 < candidates.len()));
         }
     }
     None

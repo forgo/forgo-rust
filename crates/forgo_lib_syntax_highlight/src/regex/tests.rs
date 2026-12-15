@@ -297,6 +297,50 @@ fn basics() {
     assert_eq!(find("(?x) a b # comment\n c", "abc"), Some((0, 3)));
 }
 
+/// Alternations tried by the byte at hand, literals and other
+/// alternatives mixed (`Inst::Literals` with code): still the first
+/// alternative that leads to a match, in order.
+#[test]
+fn alternations_by_first_byte() {
+    let dispatched = |p: &str| {
+        let re = Regex::new(p).unwrap();
+        re.prog.literals.iter().any(|l| {
+            l.alts
+                .iter()
+                .any(|a| matches!(a, super::compile::Literal::Code(_)))
+        })
+    };
+    let cases = [
+        // A later alternative, once an earlier one's match leads nowhere.
+        ("(?:foo|f[a-z]+|fo|x|y\\d)bar", "fobar", Some((0, 5))),
+        ("(?:a[a-z]|a|zz|q\\d)b", "ab", Some((0, 2))),
+        // The first that matches wins, not the longest.
+        ("(?:a[bc]|ab|abc|q)", "abc", Some((0, 2))),
+        ("(?:abc|a[bc]|ab|q)", "abc", Some((0, 3))),
+        // Folded case, characters of several bytes, look-behinds.
+        ("(?i)(?:abc|x[yz]|q)", "..XZ", Some((2, 4))),
+        ("(?:é|[à-ä]x|z)", "ãx", Some((0, 3))),
+        ("(?:(?<=x)a|b|[cd])", "ya xa", Some((4, 5))),
+        // Inside an atomic group, the choice is cut.
+        ("(?>(?:a[a-z]|a|zz|q\\d))b", "ab", None),
+    ];
+    for (pattern, text, found) in cases {
+        assert!(dispatched(pattern), "{pattern}");
+        assert_eq!(find(pattern, text), found, "{pattern}");
+    }
+    // Groups inside alternatives.
+    assert!(dispatched("(?:a(b)|c(d)|e(f))"));
+    let re = Regex::new("(?:a(b)|c(d)|e(f))").unwrap();
+    let c = re.search("xcd", 0, &mut Cache::default()).unwrap().unwrap();
+    assert_eq!(
+        (c.get(0), c.get(1), c.get(2)),
+        (Some((1, 3)), None, Some((2, 3)))
+    );
+    // One that can match empty: tried in order, without the byte.
+    assert!(!dispatched("(?:a|b*|c)d"));
+    assert_eq!(find("(?:a|b*|c)d", "cd"), Some((0, 2)));
+}
+
 #[test]
 fn captures_with_unnamed_groups() {
     // TextMate's option: named and unnamed groups both capture.

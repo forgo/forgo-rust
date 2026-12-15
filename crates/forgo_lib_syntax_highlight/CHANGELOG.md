@@ -100,6 +100,11 @@ The first release (not yet published).
   character, raw rules aren't cloned, and repositories aren't copied
   into every rule that has its own. Markdown, whose code blocks can embed
   95 grammars, builds its 30,311 rules in about a third of the time.
+- Alternations are tried by the byte at hand even when some of their
+  alternatives aren't literals: CSS's lists of 450 and 700 names, each
+  holding a `repeat-[xy]` or `overflow-[xy]`, were tried name by name.
+  CSS highlights about 1.55 times as fast, Python 10% faster, JavaScript
+  and Markdown 4%.
 - About a quarter of the allocations: matches of up to eight groups are
   kept in place, scope lists share their nodes as tokens repeat them,
   rule names are borrowed, injections' selectors are matched once per

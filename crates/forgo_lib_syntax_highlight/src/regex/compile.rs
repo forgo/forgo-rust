@@ -109,6 +109,10 @@ pub(crate) struct Prog {
 
 /// The alternatives of an [`Inst::Literals`], and for each byte the ones
 /// that can start with it, in order.
+///
+/// After the instruction: a jump past the alternation, where a literal's
+/// match goes on, then each [`Literal::Code`] alternative's code, ending
+/// with a jump past the alternation too.
 #[derive(Debug)]
 pub(crate) struct Literals {
     pub(crate) alts: Vec<Literal>,
@@ -119,6 +123,8 @@ pub(crate) struct Literals {
 pub(crate) enum Literal {
     Bytes(Box<[u8]>),
     Fold(Box<[char]>),
+    /// An alternative that isn't a literal: its code's address.
+    Code(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -519,48 +525,64 @@ impl Compiler<'_> {
                     self.node_followed(n, f)?;
                 }
             }
-            Node::Alt(v) if v.len() >= 3 && v.iter().all(is_literal) => {
-                let mut by_byte = vec![Vec::new(); 256];
-                let alts = v
-                    .iter()
-                    .enumerate()
-                    .map(|(i, n)| {
-                        let mut starts = [false; 256];
-                        first(n, &mut starts);
-                        for (b, s) in starts.iter().enumerate() {
-                            if *s {
-                                by_byte[b].push(i as u32);
-                            }
-                        }
-                        match n {
-                            Node::Literal(chars) => {
+            Node::Alt(v) => {
+                if v.len() >= 3
+                    && let Some(by_byte) = dispatch(v)
+                {
+                    // The alternatives tried by the byte at hand: literals
+                    // compared in place, the others' code jumped to.
+                    let i = self.literals.len();
+                    self.literals.push(Literals {
+                        alts: Vec::new(),
+                        by_byte,
+                    });
+                    self.emit(Inst::Literals(i as u32));
+                    // Literals alone go straight on after the instruction.
+                    let mut jumps = if v.iter().all(is_literal) {
+                        Vec::new()
+                    } else {
+                        vec![self.emit(Inst::Jmp(0))]
+                    };
+                    let mut alts = Vec::with_capacity(v.len());
+                    for n in v {
+                        alts.push(match n {
+                            Node::Literal(chars) if !chars.is_empty() => {
                                 Literal::Bytes(chars.iter().collect::<String>().into_bytes().into())
                             }
-                            Node::LiteralFold(chars) => Literal::Fold(chars.clone().into()),
-                            _ => unreachable!("checked by is_literal"),
-                        }
-                    })
-                    .collect();
-                self.literals.push(Literals { alts, by_byte });
-                self.emit(Inst::Literals(self.literals.len() as u32 - 1));
-            }
-            Node::Alt(v) => {
-                // Split(a, next) a Jmp(end) Split(b, next) b Jmp(end) ... z
-                let mut jumps = Vec::new();
-                for (i, n) in v.iter().enumerate() {
-                    if i + 1 < v.len() {
-                        let split = self.emit(Inst::Split(0, 0));
-                        self.node(n)?;
-                        jumps.push(self.emit(Inst::Jmp(0)));
-                        let next = self.pc();
-                        self.insts[split as usize] = Inst::Split(split + 1, next);
-                    } else {
-                        self.node(n)?;
+                            Node::LiteralFold(chars) if !chars.is_empty() => {
+                                Literal::Fold(chars.clone().into())
+                            }
+                            _ => {
+                                let at = self.pc();
+                                self.node(n)?;
+                                jumps.push(self.emit(Inst::Jmp(0)));
+                                Literal::Code(at)
+                            }
+                        });
                     }
-                }
-                let end = self.pc();
-                for j in jumps {
-                    self.insts[j as usize] = Inst::Jmp(end);
+                    self.literals[i].alts = alts;
+                    let end = self.pc();
+                    for j in jumps {
+                        self.insts[j as usize] = Inst::Jmp(end);
+                    }
+                } else {
+                    // Split(a, next) a Jmp(end) Split(b, next) b Jmp(end) ... z
+                    let mut jumps = Vec::new();
+                    for (i, n) in v.iter().enumerate() {
+                        if i + 1 < v.len() {
+                            let split = self.emit(Inst::Split(0, 0));
+                            self.node(n)?;
+                            jumps.push(self.emit(Inst::Jmp(0)));
+                            let next = self.pc();
+                            self.insts[split as usize] = Inst::Split(split + 1, next);
+                        } else {
+                            self.node(n)?;
+                        }
+                    }
+                    let end = self.pc();
+                    for j in jumps {
+                        self.insts[j as usize] = Inst::Jmp(end);
+                    }
                 }
             }
             Node::Group(g, n) => {
@@ -847,6 +869,33 @@ impl Compiler<'_> {
 }
 
 /// A literal that matches at least one character.
+/// For an alternation worth dispatching on its first byte, the
+/// alternatives that can start with each byte, in order: when none can
+/// match empty (there'd be no byte to go by), and they're all literals or
+/// the byte narrows them down, to half on average or fewer.
+fn dispatch(v: &[Node]) -> Option<Vec<Vec<u32>>> {
+    let mut by_byte = vec![Vec::new(); 256];
+    for (i, n) in v.iter().enumerate() {
+        let mut starts = [false; 256];
+        if first(n, &mut starts) {
+            return None;
+        }
+        for (b, s) in starts.iter().enumerate() {
+            if *s {
+                by_byte[b].push(i as u32);
+            }
+        }
+    }
+    if v.iter().all(is_literal) {
+        return Some(by_byte);
+    }
+    let (bytes, candidates) = by_byte
+        .iter()
+        .filter(|c| !c.is_empty())
+        .fold((0, 0), |(b, c), l| (b + 1, c + l.len()));
+    (candidates * 2 <= bytes * v.len()).then_some(by_byte)
+}
+
 fn is_literal(node: &Node) -> bool {
     matches!(node, Node::Literal(c) | Node::LiteralFold(c) if !c.is_empty())
 }
