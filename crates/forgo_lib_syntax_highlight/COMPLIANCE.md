@@ -111,6 +111,18 @@ Oniguruma's `regparse.c`, `regcomp.c` and `regexec.c`:
 - **Safety:** the VM keeps its own stack (no recursion), and a search
   stops after 10,000,000 backtracks (Oniguruma's own limit), reported as
   no match.
+- **Speed, without changing a match:** a greedy repeat of one character
+  takes its run at once and gives it back a character at a time, and none
+  at all when what follows can't start with one of its characters (as
+  Oniguruma makes such repeats possessive); an alternation of three or
+  more literals tries only those that can start with the byte at hand, in
+  their order. A search skips what can't match: a pattern that needs
+  certain bytes (from its literals, sets and look-aheads) starts no later
+  than the last of them on the line, and not at all without them; one
+  that starts with `^` is tried at line starts, one that starts with `\b`
+  only at word boundaries. The comparison with the real Oniguruma, on
+  every pattern of VS Code's grammars, is what holds these to Oniguruma's
+  meaning.
 
 ### Not supported
 

@@ -3,7 +3,7 @@
 
 use super::ast::{Assert, INFINITE};
 use super::charset::{CharSet, fold_full};
-use super::compile::{Inst, Prog};
+use super::compile::{Inst, Literal, Literals, Prog, RUN_ANY, RUN_ANY_BUT_NEWLINE};
 use super::unicode;
 use std::sync::OnceLock;
 
@@ -75,6 +75,20 @@ enum Frame {
         pos: usize,
         next: u32,
     },
+    /// The literal alternatives of `Inst::Literals` at `pc` after the
+    /// `next`-th candidate for the byte at `pos`.
+    Literals {
+        pc: u32,
+        pos: usize,
+        next: u32,
+    },
+    /// A run's characters given back one at a time: try `pc` a character
+    /// before `pos`, down to `low`.
+    Run {
+        pc: u32,
+        low: usize,
+        pos: usize,
+    },
     /// Look-behind: try the body from `len` characters before `target`.
     Behind {
         target: usize,
@@ -143,6 +157,15 @@ fn back(text: &[u8], pos: usize) -> Option<usize> {
     Some(p)
 }
 
+/// `\b` at `pos`.
+pub(super) fn boundary_at(text: &[u8], pos: usize, ascii: bool) -> bool {
+    let before = back(text, pos)
+        .and_then(|p| decode(text, p))
+        .is_some_and(|(c, _)| is_word(c, ascii));
+    let after = decode(text, pos).is_some_and(|(c, _)| is_word(c, ascii));
+    before != after
+}
+
 pub(super) fn is_word(c: u32, ascii: bool) -> bool {
     if ascii || c < 128 {
         return c < 128 && (c as u8).is_ascii_alphanumeric() || c == '_' as u32;
@@ -188,7 +211,14 @@ impl Run<'_> {
                     return Ok(true);
                 }
                 Inst::Bytes(b) => {
-                    if text[pos..].starts_with(b) {
+                    // Short literals compared here: `starts_with` calls
+                    // `memcmp`.
+                    let found = match **b {
+                        [x] => text.get(pos) == Some(&x),
+                        [x, y] => text.get(pos..pos + 2) == Some(&[x, y][..]),
+                        _ => text[pos..].starts_with(b),
+                    };
+                    if found {
                         pos += b.len();
                         pc += 1;
                         true
@@ -212,6 +242,66 @@ impl Run<'_> {
                     }
                     _ => false,
                 },
+                Inst::Literals(i) => {
+                    match literal_from(&prog.literals[*i as usize], text, pos, 0) {
+                        Some((k, end, more)) => {
+                            if more {
+                                cache.stack.push(Frame::Literals {
+                                    pc: pc as u32,
+                                    pos,
+                                    next: k + 1,
+                                });
+                            }
+                            pos = end;
+                            pc += 1;
+                            true
+                        }
+                        None => false,
+                    }
+                }
+                Inst::Run {
+                    set,
+                    min,
+                    max,
+                    possessive,
+                } => {
+                    let (set, min, max) = (*set, *min, *max);
+                    let mut p = pos;
+                    let mut count = 0;
+                    let mut low = if min == 0 { pos } else { NONE };
+                    while count < max {
+                        let Some((c, len)) = decode(text, p) else {
+                            break;
+                        };
+                        let taken = match set {
+                            RUN_ANY => true,
+                            RUN_ANY_BUT_NEWLINE => c != '\n' as u32,
+                            i => prog.sets[i as usize].contains(c),
+                        };
+                        if !taken {
+                            break;
+                        }
+                        p += len;
+                        count += 1;
+                        if count == min {
+                            low = p;
+                        }
+                    }
+                    if count < min {
+                        false
+                    } else {
+                        if !*possessive && p > low {
+                            cache.stack.push(Frame::Run {
+                                pc: pc as u32 + 1,
+                                low,
+                                pos: p,
+                            });
+                        }
+                        pos = p;
+                        pc += 1;
+                        true
+                    }
+                }
                 Inst::AnyButNewline => match decode(text, pos) {
                     Some((c, len)) if c != '\n' as u32 => {
                         pos += len;
@@ -507,6 +597,50 @@ impl Run<'_> {
                         pos = at;
                         continue 'run;
                     }
+                    Frame::Literals {
+                        pc: p,
+                        pos: at,
+                        next,
+                    } => {
+                        let Inst::Literals(i) = &prog.insts[p as usize] else {
+                            unreachable!("a Literals frame for another instruction");
+                        };
+                        if let Some((k, end, more)) =
+                            literal_from(&prog.literals[*i as usize], text, at, next)
+                        {
+                            if self.budget == 0 {
+                                return Err(Limit);
+                            }
+                            self.budget -= 1;
+                            if more {
+                                cache.stack.push(Frame::Literals {
+                                    pc: p,
+                                    pos: at,
+                                    next: k + 1,
+                                });
+                            }
+                            pc = p as usize + 1;
+                            pos = end;
+                            continue 'run;
+                        }
+                    }
+                    Frame::Run {
+                        pc: p,
+                        low,
+                        pos: at,
+                    } => {
+                        if self.budget == 0 {
+                            return Err(Limit);
+                        }
+                        self.budget -= 1;
+                        let q = back(text, at).unwrap_or(low);
+                        if q > low {
+                            cache.stack.push(Frame::Run { pc: p, low, pos: q });
+                        }
+                        pc = p as usize;
+                        pos = q;
+                        continue 'run;
+                    }
                     Frame::Slot { slot, old } => cache.slots[slot as usize] = old,
                     Frame::Counter { counter, old } => cache.counters[counter as usize] = old,
                     Frame::Empty { slot, old } => cache.empties[slot as usize] = old,
@@ -588,6 +722,26 @@ impl Run<'_> {
     }
 }
 
+/// The first of the literals that can start with the byte at `pos`, from
+/// the `from`-th, that matches there: its place among them, where it ends,
+/// and whether later ones are left to try.
+fn literal_from(lits: &Literals, text: &[u8], pos: usize, from: u32) -> Option<(u32, usize, bool)> {
+    let candidates = lits.by_byte.get(*text.get(pos)? as usize)?;
+    for (k, &i) in candidates.iter().enumerate().skip(from as usize) {
+        let end = match &lits.alts[i as usize] {
+            // The first byte is known to match.
+            Literal::Bytes(b) => (text.len() >= pos + b.len()
+                && text[pos + 1..pos + b.len()] == b[1..])
+                .then(|| pos + b.len()),
+            Literal::Fold(chars) => fold_match(text, pos, chars),
+        };
+        if let Some(end) = end {
+            return Some((k as u32, end, k + 1 < candidates.len()));
+        }
+    }
+    None
+}
+
 /// `n` characters back from `pos`.
 fn back_chars(text: &[u8], pos: usize, n: u32) -> Option<usize> {
     let mut p = pos;
@@ -619,7 +773,13 @@ fn cut(stack: &mut Vec<Frame>) {
     let mut w = b;
     for r in b + 1..stack.len() {
         let f = stack[r];
-        if !matches!(f, Frame::Choice { .. } | Frame::Behind { .. }) {
+        if !matches!(
+            f,
+            Frame::Choice { .. }
+                | Frame::Literals { .. }
+                | Frame::Run { .. }
+                | Frame::Behind { .. }
+        ) {
             stack[w] = f;
             w += 1;
         }
@@ -648,7 +808,10 @@ fn unwind_to_barrier(cache: &mut Cache, keep: &mut usize) {
                 group,
                 start,
             } => cache.opens.insert(index as usize, (group, start)),
-            Frame::Choice { .. } | Frame::Behind { .. } => {}
+            Frame::Choice { .. }
+            | Frame::Literals { .. }
+            | Frame::Run { .. }
+            | Frame::Behind { .. } => {}
         }
     }
 }

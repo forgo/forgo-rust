@@ -12,6 +12,19 @@ pub(crate) enum Inst {
     Bytes(Box<[u8]>),
     /// These characters, each compared folded.
     Fold(Box<[char]>),
+    /// An alternation of literals (`Prog::literals[.0]`): the first that
+    /// matches, in order, the later ones tried on backtracking.
+    Literals(u32),
+    /// A greedy repeat of one character (of set `set`, or [`RUN_ANY`] or
+    /// [`RUN_ANY_BUT_NEWLINE`]): the longest run taken at once, then given
+    /// back a character at a time, unless `possessive` (what follows can't
+    /// start with a character of the run, so giving back can't help).
+    Run {
+        set: u32,
+        min: u32,
+        max: u32,
+        possessive: bool,
+    },
     /// One character in a set.
     Set(u32),
     AnyButNewline,
@@ -72,6 +85,7 @@ pub(crate) enum Inst {
 pub(crate) struct Prog {
     pub(crate) insts: Vec<Inst>,
     pub(crate) sets: Vec<CharSet>,
+    pub(crate) literals: Vec<Literals>,
     /// Capture slots: two per group, group 0 included.
     pub(crate) slots: usize,
     pub(crate) counters: usize,
@@ -80,9 +94,28 @@ pub(crate) struct Prog {
     pub(crate) start: u32,
     /// The bytes a match can start with, if limited (no empty match).
     pub(crate) first: Option<Box<[bool; 256]>>,
+    /// What every match holds, from its start on: for each requirement,
+    /// one of its bytes. Where one is missing from the rest of the text,
+    /// nothing matches.
+    pub(crate) required: Box<[Box<[u8]>]>,
     /// Matches can only start where the search starts (`\G`), or at the
     /// text's start (`\A`).
     pub(crate) anchor: Anchor,
+    /// Matches can only start at a word boundary (`\b` before anything
+    /// is matched): whether it's the ASCII one.
+    pub(crate) boundary: Option<bool>,
+}
+
+/// The alternatives of an [`Inst::Literals`], and for each byte the ones
+/// that can start with it, in order.
+pub(crate) struct Literals {
+    pub(crate) alts: Vec<Literal>,
+    pub(crate) by_byte: Vec<Vec<u32>>,
+}
+
+pub(crate) enum Literal {
+    Bytes(Box<[u8]>),
+    Fold(Box<[char]>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,7 +123,18 @@ pub(crate) enum Anchor {
     None,
     SearchStart,
     TextStart,
+    /// `^`: at the start or after a newline (not at the end).
+    LineStart,
 }
+
+/// [`Inst::Run`] of any character.
+pub(crate) const RUN_ANY: u32 = u32::MAX;
+/// [`Inst::Run`] of any character but a newline.
+pub(crate) const RUN_ANY_BUT_NEWLINE: u32 = u32::MAX - 1;
+
+/// The bytes what follows a node must start with (it consumes a
+/// character), or `None` when that isn't known.
+type Follow = Option<Box<[bool; 256]>>;
 
 /// Programs no bigger than this.
 const MAX_INSTS: usize = 1 << 22;
@@ -101,12 +145,14 @@ pub(crate) fn compile(parsed: &Parsed) -> Result<Prog, Error> {
     let mut c = Compiler {
         insts: Vec::new(),
         sets: Vec::new(),
+        literals: Vec::new(),
         counters: 0,
         empties: 0,
         groups: &parsed.groups,
         called: vec![false; parsed.groups.len()],
         subs: vec![None; parsed.groups.len()],
         patches: Vec::new(),
+        follow: None,
     };
     mark_called(&parsed.node, &mut c.called);
     for g in parsed.groups.iter().flatten() {
@@ -179,22 +225,105 @@ pub(crate) fn compile(parsed: &Parsed) -> Result<Prog, Error> {
         });
     }
     let anchor = anchor_of(&parsed.node);
+    let boundary = leading_boundary(&parsed.node);
     let first = first_bytes(&parsed.node);
+    // The most selective few: each costs a look through the text.
+    let mut required = requirements(&parsed.node);
+    required.sort();
+    required.dedup();
+    required.retain(|r| r.len() <= 64);
+    required.sort_by_key(|r| r.len());
+    required.truncate(3);
     Ok(Prog {
         insts: c.insts,
         sets: c.sets,
+        literals: c.literals,
         slots: 2 * parsed.groups.len(),
         counters: c.counters,
         empties: c.empties,
         start,
         first,
+        required: required.into_iter().map(Vec::into_boxed_slice).collect(),
         anchor,
+        boundary,
     })
+}
+
+/// What every match of `node` holds, at or after where it starts: for
+/// each requirement, one of its bytes (sorted, without repeats).
+fn requirements(node: &Node) -> Vec<Vec<u8>> {
+    let bytes_of =
+        |set: &[bool; 256]| -> Vec<u8> { (0..=255u8).filter(|&b| set[b as usize]).collect() };
+    match node {
+        Node::Literal(chars) => {
+            let mut v: Vec<Vec<u8>> = Vec::new();
+            for c in chars {
+                let mut b = [0u8; 4];
+                for &x in c.encode_utf8(&mut b).as_bytes() {
+                    v.push(vec![x]);
+                }
+            }
+            v
+        }
+        // Only the first character: a folding can span several (`ß`
+        // matches `ss`).
+        Node::LiteralFold(chars) => match chars.first() {
+            Some(&c) => {
+                let mut set = [false; 256];
+                super::charset::fold_starters(c as u32).first_bytes(&mut set);
+                vec![bytes_of(&set)]
+            }
+            None => Vec::new(),
+        },
+        Node::Set(set) => {
+            let mut bytes = [false; 256];
+            set.first_bytes(&mut bytes);
+            vec![bytes_of(&bytes)]
+        }
+        Node::Concat(v) => v.iter().flat_map(requirements).collect(),
+        Node::Alt(v) => one_of(v.iter().map(requirements).collect()),
+        Node::Cond { yes, no, .. } => one_of(vec![requirements(yes), requirements(no)]),
+        Node::Group(_, n) | Node::Atomic(n) => requirements(n),
+        Node::Repeat { node, min, .. } if *min >= 1 => requirements(node),
+        // A look-ahead's text comes after where it stands.
+        Node::Look {
+            node,
+            behind: false,
+            negative: false,
+        } => requirements(node),
+        _ => Vec::new(),
+    }
+}
+
+/// What a match of one of the branches holds: the bytes all of them
+/// require, and one of each branch's most selective requirement.
+fn one_of(branches: Vec<Vec<Vec<u8>>>) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let Some(first) = branches.first() else {
+        return out;
+    };
+    for r in first {
+        if r.len() == 1 && branches[1..].iter().all(|b| b.contains(r)) && !out.contains(r) {
+            out.push(r.clone());
+        }
+    }
+    let mut union = Vec::new();
+    for b in &branches {
+        let Some(best) = b.iter().min_by_key(|r| r.len()) else {
+            return out;
+        };
+        union.extend_from_slice(best);
+    }
+    union.sort_unstable();
+    union.dedup();
+    out.push(union);
+    out
 }
 
 struct Compiler<'a> {
     insts: Vec<Inst>,
     sets: Vec<CharSet>,
+    literals: Vec<Literals>,
     counters: usize,
     empties: usize,
     groups: &'a [Option<Node>],
@@ -205,6 +334,9 @@ struct Compiler<'a> {
     /// Calls to patch with their subroutine's address: (instruction,
     /// group).
     patches: Vec<(usize, usize)>,
+    /// What follows the node being compiled (subroutines return to many
+    /// places: unknown there).
+    follow: Follow,
 }
 
 impl Compiler<'_> {
@@ -215,6 +347,75 @@ impl Compiler<'_> {
 
     fn pc(&self) -> u32 {
         self.insts.len() as u32
+    }
+
+    /// Compiles `node` with `follow` after it.
+    fn node_followed(&mut self, node: &Node, follow: Follow) -> Result<(), Error> {
+        let outer = std::mem::replace(&mut self.follow, follow);
+        let r = self.node(node);
+        self.follow = outer;
+        r
+    }
+
+    /// What follows each node of a sequence: the first bytes of the nodes
+    /// after it, and of what follows the sequence where those can all
+    /// match empty.
+    fn concat_follows(&self, v: &[Node]) -> Vec<Follow> {
+        let mut out = vec![None; v.len()];
+        let mut after = self.follow.clone();
+        for i in (0..v.len()).rev() {
+            out[i] = after.clone();
+            let mut set = Box::new([false; 256]);
+            let empty = first(&v[i], &mut set);
+            after = if !empty {
+                Some(set)
+            } else {
+                after.map(|a| {
+                    for (s, a) in set.iter_mut().zip(a.iter()) {
+                        *s |= *a;
+                    }
+                    set
+                })
+            };
+        }
+        out
+    }
+
+    /// A greedy repeat of one character, as an [`Inst::Run`].
+    fn run(&mut self, node: &Node, min: u32, max: u32) -> bool {
+        let (set, starts) = match node {
+            Node::Set(set) if set.is_full() => (RUN_ANY, None),
+            Node::Set(set) => {
+                let mut starts = [false; 256];
+                set.first_bytes(&mut starts);
+                self.sets.push((**set).clone());
+                (self.sets.len() as u32 - 1, Some(starts))
+            }
+            Node::Literal(chars) if chars.len() == 1 => {
+                let c = chars[0] as u32;
+                let set = CharSet::from_ranges([(c, c)]);
+                let mut starts = [false; 256];
+                set.first_bytes(&mut starts);
+                self.sets.push(set);
+                (self.sets.len() as u32 - 1, Some(starts))
+            }
+            Node::AnyButNewline => (RUN_ANY_BUT_NEWLINE, None),
+            Node::Any => (RUN_ANY, None),
+            _ => return false,
+        };
+        let possessive = match (starts, &self.follow) {
+            (Some(starts), Some(follow)) => {
+                !starts.iter().zip(follow.iter()).any(|(a, b)| *a && *b)
+            }
+            _ => false,
+        };
+        self.emit(Inst::Run {
+            set,
+            min,
+            max,
+            possessive,
+        });
+        true
     }
 
     fn check_size(&self) -> Result<(), Error> {
@@ -260,9 +461,35 @@ impl Compiler<'_> {
                 self.emit(Inst::Keep);
             }
             Node::Concat(v) => {
-                for n in v {
-                    self.node(n)?;
+                let follows = self.concat_follows(v);
+                for (n, f) in v.iter().zip(follows) {
+                    self.node_followed(n, f)?;
                 }
+            }
+            Node::Alt(v) if v.len() >= 3 && v.iter().all(is_literal) => {
+                let mut by_byte = vec![Vec::new(); 256];
+                let alts = v
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| {
+                        let mut starts = [false; 256];
+                        first(n, &mut starts);
+                        for (b, s) in starts.iter().enumerate() {
+                            if *s {
+                                by_byte[b].push(i as u32);
+                            }
+                        }
+                        match n {
+                            Node::Literal(chars) => {
+                                Literal::Bytes(chars.iter().collect::<String>().into_bytes().into())
+                            }
+                            Node::LiteralFold(chars) => Literal::Fold(chars.clone().into()),
+                            _ => unreachable!("checked by is_literal"),
+                        }
+                    })
+                    .collect();
+                self.literals.push(Literals { alts, by_byte });
+                self.emit(Inst::Literals(self.literals.len() as u32 - 1));
             }
             Node::Alt(v) => {
                 // Split(a, next) a Jmp(end) Split(b, next) b Jmp(end) ... z
@@ -312,7 +539,12 @@ impl Compiler<'_> {
                 node: body,
                 behind,
                 negative,
-            } => self.look(body, *behind, *negative)?,
+            } => {
+                let outer = self.follow.take();
+                let r = self.look(body, *behind, *negative);
+                self.follow = outer;
+                r?
+            }
             Node::Backref { groups, fold } => {
                 self.emit(Inst::Backref {
                     groups: groups.iter().map(|&g| g as u32).collect(),
@@ -352,7 +584,7 @@ impl Compiler<'_> {
                 // matched, `no` isn't tried.
                 self.emit(Inst::AtomicStart);
                 let split = self.emit(Inst::Split(0, 0));
-                self.node(cond)?;
+                self.node_followed(cond, None)?;
                 self.emit(Inst::AtomicEnd);
                 self.node(yes)?;
                 let jump = self.emit(Inst::Jmp(0));
@@ -420,6 +652,17 @@ impl Compiler<'_> {
         if max == 0 {
             return Ok(());
         }
+        if greedy && self.run(node, min, max) {
+            return Ok(());
+        }
+        // The body is followed by itself or by what follows the repeat.
+        let outer = self.follow.take();
+        let r = self.repeat_body(node, min, max, greedy);
+        self.follow = outer;
+        r
+    }
+
+    fn repeat_body(&mut self, node: &Node, min: u32, max: u32, greedy: bool) -> Result<(), Error> {
         let can_be_empty = node.char_lengths(self.groups).0 == 0;
         // Small enough: write the copies out.
         let size = self.size_of(node);
@@ -550,6 +793,11 @@ impl Compiler<'_> {
     }
 }
 
+/// A literal that matches at least one character.
+fn is_literal(node: &Node) -> bool {
+    matches!(node, Node::Literal(c) | Node::LiteralFold(c) if !c.is_empty())
+}
+
 fn has_call(node: &Node) -> bool {
     match node {
         Node::Call(_) => true,
@@ -663,12 +911,44 @@ fn walk_first(node: &Node, target: usize, parsed: &Parsed, seen: &mut Vec<bool>)
     }
 }
 
+/// Whether every match starts at a `\b`, checked before anything is
+/// matched (among the zero-width items a match starts with): whether
+/// it's the ASCII one.
+fn leading_boundary(node: &Node) -> Option<bool> {
+    match node {
+        Node::Assert(Assert::WordBoundary {
+            negated: false,
+            ascii,
+        }) => Some(*ascii),
+        Node::Concat(v) => {
+            for n in v {
+                if let Some(b) = leading_boundary(n) {
+                    return Some(b);
+                }
+                if !matches!(n, Node::Assert(_) | Node::Look { .. } | Node::Empty) {
+                    return None;
+                }
+            }
+            None
+        }
+        Node::Group(_, n) | Node::Atomic(n) => leading_boundary(n),
+        Node::Alt(v) => {
+            let first = leading_boundary(v.first()?)?;
+            v.iter()
+                .all(|n| leading_boundary(n) == Some(first))
+                .then_some(first)
+        }
+        _ => None,
+    }
+}
+
 /// Whether every match must start where the search starts, or at the
 /// text's start.
 fn anchor_of(node: &Node) -> Anchor {
     match node {
         Node::Assert(Assert::SearchStart) => Anchor::SearchStart,
         Node::Assert(Assert::TextStart) => Anchor::TextStart,
+        Node::Assert(Assert::LineStart) => Anchor::LineStart,
         Node::Concat(v) => match v.first() {
             Some(n) => anchor_of(n),
             None => Anchor::None,

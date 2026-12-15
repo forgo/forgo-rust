@@ -311,9 +311,41 @@ pub(crate) struct Scanner {
 /// What each pattern of each scanner last found on the current text: a
 /// search from a later position finds the same, unless it started before
 /// (vscode-oniguruma's cache).
-#[derive(Default)]
 pub(crate) struct ScanMemo {
-    entries: std::collections::HashMap<u64, Vec<Option<Remembered>>>,
+    entries: std::collections::HashMap<u64, Vec<Option<Remembered>>, IdHash>,
+    /// Where each byte last occurs in the text of `last_epoch`.
+    last_bytes: Box<[u32; 256]>,
+    last_epoch: u64,
+}
+
+impl Default for ScanMemo {
+    fn default() -> Self {
+        ScanMemo {
+            entries: Default::default(),
+            last_bytes: Box::new([0; 256]),
+            last_epoch: u64::MAX,
+        }
+    }
+}
+
+/// Hashes scanner ids, which are distinct counters: as they are.
+type IdHash = std::hash::BuildHasherDefault<IdHasher>;
+
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl std::hash::Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(b);
+        }
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = n;
+    }
 }
 
 /// (text epoch, searched from, what was found).
@@ -374,6 +406,11 @@ impl Scanner {
         if memo.entries.len() > 4096 {
             memo.clear();
         }
+        if memo.last_epoch != epoch {
+            crate::regex::last_bytes(line, &mut memo.last_bytes);
+            memo.last_epoch = epoch;
+        }
+        let last_bytes = &*memo.last_bytes;
         let n = self.patterns.len();
         let remembered = memo.entries.entry(self.id).or_insert_with(|| vec![None; n]);
         let mut best: Option<(usize, usize)> = None;
@@ -393,7 +430,10 @@ impl Scanner {
                 Some(f) => f,
                 None => {
                     // A search that gives up finds nothing, as in VS Code.
-                    let f = regex.search(line, start, cache).ok().flatten();
+                    let f = regex
+                        .search_at_most(line, start, cache, last_bytes)
+                        .ok()
+                        .flatten();
                     remembered[i] = Some((epoch, start, f.clone()));
                     f
                 }

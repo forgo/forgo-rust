@@ -146,18 +146,31 @@ impl CharSet {
     /// (simple case folding), for case-insensitive matching.
     pub(crate) fn add_case_variants(&mut self) {
         self.settle();
-        let mut extra = Vec::new();
-        for &(folded, start, len) in unicode::FOLD_GROUPS.iter() {
-            let members = &unicode::FOLD_MEMBERS[start as usize..start as usize + len as usize];
-            if members.iter().any(|&m| self.contains(m)) || self.contains(folded) {
-                extra.push((folded, folded));
-                extra.extend(members.iter().map(|&m| (m, m)));
+        // The fold groups with a character in the set: found from the
+        // set's ranges in an index of every character of every group.
+        let index = fold_index();
+        let mut groups = Vec::new();
+        for &(a, b) in &self.ranges {
+            let from = index.partition_point(|&(c, _)| c < a);
+            for &(c, g) in &index[from..] {
+                if c > b {
+                    break;
+                }
+                groups.push(g);
             }
         }
-        if !extra.is_empty() {
-            self.ranges.extend(extra);
-            self.normalize();
+        if groups.is_empty() {
+            return;
         }
+        groups.sort_unstable();
+        groups.dedup();
+        for g in groups {
+            let (folded, start, len) = unicode::FOLD_GROUPS[g as usize];
+            self.ranges.push((folded, folded));
+            let members = &unicode::FOLD_MEMBERS[start as usize..start as usize + len as usize];
+            self.ranges.extend(members.iter().map(|&m| (m, m)));
+        }
+        self.normalize();
     }
 
     #[inline]
@@ -245,6 +258,23 @@ fn lead(c: u32) -> u8 {
         0x800..=0xFFFF => 0xE0 | (c >> 12) as u8,
         _ => 0xF0 | (c >> 18) as u8,
     }
+}
+
+/// Every character of every fold group (its folded form and members),
+/// sorted, with its group.
+fn fold_index() -> &'static [(u32, u32)] {
+    static INDEX: std::sync::OnceLock<Vec<(u32, u32)>> = std::sync::OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut v = Vec::new();
+        for (g, &(folded, start, len)) in unicode::FOLD_GROUPS.iter().enumerate() {
+            v.push((folded, g as u32));
+            for &m in &unicode::FOLD_MEMBERS[start as usize..start as usize + len as usize] {
+                v.push((m, g as u32));
+            }
+        }
+        v.sort_unstable();
+        v
+    })
 }
 
 /// What `c` folds to (simple case folding); itself if nothing.
