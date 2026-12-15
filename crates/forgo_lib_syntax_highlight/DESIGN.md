@@ -345,6 +345,43 @@ to 2.90 MB/s, Python +10%, JavaScript and Markdown +4%. Without LTO,
 Markdown read 5% slower in two runs, then faster with LTO and in a
 direct loop: the code's layout, as JSON's J6 found.
 
+### H10d: look-behinds by length
+
+After H10c, two patterns were two thirds of CSS's VM steps, at 108–125
+steps each place they were tried. Both begin with a look-behind of six
+alternatives, from zero characters (`^`) to seven (an escape,
+`\\(?:[0-9a-fA-F]{1,6}|.)`): as one look-behind, each of its eight
+starts ran all six alternatives, most of which couldn't end where the
+look-behind stands. Oniguruma divides a look-behind into one per
+alternative when their lengths are fixed; dividing is the same answer
+for any lengths, as long as nothing is captured, and this one captures
+(`(^|[^\:])\s`). So:
+
+- alternatives of different, known lengths (at most 64 lengths in all)
+  become look-behinds of their own where that's the same: a negative
+  look-behind, or one without groups;
+- otherwise the look-behind becomes an atomic alternation of look-behinds
+  of one length each, nearest first, each holding the alternatives that
+  can be that long, in order (`behind_by_length`). That's the order the
+  single look-behind tries them in (each start, nearest first, then its
+  alternatives), so the first to match, and what it captures, are the
+  same; atomic, as a look-behind is never tried again. A test checks
+  captures against Oniguruma's.
+
+It's all in the compiler. A first version, an instruction choosing the
+alternatives by length, took 2–4% from TypeScript's speed with no fewer
+steps there: the VM's loop grew. CSS's steps per byte: 55.7 to 27.9.
+With fat LTO, CSS 2.30 to 3.16 MB/s (+38%); nothing else moves.
+
+Tried and dropped: giving a run back only to where what follows can
+start (its follow set, as Oniguruma's `.*x` peeks). TypeScript took 13%
+fewer steps and no less time (the steps saved were cheap), and Markdown
+lost 4–6% to the check on every give-back.
+
+Found, not changed: Oniguruma rejects groups in a negative look-behind
+(`(?<!(a)b|c)`, error −122); this engine accepts them. No VS Code
+grammar has one.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

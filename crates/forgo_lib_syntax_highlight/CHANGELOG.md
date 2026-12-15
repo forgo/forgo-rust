@@ -105,6 +105,10 @@ The first release (not yet published).
   holding a `repeat-[xy]` or `overflow-[xy]`, were tried name by name.
   CSS highlights about 1.55 times as fast, Python 10% faster, JavaScript
   and Markdown 4%.
+- Look-behinds whose alternatives differ in length try each alternative
+  only at the starts it can have: CSS's selectors begin with one of zero
+  to seven characters, whose six alternatives were all tried at each of
+  eight starts. CSS highlights another third faster.
 - About a quarter of the allocations: matches of up to eight groups are
   kept in place, scope lists share their nodes as tokens repeat them,
   rule names are borrowed, injections' selectors are matched once per
