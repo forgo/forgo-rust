@@ -1,0 +1,56 @@
+# Benchmarks and comparisons of forgo_lib_syntax_highlight with the other
+# syntax highlighters: syntect and tree-sitter-highlight in Rust, Shiki in
+# JavaScript (through Node).
+#
+# Not a member of the root workspace (see the root Cargo.toml `exclude`):
+# it has its own [workspace] and Cargo.lock, so the crates it compares
+# against never appear in the main lockfile. forgo_lib_syntax_highlight
+# itself stays dependency-free.
+#
+#   scripts/fetch-inputs.sh
+#   cargo run --release --manifest-path crates/forgo_lib_syntax_highlight_bench/Cargo.toml --bin quick
+#
+# See README.md.
+
+[package]
+name = "forgo_lib_syntax_highlight_bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+forgo_lib_syntax_highlight = { path = "../forgo_lib_syntax_highlight" }
+forgo_bench_harness = { path = "../forgo_bench_harness" }
+syntect = { version = "=5.3.0", default-features = false, features = ["default-fancy"] }
+tree-sitter = "=0.27.3"
+tree-sitter-highlight = "=0.27.3"
+tree-sitter-rust = "=0.24.2"
+tree-sitter-javascript = "=0.25.0"
+tree-sitter-typescript = "=0.23.2"
+tree-sitter-python = "=0.25.0"
+tree-sitter-go = "=0.25.0"
+tree-sitter-json = "=0.24.8"
+tree-sitter-css = "=0.25.0"
+
+[[test]]
+name = "harness"
+
+# Cargo's release defaults, written out so every benchmark crate builds the
+# same way, plus line tables for profilers.
+[profile.release]
+opt-level = 3
+debug = 1
+lto = false
+codegen-units = 16
+incremental = false
+panic = "unwind"
+
+# The same with fat LTO, to check that the rankings don't depend on it:
+# `cargo run --profile release-lto --bin report -- run`.
+[profile.release-lto]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
