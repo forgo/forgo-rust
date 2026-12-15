@@ -123,6 +123,21 @@ impl RawGrammar {
     pub(crate) fn rule(&self, id: RawId) -> &RawRule {
         &self.rules[id as usize]
     }
+
+    /// The other grammars this one includes, by scope name.
+    pub(crate) fn included_scopes(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .rules
+            .iter()
+            .filter_map(|r| r.include.as_deref())
+            .filter(|i| !i.is_empty() && !i.starts_with('#') && !i.starts_with('$'))
+            .map(|i| i.split('#').next().unwrap_or(i).to_string())
+            .filter(|s| *s != self.scope_name)
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
 }
 
 struct Builder<'a> {

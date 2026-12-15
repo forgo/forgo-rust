@@ -19,6 +19,7 @@ jobs:
           - forgo_lib_markdown
           - forgo_lib_semver
           - forgo_lib_syntax_highlight
+          - forgo_lib_syntax_highlight_wasm
           - forgo_lib_toml
           - forgo_lib_yaml
     steps:
@@ -83,6 +84,7 @@ jobs:
           - forgo_lib_markdown
           - forgo_lib_semver
           - forgo_lib_syntax_highlight
+          - forgo_lib_syntax_highlight_wasm
           - forgo_lib_toml
           - forgo_lib_yaml
     steps:
@@ -128,6 +130,16 @@ jobs:
           ONIGURUMA_ORACLE_REQUIRED: "1"
           COMMONMARK_SPEC_REQUIRED: "1"
           GFM_SPEC_REQUIRED: "1"
+      - name: Build the WebAssembly package; test it in Node and a browser
+        if: matrix.project == 'forgo_lib_syntax_highlight_wasm'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          crates/forgo_lib_syntax_highlight_wasm/scripts/install-wasm-bindgen.sh
+          crates/forgo_lib_syntax_highlight_wasm/scripts/build.sh
+          node crates/forgo_lib_syntax_highlight_wasm/tests/node.mjs
+          crates/forgo_lib_syntax_highlight_wasm/scripts/test-browser.sh
+        env:
+          BROWSER_REQUIRED: "1"
       # Release builds check a value replaced in place on its own; debug
       # builds always parse the result again. These tests check what is
       # written, so they cover the release path too.

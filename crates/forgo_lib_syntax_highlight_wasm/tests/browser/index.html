@@ -1,0 +1,41 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>forgo_lib_syntax_highlight_wasm in a browser</title>
+<!-- Opened by scripts/test-browser.sh in a headless browser, which reads
+     the result back from #result. -->
+<pre><code id="html" class="language-rust">fn main() { let x = 1; }</code></pre>
+<pre><code id="ranges" class="language-json">{"a": [1, true, null]}</code></pre>
+<pre><code id="python" class="language-python">def f(): return None</code></pre>
+<pre id="result">running</pre>
+<script type="module">
+  import * as hl from "../../pkg/index.js";
+  const failures = [];
+  const check = (name, ok) => { if (!ok) failures.push(name); };
+  try {
+    await hl.load();
+    const html = document.getElementById("html");
+    hl.highlightElement(html);
+    check("html mode writes spans", html.querySelector("span[style]") !== null);
+    check("html mode keeps the text", html.textContent === "fn main() { let x = 1; }");
+
+    const ranges = document.getElementById("ranges");
+    hl.highlightElement(ranges, { mode: "ranges" });
+    if (globalThis.CSS?.highlights) {
+      check("ranges mode adds no elements", ranges.children.length === 0);
+      check("ranges mode keeps the text", ranges.textContent === '{"a": [1, true, null]}');
+      check("ranges mode registers highlights", CSS.highlights.size > 0);
+      let n = 0;
+      for (const h of CSS.highlights.values()) n += h.size;
+      check("ranges mode paints ranges", n >= 4);
+    }
+
+    check("python loads on demand", (await hl.loadLanguage("python")) === "python");
+    const py = document.getElementById("python");
+    hl.highlightElement(py, { format: "classes" });
+    check("python highlights", py.querySelector('[class="hl-storage.type.function.python"]') !== null);
+  } catch (e) {
+    failures.push(`threw: ${e}`);
+  }
+  document.getElementById("result").textContent =
+    failures.length === 0 ? "ALL PASSED" : `FAILED: ${failures.join("; ")}`;
+</script>

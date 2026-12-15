@@ -1,0 +1,37 @@
+[package]
+name = "forgo_lib_syntax_highlight_wasm"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "forgo_lib_syntax_highlight in the browser: WebAssembly and a JavaScript wrapper, VS Code's colours with grammars loaded on demand."
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["wasm", "fast-languages"]
+# The exports to JavaScript (wasm-bindgen).
+wasm = ["dep:wasm-bindgen"]
+# The languages with fast lexers, compiled in: JSON (with JSONC and JSON
+# Lines) and Rust. Other grammars are added at runtime (`loadGrammar`).
+fast-languages = [
+    "forgo_lib_syntax_highlight/fast",
+    "forgo_lib_syntax_highlight/lang-json",
+    "forgo_lib_syntax_highlight/lang-jsonc",
+    "forgo_lib_syntax_highlight/lang-jsonl",
+    "forgo_lib_syntax_highlight/lang-rust",
+]
+# Every built-in language compiled in (about 5 MB more).
+languages = ["forgo_lib_syntax_highlight/languages"]
+
+[dependencies]
+# The built-in themes always: inline styles, ANSI and ranges need one.
+forgo_lib_syntax_highlight = { path = "../forgo_lib_syntax_highlight", default-features = false, features = ["themes"] }
+wasm-bindgen = { version = "0.2", optional = true }
+
+[package.metadata.docs.rs]
+all-features = true

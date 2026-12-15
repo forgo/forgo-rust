@@ -1,0 +1,11 @@
+{
+  "name": "forgo-syntax-highlight",
+  "version": "0.0.0",
+  "description": "Code coloured as VS Code colours it, from WebAssembly: HTML with inline styles or classes, or ranges for the CSS Custom Highlight API.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "highlight.js", "highlight.d.ts", "highlight_bg.wasm", "grammars/"]
+}
