@@ -425,10 +425,11 @@ impl Scanner {
             // From where to search, if at all: what's remembered may say
             // there's nothing to find before `before`, or what's first.
             let mut from = start;
-            let reuse = match &remembered[i] {
+            // Where its match starts: remembered, or searched for.
+            let remembered_at = match &remembered[i] {
                 Some((g, f, upto, found)) if *g == epoch && *f <= start && !self.anchored[i] => {
-                    match found {
-                        Some(c) if c.get(0).is_some_and(|r| r.0 >= start) => Some(Some(c.clone())),
+                    match found.as_ref().map(|c| c.get(0).map_or(usize::MAX, |r| r.0)) {
+                        Some(at) if at >= start => Some(Some(at)),
                         Some(_) => None,
                         None if *upto >= before => Some(None),
                         None => {
@@ -439,8 +440,8 @@ impl Scanner {
                 }
                 _ => None,
             };
-            let found = match reuse {
-                Some(f) => f,
+            let at = match remembered_at {
+                Some(at) => at,
                 None => {
                     // A search that gives up finds nothing, as in VS Code.
                     let f = regex
@@ -449,13 +450,13 @@ impl Scanner {
                         .flatten();
                     // Nothing in [start, from) either: what's found is the
                     // first from `start`.
+                    let at = f.as_ref().map(|c| c.get(0).map_or(usize::MAX, |r| r.0));
                     let upto = if f.is_some() { usize::MAX } else { before };
-                    remembered[i] = Some((epoch, start, upto, f.clone()));
-                    f
+                    remembered[i] = Some((epoch, start, upto, f));
+                    at
                 }
             };
-            let Some(c) = found else { continue };
-            let at = c.get(0).map_or(usize::MAX, |r| r.0);
+            let Some(at) = at else { continue };
             if best.is_none_or(|(b, _)| at < b) {
                 best = Some((at, i));
                 if at == start {
