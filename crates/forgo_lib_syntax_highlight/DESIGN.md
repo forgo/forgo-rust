@@ -452,6 +452,95 @@ loaded at runtime, the `Highlighter` running them).
   hashes by the stack's rules and scopes, so an editor can stop
   re-highlighting at the first line whose end state is unchanged.
 
+## Generated lexers
+
+After H2b the user chose exact lexers only, and hand ports where they're
+reachable. Python's grammar turned out to need an exact port of some 4,000
+to 6,000 lines (106 begin/end rules, against Rust's dozen), and the user
+asked to reconsider generating lexers from the grammars instead. This
+section was proposed for review; the decisions are below it.
+
+### What the numbers say
+
+- **The grammars are big.** VS Code's 83 grammars hold 8,964 distinct
+  regexes, which compile to 484,028 VM instructions. TypeScript alone has
+  366 regexes and 43,802 instructions; C++ and JavaScript about as many.
+- **Where the time goes** (TypeScript, after H10b): the regex VM about
+  two thirds, the scanner (choosing among a context's patterns) about a
+  quarter, the tokenizer and the output the rest.
+- **Where a first highlight's time went** (before G1): reading a
+  grammar's JSON, building its rules, and compiling the regexes it
+  reaches. TypeScript took 80 ms, CSS 20, Markdown 53 (its embedded
+  languages), against a millisecond for the fast lexers.
+- **Where the VM's time goes** (instrumented, on the bench inputs):
+  - most of it is saying no: only 2–16% of the VM's attempts match, and
+    the failing ones take 66–95% of its steps (TypeScript 95%);
+  - it's concentrated in count but not in code: in TypeScript, 10
+    patterns take half the steps and 95 take 90%, but those 95 hold 58,000
+    instructions; TypeScript's hottest, an arrow-function look-ahead of
+    1,018 instructions, ran 19,107 times, matched never, and took 122
+    steps each time to fail;
+  - TextMate's own machinery caps a regex-only speed-up: Rust through
+    TextMate needs 1.3 VM steps per byte yet runs at 8 MB/s, where the
+    hand lexer gives the same scopes at 61 MB/s (JSON: 14 against 81).
+
+### Decided (2026-12-15)
+
+The user's answers: go ahead with G1; for the rest, the order A, C, D
+below (replacing the G2 and G3 first proposed), with the plan's languages
+getting generated lexers by default and the others by feature.
+
+| Option | TypeScript (estimated) | Binary | Covers |
+|---|--:|---|---|
+| A. VM fixes for the shapes the step counts find | a little; CSS, Markdown, Go a lot | none | every language |
+| B. Hot patterns as generated Rust (G2 as proposed) | about 1.8× | 2–3.5 MB for TypeScript alone | chosen languages |
+| C. An automaton, built as it's needed, that rejects failing attempts cheaply; the VM confirms and captures | 2–3× | none (bounded memory) | every language, and added grammars |
+| D. Generated lexers: C's automata ahead of time, and a generated tokenizer loop | 6–7.5× (the hand lexers' ratio) | to measure, perhaps 0.2–1 MB a language | chosen languages |
+
+B is dominated: once C rejects the failing attempts, 5–14% of the VM's
+work is left for generated code to speed up, at the most binary.
+
+- **G1, faster first highlights.** Done: each pattern compiled once per
+  grammar (G1a), the compiler a quarter faster (G1b), grammars read and
+  built in half the time (G1c). What a first highlight of 2 KB still
+  spends, after them:
+
+  | Language | JSON | Rules | Compiling | Highlighting | In all |
+  |---|--:|--:|--:|--:|--:|
+  | TypeScript | 0.8 | 0.6 | 7.3 | 0.9 | 9.5 ms |
+  | CSS | 0.2 | 0.1 | 7.0 | 0.4 | 7.8 ms |
+  | C++ | 1.6 | 2.4 | 21.6 | 3.2 | 28.8 ms |
+  | HTML (CSS and JavaScript in it) | 0.6 | 0.6 | 12.7 | 1.2 | 15.2 ms |
+  | Markdown (TypeScript and Python blocks) | 8.2 | 7.1 | 10.0 | 0 | 24.9 ms |
+  | Go | 0.2 | 0.1 | 1.1 | 0.3 | 1.7 ms |
+
+  Storing compiled programs and rules would bring each to about 1–3 ms.
+  The programs of all 83 grammars (6,297 with their `\A` and `\G`
+  variants) encode to about 2.9 MB, of which about 1 MB is tables that
+  can be built again on loading; in place of the patterns' sources, with
+  the rules stored compactly, that's about today's 4.9 MB. They must
+  match the compiler, which C will change, and may hold C's automata too:
+  proposed after C, for the user to confirm.
+- **A** is H10c–H10f: alternations by first byte, look-behinds by
+  length, where each branch can start, the byte before. CSS about 2.1×,
+  Markdown +33%, Python +10%, Go +8%, JavaScript +6%, TypeScript 1–2%.
+  Tried and dropped: a run giving back only where what follows can start,
+  and an instruction for look-behinds by length (both cost other
+  languages 2–6%, through the VM loop's layout).
+- **C** next: for each pattern, an automaton over what the pattern can
+  match, made larger where it can't follow exactly (look-arounds it
+  can't fold in, back references, calls: anything), built state by state
+  as the text needs it, in a bounded cache. It answers whether a match
+  can start at a place; where it says no, the VM isn't run, and where it
+  says maybe, the VM decides and captures, so every answer is the VM's.
+  Where states grow past the cache, that pattern goes back to the VM
+  alone. TypeScript's arrow-function look-aheads are the first target.
+- **D** after C, measured against the hand lexers: the plan's languages
+  (JavaScript, TypeScript, Python, Go, YAML, shell, HTML, CSS, Markdown;
+  Rust and JSON have hand lexers, and TOML no VS Code grammar) by
+  default, each other language by a `compiled-<lang>` feature, so a wasm
+  build takes only what it needs.
+
 ## Front ends
 
 - **Rust crate** features:
