@@ -95,6 +95,11 @@ The first release (not yet published).
   and what follows a node is worked out only for the repeats that use
   it. Compiling every pattern of the 83 grammars takes 128 ms instead of
   168.
+- Alternations are tried by the byte at hand even when some of their
+  alternatives aren't literals: CSS's lists of 450 and 700 names, each
+  holding a `repeat-[xy]` or `overflow-[xy]`, were tried name by name.
+  CSS highlights about 1.55 times as fast, Python 10% faster, JavaScript
+  and Markdown 4%.
 - About a quarter of the allocations: matches of up to eight groups are
   kept in place, scope lists share their nodes as tokens repeat them,
   rule names are borrowed, injections' selectors are matched once per

@@ -295,6 +295,26 @@ where one can. The programs are the same, each of them (a test compiles
 every grammar's patterns both ways); compiling all of them takes 128 ms
 instead of 168 (CPU time, the machine being busy).
 
+### H10c: alternations by first byte
+
+Counting the VM's steps per pattern showed CSS's two longest patterns,
+lists of 453 and 707 names under `(?i)`, taking about 220 steps at each
+place they were tried. H10's literal alternations go straight to the
+candidates for the byte at hand, but only when every alternative is a
+literal; each list holds a few that aren't (`repeat-[xy]`,
+`overflow-[xy]`), so each was tried name by name. Now `Inst::Literals`
+also takes alternatives that aren't literals (`Literal::Code`, their code
+after the instruction): candidates by first byte, in order, a literal
+compared in place, any other jumped to, with the same frame to try the
+next on backtracking. It's used where no alternative can match empty
+(there's no byte to go by) and the byte narrows them down, to half on
+average or fewer; Python's keyword groups qualify too. VM steps per
+byte: CSS 115 to 56, Python 12.2 to 6.9, Markdown, JavaScript and
+TypeScript 6–10% fewer. With fat LTO (the scoreboard's build): CSS 1.86
+to 2.90 MB/s, Python +10%, JavaScript and Markdown +4%. Without LTO,
+Markdown read 5% slower in two runs, then faster with LTO and in a
+direct loop: the code's layout, as JSON's J6 found.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the
