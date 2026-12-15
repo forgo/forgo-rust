@@ -300,8 +300,9 @@ loaded at runtime, the `Highlighter` running them).
 - **CLI** (H7). Settled: the commands live in the `forgo` binary, with
   its own small argument parser (no dependencies); output is ANSI for a
   terminal and HTML otherwise, and `tokens` prints each token's scopes
-  (as VS Code's scope inspector does). `--highlight` for Markdown comes
-  with H8.
+  (as VS Code's scope inspector does). `forgo markdown render
+  --highlight` (or `--classes`) colours code blocks through H8's
+  integration.
   - `forgo highlight FILE [--lang L] [--theme T] [--format html|ansi|tokens]`;
   - `forgo markdown render FILE [--highlight]`;
   - `forgo highlight --list` for languages and themes.

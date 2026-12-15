@@ -28,6 +28,8 @@ palette otherwise (`--colors` decides), and none with `NO_COLOR` set.
 ```sh
 forgo markdown render README.md > README.html   # CommonMark and GitHub's extensions
 forgo markdown render --safe comment.md         # raw HTML and unsafe links left out
+forgo markdown render --highlight README.md     # code blocks coloured (inline styles)
+forgo markdown render --classes --page -t github-light-default README.md > page.html
 ```
 
 Exit codes: 0 on success, 1 for a file, language or theme that can't be
