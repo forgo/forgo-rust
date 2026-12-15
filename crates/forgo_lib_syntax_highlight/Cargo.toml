@@ -11,6 +11,7 @@ readme = "README.md"
 
 [dependencies]
 forgo_lib_json = { path = "../forgo_lib_json" }
+forgo_lib_markdown = { path = "../forgo_lib_markdown", optional = true }
 
 [features]
 default = ["themes", "languages", "fast"]
@@ -18,6 +19,9 @@ default = ["themes", "languages", "fast"]
 # far): the scopes of VS Code's grammars, many times faster. Without it,
 # every language runs its TextMate grammar.
 fast = []
+# Markdown's code blocks highlighted: `html::Options` is a
+# `forgo_lib_markdown::Highlighter`.
+markdown = ["dep:forgo_lib_markdown"]
 # The built-in themes: GitHub's light and dark (default and high
 # contrast), One Dark Pro, and Solarized light and dark.
 themes = []

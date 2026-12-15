@@ -305,7 +305,7 @@ loaded at runtime, the `Highlighter` running them).
   - `forgo highlight FILE [--lang L] [--theme T] [--format html|ansi|tokens]`;
   - `forgo markdown render FILE [--highlight]`;
   - `forgo highlight --list` for languages and themes.
-- **Markdown** (H8): a `Highlighter` for `forgo_lib_markdown`'s hook. The code block's language goes to `Language::find`; unknown ones are left to Markdown's plain `<pre><code>`.
+- **Markdown** (H8): a `Highlighter` for `forgo_lib_markdown`'s hook. The code block's language goes to `Language::find`; unknown ones are left to Markdown's plain `<pre><code>`. Settled: `html::Options` itself implements the trait (feature `markdown`), so the options that choose classes or inline styles, and the theme, are what's passed: `HtmlOptions::default().with_highlighter(&html::Options::scopes())`. The `<code>` keeps Markdown's `language-…` class.
 
 ## Assets and licences
 

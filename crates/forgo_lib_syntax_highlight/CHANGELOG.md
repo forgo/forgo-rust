@@ -47,6 +47,10 @@ The first release (not yet published).
   Code's Markdown knows code blocks by, or extension; `for_path` (file
   names, patterns, extensions) and `for_first_line` as VS Code guesses;
   `all()`. Plain text is `plaintext` (`text`, `txt`).
+- Feature `markdown`: `html::Options` is a `forgo_lib_markdown::Highlighter`,
+  so Markdown's code blocks come out highlighted (their language found
+  by `Language::find`; unknown ones left to Markdown), the `<code>`
+  keeping its `language-…` class.
 - Fast lexers (feature `fast`, on by default): JSON, JSON with comments,
   JSON Lines and Rust, written in Rust without a regex engine, giving
   every character the scopes VS Code's grammars give. `Language::find("json")`
