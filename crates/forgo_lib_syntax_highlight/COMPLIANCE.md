@@ -120,7 +120,11 @@ Oniguruma's `regparse.c`, `regcomp.c` and `regexec.c`:
   certain bytes (from its literals, sets and look-aheads) starts no later
   than the last of them on the line, and not at all without them; one
   that starts with `^` is tried at line starts, one that starts with `\b`
-  only at word boundaries. The comparison with the real Oniguruma, on
+  only at word boundaries, and one that starts with look-aheads (even
+  one that matches nothing, as CSS's selectors begin) only where they
+  can match. A context's patterns are searched no further than the best
+  match found so far (as vscode-oniguruma's scanner picks: the earliest,
+  then the first pattern). The comparison with the real Oniguruma, on
   every pattern of VS Code's grammars, is what holds these to Oniguruma's
   meaning.
 

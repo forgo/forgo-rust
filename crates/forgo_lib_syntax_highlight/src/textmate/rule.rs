@@ -350,7 +350,9 @@ impl std::hash::Hasher for IdHasher {
 }
 
 /// (text epoch, searched from, what was found).
-type Remembered = (u64, usize, Option<Captures>);
+/// (text epoch, searched from, searched up to (for nothing found), what
+/// was found).
+type Remembered = (u64, usize, usize, Option<Captures>);
 
 impl ScanMemo {
     pub(crate) fn clear(&mut self) {
@@ -417,30 +419,44 @@ impl Scanner {
         let mut best: Option<(usize, usize)> = None;
         for (i, (regex, _)) in self.patterns.iter().enumerate() {
             let Some(regex) = regex else { continue };
-            let reuse = match &remembered[i] {
-                Some((g, from, found)) if *g == epoch && *from <= start && !self.anchored[i] => {
-                    match found {
-                        None => Some(None),
-                        Some(c) if c.get(0).is_some_and(|r| r.0 >= start) => Some(Some(c.clone())),
+            // A later pattern wins only by matching before the best so far:
+            // it's searched no further.
+            let before = best.map_or(usize::MAX, |(b, _)| b);
+            // From where to search, if at all: what's remembered may say
+            // there's nothing to find before `before`, or what's first.
+            let mut from = start;
+            // Where its match starts: remembered, or searched for.
+            let remembered_at = match &remembered[i] {
+                Some((g, f, upto, found)) if *g == epoch && *f <= start && !self.anchored[i] => {
+                    match found.as_ref().map(|c| c.get(0).map_or(usize::MAX, |r| r.0)) {
+                        Some(at) if at >= start => Some(Some(at)),
                         Some(_) => None,
+                        None if *upto >= before => Some(None),
+                        None => {
+                            from = (*upto).max(start);
+                            None
+                        }
                     }
                 }
                 _ => None,
             };
-            let found = match reuse {
-                Some(f) => f,
+            let at = match remembered_at {
+                Some(at) => at,
                 None => {
                     // A search that gives up finds nothing, as in VS Code.
                     let f = regex
-                        .search_at_most(line, start, cache, last_bytes)
+                        .search_at_most(line, from, cache, last_bytes, before)
                         .ok()
                         .flatten();
-                    remembered[i] = Some((epoch, start, f.clone()));
-                    f
+                    // Nothing in [start, from) either: what's found is the
+                    // first from `start`.
+                    let at = f.as_ref().map(|c| c.get(0).map_or(usize::MAX, |r| r.0));
+                    let upto = if f.is_some() { usize::MAX } else { before };
+                    remembered[i] = Some((epoch, start, upto, f));
+                    at
                 }
             };
-            let Some(c) = found else { continue };
-            let at = c.get(0).map_or(usize::MAX, |r| r.0);
+            let Some(at) = at else { continue };
             if best.is_none_or(|(b, _)| at < b) {
                 best = Some((at, i));
                 if at == start {
@@ -449,7 +465,7 @@ impl Scanner {
             }
         }
         let (_, i) = best?;
-        let (_, _, found) = remembered[i].as_ref()?;
+        let (_, _, _, found) = remembered[i].as_ref()?;
         Some((self.patterns[i].1, found.clone()?))
     }
 }
