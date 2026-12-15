@@ -124,6 +124,11 @@ The first release (not yet published).
   pattern, never less, so every answer is still the VM's; it's used only
   for patterns whose tries turn out costly, and only while it saves more
   than it costs.
+- What a pattern's tries cost is counted in the VM's instructions, not
+  its backtracks: patterns that rarely backtrack but run long (an
+  identifier, then a look-ahead) were taken for cheap and never asked
+  their automaton. TypeScript highlights 15% faster, JavaScript and CSS
+  6%, Python 3%.
 - About a quarter of the allocations: matches of up to eight groups are
   kept in place, scope lists share their nodes as tokens repeat them,
   rule names are borrowed, injections' selectors are matched once per

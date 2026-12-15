@@ -464,6 +464,19 @@ look-aheads can match empty (`(?=^|;|...)`, TypeScript's const
 declarations, a sixth of its steps) gain nothing: the automaton accepts
 at once. C2 can look at what those leave.
 
+### C2a: costs in instructions
+
+C1 counted a try's cost from the VM's budget, which counts backtracks,
+not instructions. TypeScript's `([_$[:alpha:]][_$[:alnum:]]*)(?=\s*\??\.\s*prototype\b(?!\$))`
+takes 57 instructions a try but about 4 backtracks: it was taken for
+cheap, never asked its automaton, and stayed a sixth of TypeScript's
+VM steps. The VM now counts the instructions it runs (`Run::steps`, a
+local in the loop added up as each try ends), and watching and judging
+use them. VM steps per byte, after C1: TypeScript 36 to 26, JavaScript
+20 to 15, CSS 20 to 15, Python 6.1 to 4.8, Markdown 7.2 to 6.5, Go 6.3
+to 6.1. With fat LTO: TypeScript 2.98 to 3.42 MB/s (+15%), JavaScript
+and CSS +6%, Python +3%; nothing slower for the count.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the
