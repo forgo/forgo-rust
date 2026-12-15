@@ -417,6 +417,53 @@ byte: Go 13.0 to 8.9, Python 6.9 to 6.1, JavaScript and TypeScript 4–6%
 fewer. With fat LTO, Go 5.0 to 5.5 MB/s, JavaScript +2%; Python's saved
 steps were cheap ones.
 
+### C1: an automaton asked first
+
+Option C (see "Generated lexers"). Most of the VM's work is saying no:
+TypeScript's arrow-function look-ahead, a fifth of its VM steps, took
+85 steps at each of 43,000 places and matched at almost none. Now a
+pattern can have a DFA (`regex/dfa.rs`) that says whether a match can
+start at a place; where it says no, the VM isn't run.
+
+- **What it matches.** A Thompson NFA over bytes, built from the parsed
+  pattern, matching more than the pattern wherever the pattern does what
+  an automaton can't: look-behinds, negative look-aheads and assertions
+  hold anywhere; a positive look-ahead's body must match where it stands
+  (what follows it isn't looked at); back references and calls match
+  anything; atomic groups and lazy repeats are plain; counted repeats
+  loosen; a class takes every character of several bytes if it takes
+  one (Unicode classes would cost hundreds of states each). It accepts
+  as soon as a match could have been found. So it never says no where
+  the VM would find a match, and every answer is still the VM's.
+- **Made as needed.** The DFA's states are the NFA's sets, made as the
+  text reaches them, over byte classes, per thread; a DFA that grows past
+  2,000 states says maybe from then on. TypeScript's grow to about 30.
+- **Only where it pays.** Building every pattern's NFA would cost more
+  than compiling them all (and a check costs more than a cheap try), so
+  each pattern is watched first: its first 1,024 tries of the VM (the
+  first few of a file are unlike the rest: imports, comments; at 64, the
+  arrow-function pattern looked cheap) and their steps, counted from the
+  VM's budget. A pattern averaging 6 steps a try gets its NFA (parsed
+  again from its source) and asks its DFA; every 512 questions a
+  thread judges it, the steps each no saved (about 4 ns each, and 20 a
+  try) against the bytes read (about 1.5 ns each, and 5 a question), and
+  a DFA that didn't pay is asked no more. Patterns tried at one place
+  only (`\G`, `\A`) aren't watched. The decision is the pattern's, on
+  every thread (atomics); the DFAs are each thread's.
+- **Checked** by searching every pattern of the built-in grammars (and
+  each with `\G` disabled), from every place of the test lines, with
+  the DFAs and without: the same results, captures and all, over six
+  million searches. Dropping an alternative from the automaton, or the
+  characters of several bytes from its classes, makes thousands differ.
+
+VM steps per byte: TypeScript 75 to 36, JavaScript 47 to 20, CSS 28 to
+20, Go 8.9 to 6.3, Markdown 8.2 to 7.2. With fat LTO: TypeScript 2.20 to
+2.92 MB/s (+33%), JavaScript +29%, CSS +21%, Go +13% (and on 8 threads
++8%), Markdown +4%; first highlights unchanged. Patterns whose
+look-aheads can match empty (`(?=^|;|...)`, TypeScript's const
+declarations, a sixth of its steps) gain nothing: the automaton accepts
+at once. C2 can look at what those leave.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

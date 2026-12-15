@@ -852,3 +852,82 @@ fn same_as_oniguruma() {
         .collect();
     assert!(differences.is_empty(), "{}", shown.join("\n"));
 }
+
+/// The DFAs change no search: every pattern of the built-in grammars (and
+/// its form with `\G` disabled, as vscode-textmate writes it), searched
+/// from every place of [`LINES`] and a few more, finds the same with them
+/// as without.
+#[test]
+fn dfas_change_no_search() {
+    let more = [
+        "a { color: #fff; margin: 0 auto !important; } @media (max-width: 10px) {\n",
+        "func (s *Server) Serve(l net.Listener) error { for { conn, err := l.Accept() } }\n",
+        "```ts\n",
+        "    - [ ] task with `code` and <kbd>x</kbd>\n",
+        "<?php echo $x->y['z']; ?>\n",
+        "  const f = (a: number, b?: string): void => { return; };\n",
+        "\u{FFFF}x \\G \\\\ \\u00e9 \"esc\\\"aped\"\n",
+    ];
+    let lines: Vec<&str> = LINES.iter().copied().chain(more).collect();
+    let mut sources = std::collections::BTreeSet::new();
+    for g in crate::textmate::builtin_grammars() {
+        let raw = crate::textmate::RawGrammar::from_json(g.json).unwrap();
+        for r in &raw.rules {
+            for s in [&r.match_, &r.begin, &r.end, &r.while_]
+                .into_iter()
+                .flatten()
+            {
+                sources.insert(s.clone());
+                if s.contains("\\G") {
+                    sources.insert(s.replace("\\G", "\u{FFFF}"));
+                }
+            }
+        }
+    }
+    let mut cache = Cache::default();
+    let (mut searched, mut differences) = (0usize, Vec::new());
+    super::KEEP_ASKING.set(true);
+    for pattern in &sources {
+        let Ok(re) = Regex::new(pattern) else {
+            continue;
+        };
+        if re.nfa().is_none() {
+            continue;
+        }
+        // Asking its DFA from the first try, whatever the tries cost.
+        re.mode
+            .store(super::ASKING, std::sync::atomic::Ordering::Relaxed);
+        for line in &lines {
+            for start in (0..=line.len()).filter(|&i| line.is_char_boundary(i)) {
+                let found = |dfa: bool, cache: &mut Cache| {
+                    super::NO_DFA.set(!dfa);
+                    let f = re
+                        .search(line, start, cache)
+                        .map(|c| c.map(|c| (0..c.len()).map(|i| c.get(i)).collect::<Vec<_>>()))
+                        .map_err(|_| ());
+                    super::NO_DFA.set(false);
+                    f
+                };
+                searched += 1;
+                let (with, without) = (found(true, &mut cache), found(false, &mut cache));
+                if with != without {
+                    differences.push(format!(
+                        "/{pattern}/ on {line:?} from {start}: {with:?}, without {without:?}"
+                    ));
+                }
+            }
+        }
+    }
+    super::KEEP_ASKING.set(false);
+    eprintln!(
+        "DFAs: {} patterns, {searched} searches, {} differences",
+        sources.len(),
+        differences.len()
+    );
+    let shown: Vec<_> = differences
+        .iter()
+        .take(50)
+        .map(|d| d.chars().take(300).collect::<String>())
+        .collect();
+    assert!(differences.is_empty(), "{}", shown.join("\n"));
+}
