@@ -203,6 +203,28 @@ A backtracking VM for the Oniguruma syntax that TextMate grammars use:
 - **Speed:** literal prefixes and required literals found at compile time; one-pass and DFA-like fast paths for the many simple patterns (keyword alternations, `\b(?:a|b|c)\b`).
 - **Tests:** the Oniguruma test cases for the syntax we support (the `test_utf8.c` corpus, adapted), plus every regex of every bundled grammar compiled in CI.
 
+### A first speed pass
+
+After H2b the user chose exact lexers only, with the TextMate engine
+made faster for every other language. The first pass works inside the
+regex engine, checked by the oracle (no difference on any pattern):
+
+- a greedy repeat of one character is one instruction, not a choice per
+  character, and possessive when what follows can't start with one of
+  its characters (the bytes what follows a node must start with are
+  worked out while compiling);
+- an alternation of literals (keyword lists) is one instruction that
+  tries only the alternatives that can start with the byte at hand;
+- case-insensitive sets find their case variants through an index,
+  which halves the compile time of grammars written with `(?i)` (CSS);
+- one- and two-byte literals are compared inline.
+
+Rust and TypeScript run about 18% faster, CSS 12%. What remains is the
+number of runs: TypeScript's grammar starts some 29 runs per byte, as
+patterns with broad first characters are tried at every position of an
+identifier. Prefilters that see through look-aheads (or a DFA ahead of
+each pattern) are the next step there.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

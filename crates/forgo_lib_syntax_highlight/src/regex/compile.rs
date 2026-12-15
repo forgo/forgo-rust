@@ -12,6 +12,19 @@ pub(crate) enum Inst {
     Bytes(Box<[u8]>),
     /// These characters, each compared folded.
     Fold(Box<[char]>),
+    /// An alternation of literals (`Prog::literals[.0]`): the first that
+    /// matches, in order, the later ones tried on backtracking.
+    Literals(u32),
+    /// A greedy repeat of one character (of set `set`, or [`RUN_ANY`] or
+    /// [`RUN_ANY_BUT_NEWLINE`]): the longest run taken at once, then given
+    /// back a character at a time, unless `possessive` (what follows can't
+    /// start with a character of the run, so giving back can't help).
+    Run {
+        set: u32,
+        min: u32,
+        max: u32,
+        possessive: bool,
+    },
     /// One character in a set.
     Set(u32),
     AnyButNewline,
@@ -72,6 +85,7 @@ pub(crate) enum Inst {
 pub(crate) struct Prog {
     pub(crate) insts: Vec<Inst>,
     pub(crate) sets: Vec<CharSet>,
+    pub(crate) literals: Vec<Literals>,
     /// Capture slots: two per group, group 0 included.
     pub(crate) slots: usize,
     pub(crate) counters: usize,
@@ -85,12 +99,33 @@ pub(crate) struct Prog {
     pub(crate) anchor: Anchor,
 }
 
+/// The alternatives of an [`Inst::Literals`], and for each byte the ones
+/// that can start with it, in order.
+pub(crate) struct Literals {
+    pub(crate) alts: Vec<Literal>,
+    pub(crate) by_byte: Vec<Vec<u32>>,
+}
+
+pub(crate) enum Literal {
+    Bytes(Box<[u8]>),
+    Fold(Box<[char]>),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Anchor {
     None,
     SearchStart,
     TextStart,
 }
+
+/// [`Inst::Run`] of any character.
+pub(crate) const RUN_ANY: u32 = u32::MAX;
+/// [`Inst::Run`] of any character but a newline.
+pub(crate) const RUN_ANY_BUT_NEWLINE: u32 = u32::MAX - 1;
+
+/// The bytes what follows a node must start with (it consumes a
+/// character), or `None` when that isn't known.
+type Follow = Option<Box<[bool; 256]>>;
 
 /// Programs no bigger than this.
 const MAX_INSTS: usize = 1 << 22;
@@ -101,12 +136,14 @@ pub(crate) fn compile(parsed: &Parsed) -> Result<Prog, Error> {
     let mut c = Compiler {
         insts: Vec::new(),
         sets: Vec::new(),
+        literals: Vec::new(),
         counters: 0,
         empties: 0,
         groups: &parsed.groups,
         called: vec![false; parsed.groups.len()],
         subs: vec![None; parsed.groups.len()],
         patches: Vec::new(),
+        follow: None,
     };
     mark_called(&parsed.node, &mut c.called);
     for g in parsed.groups.iter().flatten() {
@@ -183,6 +220,7 @@ pub(crate) fn compile(parsed: &Parsed) -> Result<Prog, Error> {
     Ok(Prog {
         insts: c.insts,
         sets: c.sets,
+        literals: c.literals,
         slots: 2 * parsed.groups.len(),
         counters: c.counters,
         empties: c.empties,
@@ -195,6 +233,7 @@ pub(crate) fn compile(parsed: &Parsed) -> Result<Prog, Error> {
 struct Compiler<'a> {
     insts: Vec<Inst>,
     sets: Vec<CharSet>,
+    literals: Vec<Literals>,
     counters: usize,
     empties: usize,
     groups: &'a [Option<Node>],
@@ -205,6 +244,9 @@ struct Compiler<'a> {
     /// Calls to patch with their subroutine's address: (instruction,
     /// group).
     patches: Vec<(usize, usize)>,
+    /// What follows the node being compiled (subroutines return to many
+    /// places: unknown there).
+    follow: Follow,
 }
 
 impl Compiler<'_> {
@@ -215,6 +257,75 @@ impl Compiler<'_> {
 
     fn pc(&self) -> u32 {
         self.insts.len() as u32
+    }
+
+    /// Compiles `node` with `follow` after it.
+    fn node_followed(&mut self, node: &Node, follow: Follow) -> Result<(), Error> {
+        let outer = std::mem::replace(&mut self.follow, follow);
+        let r = self.node(node);
+        self.follow = outer;
+        r
+    }
+
+    /// What follows each node of a sequence: the first bytes of the nodes
+    /// after it, and of what follows the sequence where those can all
+    /// match empty.
+    fn concat_follows(&self, v: &[Node]) -> Vec<Follow> {
+        let mut out = vec![None; v.len()];
+        let mut after = self.follow.clone();
+        for i in (0..v.len()).rev() {
+            out[i] = after.clone();
+            let mut set = Box::new([false; 256]);
+            let empty = first(&v[i], &mut set);
+            after = if !empty {
+                Some(set)
+            } else {
+                after.map(|a| {
+                    for (s, a) in set.iter_mut().zip(a.iter()) {
+                        *s |= *a;
+                    }
+                    set
+                })
+            };
+        }
+        out
+    }
+
+    /// A greedy repeat of one character, as an [`Inst::Run`].
+    fn run(&mut self, node: &Node, min: u32, max: u32) -> bool {
+        let (set, starts) = match node {
+            Node::Set(set) if set.is_full() => (RUN_ANY, None),
+            Node::Set(set) => {
+                let mut starts = [false; 256];
+                set.first_bytes(&mut starts);
+                self.sets.push((**set).clone());
+                (self.sets.len() as u32 - 1, Some(starts))
+            }
+            Node::Literal(chars) if chars.len() == 1 => {
+                let c = chars[0] as u32;
+                let set = CharSet::from_ranges([(c, c)]);
+                let mut starts = [false; 256];
+                set.first_bytes(&mut starts);
+                self.sets.push(set);
+                (self.sets.len() as u32 - 1, Some(starts))
+            }
+            Node::AnyButNewline => (RUN_ANY_BUT_NEWLINE, None),
+            Node::Any => (RUN_ANY, None),
+            _ => return false,
+        };
+        let possessive = match (starts, &self.follow) {
+            (Some(starts), Some(follow)) => {
+                !starts.iter().zip(follow.iter()).any(|(a, b)| *a && *b)
+            }
+            _ => false,
+        };
+        self.emit(Inst::Run {
+            set,
+            min,
+            max,
+            possessive,
+        });
+        true
     }
 
     fn check_size(&self) -> Result<(), Error> {
@@ -260,9 +371,35 @@ impl Compiler<'_> {
                 self.emit(Inst::Keep);
             }
             Node::Concat(v) => {
-                for n in v {
-                    self.node(n)?;
+                let follows = self.concat_follows(v);
+                for (n, f) in v.iter().zip(follows) {
+                    self.node_followed(n, f)?;
                 }
+            }
+            Node::Alt(v) if v.len() >= 3 && v.iter().all(is_literal) => {
+                let mut by_byte = vec![Vec::new(); 256];
+                let alts = v
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| {
+                        let mut starts = [false; 256];
+                        first(n, &mut starts);
+                        for (b, s) in starts.iter().enumerate() {
+                            if *s {
+                                by_byte[b].push(i as u32);
+                            }
+                        }
+                        match n {
+                            Node::Literal(chars) => {
+                                Literal::Bytes(chars.iter().collect::<String>().into_bytes().into())
+                            }
+                            Node::LiteralFold(chars) => Literal::Fold(chars.clone().into()),
+                            _ => unreachable!("checked by is_literal"),
+                        }
+                    })
+                    .collect();
+                self.literals.push(Literals { alts, by_byte });
+                self.emit(Inst::Literals(self.literals.len() as u32 - 1));
             }
             Node::Alt(v) => {
                 // Split(a, next) a Jmp(end) Split(b, next) b Jmp(end) ... z
@@ -312,7 +449,12 @@ impl Compiler<'_> {
                 node: body,
                 behind,
                 negative,
-            } => self.look(body, *behind, *negative)?,
+            } => {
+                let outer = self.follow.take();
+                let r = self.look(body, *behind, *negative);
+                self.follow = outer;
+                r?
+            }
             Node::Backref { groups, fold } => {
                 self.emit(Inst::Backref {
                     groups: groups.iter().map(|&g| g as u32).collect(),
@@ -352,7 +494,7 @@ impl Compiler<'_> {
                 // matched, `no` isn't tried.
                 self.emit(Inst::AtomicStart);
                 let split = self.emit(Inst::Split(0, 0));
-                self.node(cond)?;
+                self.node_followed(cond, None)?;
                 self.emit(Inst::AtomicEnd);
                 self.node(yes)?;
                 let jump = self.emit(Inst::Jmp(0));
@@ -420,6 +562,17 @@ impl Compiler<'_> {
         if max == 0 {
             return Ok(());
         }
+        if greedy && self.run(node, min, max) {
+            return Ok(());
+        }
+        // The body is followed by itself or by what follows the repeat.
+        let outer = self.follow.take();
+        let r = self.repeat_body(node, min, max, greedy);
+        self.follow = outer;
+        r
+    }
+
+    fn repeat_body(&mut self, node: &Node, min: u32, max: u32, greedy: bool) -> Result<(), Error> {
         let can_be_empty = node.char_lengths(self.groups).0 == 0;
         // Small enough: write the copies out.
         let size = self.size_of(node);
@@ -548,6 +701,11 @@ impl Compiler<'_> {
             _ => 1,
         }
     }
+}
+
+/// A literal that matches at least one character.
+fn is_literal(node: &Node) -> bool {
+    matches!(node, Node::Literal(c) | Node::LiteralFold(c) if !c.is_empty())
 }
 
 fn has_call(node: &Node) -> bool {

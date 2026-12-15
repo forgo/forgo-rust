@@ -68,6 +68,11 @@ The first release (not yet published).
   begin/end/while, captures, back references), on the regex engine. It
   gives every token and scope VS Code gives in all 109 of VS Code's
   colorize tests, and with VS Code's default themes every colour.
+- The TextMate backend is faster: greedy one-character repeats run at
+  once (and give nothing back where that can't help), alternations of
+  literals go straight to the candidates for the byte at hand, and
+  case-insensitive patterns compile about twice as fast. On a quick
+  measure, Rust and TypeScript highlight about 18% faster.
 - Text nested a hundred thousand deep highlights: the TextMate backend's
   stacks no longer recurse when dropped or reset, and a token's scopes are
   compared with the last token's only where they differ.
