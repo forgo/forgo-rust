@@ -322,10 +322,18 @@ impl Regex {
                     }
                     true
                 }
-                Anchor::None => match &self.prog.first {
-                    Some(first) => pos < bytes.len() && first[bytes[pos] as usize],
-                    None => true,
-                },
+                Anchor::None => {
+                    let byte = match &self.prog.first {
+                        Some(first) => pos < bytes.len() && first[bytes[pos] as usize],
+                        None => true,
+                    };
+                    byte && self.prog.starts.as_ref().is_none_or(|s| {
+                        (s.line && (pos == 0 || bytes[pos - 1] == b'\n'))
+                            || (s.search && pos == start)
+                            || (s.text && pos == 0)
+                            || bytes.get(pos).is_some_and(|&b| s.bytes[b as usize])
+                    })
+                }
             };
             let try_here = try_here
                 && self

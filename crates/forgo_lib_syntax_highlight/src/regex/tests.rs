@@ -420,6 +420,50 @@ fn look_behinds_by_length() {
     assert_eq!(find("(?<!ab|cde)x", "abx cdex zx"), Some((10, 11)));
 }
 
+/// Matches start only where one of a pattern's ways to start allows: a
+/// line's start, the search's, the text's, or a byte (the answers are
+/// Oniguruma 6.9.8's; `\x{FFFF}` is what `\G` becomes where a grammar's
+/// rule can't use it).
+#[test]
+fn starts_from_each_branch() {
+    let cases = [
+        (
+            "(^|\\x{FFFF})ab|^c",
+            "xab\nab",
+            0,
+            vec![Some((4, 6)), Some((4, 4))],
+        ),
+        (
+            "(^|\\x{FFFF})ab|^c",
+            "x\u{FFFF}ab",
+            0,
+            vec![Some((1, 6)), Some((1, 4))],
+        ),
+        ("(^|\\x{FFFF})ab|^c", "xab\nc", 0, vec![Some((4, 5)), None]),
+        (
+            "(^|\\G)x|^y",
+            "abxy\ny",
+            2,
+            vec![Some((2, 3)), Some((2, 2))],
+        ),
+        ("(^|\\G)x|^y", "abxy\ny", 1, vec![Some((5, 6)), None]),
+        ("(?:\\A|z)q|^r", "zq", 0, vec![Some((0, 2))]),
+        (
+            "((^|\\x{FFFF})([ ]{2,4}|\\t))|(^[ \\t]*$)",
+            "a  b\n   c",
+            0,
+            vec![Some((5, 8)), Some((5, 8)), Some((5, 5)), Some((5, 8)), None],
+        ),
+    ];
+    for (pattern, text, start, found) in cases {
+        let re = Regex::new(pattern).unwrap();
+        assert!(re.prog.starts.is_some(), "{pattern}");
+        let c = re.search(text, start, &mut Cache::default()).unwrap();
+        let got = c.map(|c| (0..=re.groups()).map(|g| c.get(g)).collect::<Vec<_>>());
+        assert_eq!(got, Some(found), "{pattern} on {text:?}");
+    }
+}
+
 #[test]
 fn captures_with_unnamed_groups() {
     // TextMate's option: named and unnamed groups both capture.

@@ -382,6 +382,25 @@ Found, not changed: Oniguruma rejects groups in a negative look-behind
 (`(?<!(a)b|c)`, error −122); this engine accepts them. No VS Code
 grammar has one.
 
+### H10e: where each branch can start
+
+Markdown's hottest pattern, `((^|\G)([ ]{2,4}|\t))|(^[ \t]*$)`, ran
+428,399 times on RELEASES.md, a fifth of Markdown's VM steps. Every
+branch starts at a line's start or at `\G`, and vscode-textmate writes
+`\G` as `\x{FFFF}` where a rule can't use it, so the pattern can start
+only at a line's start or at that character. But the line-start anchor
+counted only when every branch began with the same anchor, and the
+second branch can match empty, so no first byte limited it either: it
+was tried at every place in a line. `(^|\G)` begins dozens of VS Code's
+patterns.
+
+Now the compiler works out, branch by branch, where a match can start:
+a line's start, the search's (`\G`), the text's (`\A`), or a byte (what
+it matches first). Where an anchor is among them (`Prog::starts`), a
+place is tried only if one of them holds there, as well as the first
+byte. Markdown's VM steps per byte: 19.6 to 8.2. With fat LTO, Markdown
+7.0 to 9.0 MB/s; nothing else moves.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the
