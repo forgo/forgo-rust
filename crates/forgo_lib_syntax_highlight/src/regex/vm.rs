@@ -157,6 +157,15 @@ fn back(text: &[u8], pos: usize) -> Option<usize> {
     Some(p)
 }
 
+/// `\b` at `pos`.
+pub(super) fn boundary_at(text: &[u8], pos: usize, ascii: bool) -> bool {
+    let before = back(text, pos)
+        .and_then(|p| decode(text, p))
+        .is_some_and(|(c, _)| is_word(c, ascii));
+    let after = decode(text, pos).is_some_and(|(c, _)| is_word(c, ascii));
+    before != after
+}
+
 pub(super) fn is_word(c: u32, ascii: bool) -> bool {
     if ascii || c < 128 {
         return c < 128 && (c as u8).is_ascii_alphanumeric() || c == '_' as u32;

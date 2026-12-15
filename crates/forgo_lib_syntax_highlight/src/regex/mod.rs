@@ -51,6 +51,15 @@ pub(crate) fn is_space(c: char) -> bool {
         .contains(c as u32)
 }
 
+/// Where each byte last occurs in `text`: one past its position, 0 if
+/// nowhere.
+pub(crate) fn last_bytes(text: &str, out: &mut [u32; 256]) {
+    out.fill(0);
+    for (i, &b) in text.as_bytes().iter().enumerate() {
+        out[b as usize] = i as u32 + 1;
+    }
+}
+
 /// How far a search may backtrack before giving up (Oniguruma's default
 /// retry limit).
 pub(crate) const DEFAULT_LIMIT: u64 = 10_000_000;
@@ -205,7 +214,55 @@ impl Regex {
         cache: &mut Cache,
         limit: u64,
     ) -> Result<Option<Captures>, vm::Limit> {
+        self.search_in(text, start, cache, limit, None)
+    }
+
+    /// As [`Regex::search`], given where each byte last occurs in `text`
+    /// (one past it; 0 if nowhere), as [`last_bytes`] finds.
+    pub(crate) fn search_at_most(
+        &self,
+        text: &str,
+        start: usize,
+        cache: &mut Cache,
+        last_bytes: &[u32; 256],
+    ) -> Result<Option<Captures>, vm::Limit> {
+        self.search_in(text, start, cache, DEFAULT_LIMIT, Some(last_bytes))
+    }
+
+    fn search_in(
+        &self,
+        text: &str,
+        start: usize,
+        cache: &mut Cache,
+        limit: u64,
+        last_bytes: Option<&[u32; 256]>,
+    ) -> Result<Option<Captures>, vm::Limit> {
         let bytes = text.as_bytes();
+        // A match holds each required byte at or after its start: it
+        // starts no later than the last of each.
+        let mut last = bytes.len();
+        for r in self.prog.required.iter() {
+            let found = match last_bytes {
+                Some(table) => r
+                    .iter()
+                    .map(|&b| table[b as usize] as usize)
+                    .max()
+                    .and_then(|p| p.checked_sub(1))
+                    .filter(|&p| p >= start)
+                    .map(|p| p - start),
+                None => {
+                    let rest = bytes.get(start..).unwrap_or(&[]);
+                    match **r {
+                        [b] => rest.iter().rposition(|&x| x == b),
+                        _ => rest.iter().rposition(|x| r.binary_search(x).is_ok()),
+                    }
+                }
+            };
+            match found {
+                Some(i) => last = last.min(start + i),
+                None => return Ok(None),
+            }
+        }
         let mut run = vm::Run {
             prog: &self.prog,
             text: bytes,
@@ -217,17 +274,35 @@ impl Regex {
             let try_here = match self.prog.anchor {
                 Anchor::SearchStart => pos == start,
                 Anchor::TextStart => pos == 0,
+                Anchor::LineStart => {
+                    if pos > 0 && bytes[pos - 1] != b'\n' {
+                        // On to just after the next newline.
+                        match bytes[pos..].iter().position(|&b| b == b'\n') {
+                            Some(i) => pos += i + 1,
+                            None => return Ok(None),
+                        }
+                    }
+                    if pos > last || (pos > 0 && pos >= bytes.len()) {
+                        return Ok(None);
+                    }
+                    true
+                }
                 Anchor::None => match &self.prog.first {
                     Some(first) => pos < bytes.len() && first[bytes[pos] as usize],
                     None => true,
                 },
             };
+            let try_here = try_here
+                && self
+                    .prog
+                    .boundary
+                    .is_none_or(|ascii| vm::boundary_at(bytes, pos, ascii));
             if try_here && run.run(self.prog.start, pos, cache)? {
                 return Ok(Some(Captures {
                     slots: cache.slots.clone(),
                 }));
             }
-            if self.prog.anchor != Anchor::None || pos >= bytes.len() {
+            if matches!(self.prog.anchor, Anchor::SearchStart | Anchor::TextStart) || pos >= last {
                 return Ok(None);
             }
             pos += 1;

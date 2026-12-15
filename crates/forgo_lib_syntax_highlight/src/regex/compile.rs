@@ -94,9 +94,16 @@ pub(crate) struct Prog {
     pub(crate) start: u32,
     /// The bytes a match can start with, if limited (no empty match).
     pub(crate) first: Option<Box<[bool; 256]>>,
+    /// What every match holds, from its start on: for each requirement,
+    /// one of its bytes. Where one is missing from the rest of the text,
+    /// nothing matches.
+    pub(crate) required: Box<[Box<[u8]>]>,
     /// Matches can only start where the search starts (`\G`), or at the
     /// text's start (`\A`).
     pub(crate) anchor: Anchor,
+    /// Matches can only start at a word boundary (`\b` before anything
+    /// is matched): whether it's the ASCII one.
+    pub(crate) boundary: Option<bool>,
 }
 
 /// The alternatives of an [`Inst::Literals`], and for each byte the ones
@@ -116,6 +123,8 @@ pub(crate) enum Anchor {
     None,
     SearchStart,
     TextStart,
+    /// `^`: at the start or after a newline (not at the end).
+    LineStart,
 }
 
 /// [`Inst::Run`] of any character.
@@ -216,7 +225,15 @@ pub(crate) fn compile(parsed: &Parsed) -> Result<Prog, Error> {
         });
     }
     let anchor = anchor_of(&parsed.node);
+    let boundary = leading_boundary(&parsed.node);
     let first = first_bytes(&parsed.node);
+    // The most selective few: each costs a look through the text.
+    let mut required = requirements(&parsed.node);
+    required.sort();
+    required.dedup();
+    required.retain(|r| r.len() <= 64);
+    required.sort_by_key(|r| r.len());
+    required.truncate(3);
     Ok(Prog {
         insts: c.insts,
         sets: c.sets,
@@ -226,8 +243,81 @@ pub(crate) fn compile(parsed: &Parsed) -> Result<Prog, Error> {
         empties: c.empties,
         start,
         first,
+        required: required.into_iter().map(Vec::into_boxed_slice).collect(),
         anchor,
+        boundary,
     })
+}
+
+/// What every match of `node` holds, at or after where it starts: for
+/// each requirement, one of its bytes (sorted, without repeats).
+fn requirements(node: &Node) -> Vec<Vec<u8>> {
+    let bytes_of =
+        |set: &[bool; 256]| -> Vec<u8> { (0..=255u8).filter(|&b| set[b as usize]).collect() };
+    match node {
+        Node::Literal(chars) => {
+            let mut v: Vec<Vec<u8>> = Vec::new();
+            for c in chars {
+                let mut b = [0u8; 4];
+                for &x in c.encode_utf8(&mut b).as_bytes() {
+                    v.push(vec![x]);
+                }
+            }
+            v
+        }
+        // Only the first character: a folding can span several (`ß`
+        // matches `ss`).
+        Node::LiteralFold(chars) => match chars.first() {
+            Some(&c) => {
+                let mut set = [false; 256];
+                super::charset::fold_starters(c as u32).first_bytes(&mut set);
+                vec![bytes_of(&set)]
+            }
+            None => Vec::new(),
+        },
+        Node::Set(set) => {
+            let mut bytes = [false; 256];
+            set.first_bytes(&mut bytes);
+            vec![bytes_of(&bytes)]
+        }
+        Node::Concat(v) => v.iter().flat_map(requirements).collect(),
+        Node::Alt(v) => one_of(v.iter().map(requirements).collect()),
+        Node::Cond { yes, no, .. } => one_of(vec![requirements(yes), requirements(no)]),
+        Node::Group(_, n) | Node::Atomic(n) => requirements(n),
+        Node::Repeat { node, min, .. } if *min >= 1 => requirements(node),
+        // A look-ahead's text comes after where it stands.
+        Node::Look {
+            node,
+            behind: false,
+            negative: false,
+        } => requirements(node),
+        _ => Vec::new(),
+    }
+}
+
+/// What a match of one of the branches holds: the bytes all of them
+/// require, and one of each branch's most selective requirement.
+fn one_of(branches: Vec<Vec<Vec<u8>>>) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let Some(first) = branches.first() else {
+        return out;
+    };
+    for r in first {
+        if r.len() == 1 && branches[1..].iter().all(|b| b.contains(r)) && !out.contains(r) {
+            out.push(r.clone());
+        }
+    }
+    let mut union = Vec::new();
+    for b in &branches {
+        let Some(best) = b.iter().min_by_key(|r| r.len()) else {
+            return out;
+        };
+        union.extend_from_slice(best);
+    }
+    union.sort_unstable();
+    union.dedup();
+    out.push(union);
+    out
 }
 
 struct Compiler<'a> {
@@ -821,12 +911,44 @@ fn walk_first(node: &Node, target: usize, parsed: &Parsed, seen: &mut Vec<bool>)
     }
 }
 
+/// Whether every match starts at a `\b`, checked before anything is
+/// matched (among the zero-width items a match starts with): whether
+/// it's the ASCII one.
+fn leading_boundary(node: &Node) -> Option<bool> {
+    match node {
+        Node::Assert(Assert::WordBoundary {
+            negated: false,
+            ascii,
+        }) => Some(*ascii),
+        Node::Concat(v) => {
+            for n in v {
+                if let Some(b) = leading_boundary(n) {
+                    return Some(b);
+                }
+                if !matches!(n, Node::Assert(_) | Node::Look { .. } | Node::Empty) {
+                    return None;
+                }
+            }
+            None
+        }
+        Node::Group(_, n) | Node::Atomic(n) => leading_boundary(n),
+        Node::Alt(v) => {
+            let first = leading_boundary(v.first()?)?;
+            v.iter()
+                .all(|n| leading_boundary(n) == Some(first))
+                .then_some(first)
+        }
+        _ => None,
+    }
+}
+
 /// Whether every match must start where the search starts, or at the
 /// text's start.
 fn anchor_of(node: &Node) -> Anchor {
     match node {
         Node::Assert(Assert::SearchStart) => Anchor::SearchStart,
         Node::Assert(Assert::TextStart) => Anchor::TextStart,
+        Node::Assert(Assert::LineStart) => Anchor::LineStart,
         Node::Concat(v) => match v.first() {
             Some(n) => anchor_of(n),
             None => Anchor::None,

@@ -256,7 +256,7 @@ impl<'a> Parser<'a> {
         Ok(match seq.len() {
             0 => Node::Empty,
             1 => seq.pop().unwrap_or(Node::Empty),
-            _ => Node::Concat(merge_literals(seq)),
+            _ => concat(seq),
         })
     }
 
@@ -596,7 +596,7 @@ impl<'a> Parser<'a> {
         Ok(if nodes.len() == 1 {
             nodes.into_iter().next().unwrap_or(Node::Empty)
         } else {
-            Node::Concat(merge_literals(nodes))
+            concat(nodes)
         })
     }
 
@@ -1638,6 +1638,17 @@ const POSIX_PROPERTIES: [usize; 13] = [
     unicode::XDIGIT,
     unicode::WORD,
 ];
+
+/// A sequence, its adjacent characters merged: one node if that leaves
+/// one.
+fn concat(seq: Vec<Node>) -> Node {
+    let mut v = merge_literals(seq);
+    match v.len() {
+        0 => Node::Empty,
+        1 => v.pop().unwrap_or(Node::Empty),
+        _ => Node::Concat(v),
+    }
+}
 
 /// Adjacent single characters into strings, so they match as one.
 fn merge_literals(seq: Vec<Node>) -> Vec<Node> {

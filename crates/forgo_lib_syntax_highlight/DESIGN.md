@@ -209,6 +209,13 @@ After H2b the user chose exact lexers only, with the TextMate engine
 made faster for every other language. The first pass works inside the
 regex engine, checked by the oracle (no difference on any pattern):
 
+- searches skip positions where a pattern can't match: the bytes every
+  match needs (from its literals, small sets and look-aheads; for an
+  alternation, one of each branch's) bound where it can start, through
+  a table of each byte's last place on the line made once per line;
+  a pattern starting with `^` is tried at line starts only, one starting
+  with `\b` only at word boundaries;
+
 - a greedy repeat of one character is one instruction, not a choice per
   character, and possessive when what follows can't start with one of
   its characters (the bytes what follows a node must start with are
@@ -219,11 +226,13 @@ regex engine, checked by the oracle (no difference on any pattern):
   which halves the compile time of grammars written with `(?i)` (CSS);
 - one- and two-byte literals are compared inline.
 
-Rust and TypeScript run about 18% faster, CSS 12%. What remains is the
-number of runs: TypeScript's grammar starts some 29 runs per byte, as
-patterns with broad first characters are tried at every position of an
-identifier. Prefilters that see through look-aheads (or a DFA ahead of
-each pattern) are the next step there.
+On a quick measure (CPU time, busy machine), TypeScript highlights 2.4
+times as fast, Rust 2.2, Go 2, Python 1.65, CSS 1.4, Markdown 1.35.
+TypeScript's grammar went from 29 VM runs per byte to 6, Rust's from
+4.8 to 1. What remains is mostly scanning: each pattern of a context
+searched along the line on its own (as vscode-oniguruma does). Bounding
+each pattern's search by the best match found so far, and a DFA ahead
+of the costliest patterns, are next.
 
 ### What H4a settled
 

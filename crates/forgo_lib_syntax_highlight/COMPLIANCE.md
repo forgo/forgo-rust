@@ -116,8 +116,13 @@ Oniguruma's `regparse.c`, `regcomp.c` and `regexec.c`:
   at all when what follows can't start with one of its characters (as
   Oniguruma makes such repeats possessive); an alternation of three or
   more literals tries only those that can start with the byte at hand, in
-  their order. The comparison with the real Oniguruma, on every pattern of
-  VS Code's grammars, is what holds these to Oniguruma's meaning.
+  their order. A search skips what can't match: a pattern that needs
+  certain bytes (from its literals, sets and look-aheads) starts no later
+  than the last of them on the line, and not at all without them; one
+  that starts with `^` is tried at line starts, one that starts with `\b`
+  only at word boundaries. The comparison with the real Oniguruma, on
+  every pattern of VS Code's grammars, is what holds these to Oniguruma's
+  meaning.
 
 ### Not supported
 
