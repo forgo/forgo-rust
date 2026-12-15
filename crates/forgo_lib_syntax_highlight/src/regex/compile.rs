@@ -675,14 +675,34 @@ impl Compiler<'_> {
 
     fn look(&mut self, body: &Node, behind: bool, negative: bool) -> Result<(), Error> {
         let (min, max) = if behind {
-            // Alternatives of different fixed lengths are look-behinds of
-            // their own, tried in order (Oniguruma's
-            // `divide_look_behind_alternatives`).
+            // Alternatives of different lengths are tried apart, each only
+            // at the starts it can have, not at every start any of them
+            // could:
+            // - as look-behinds of their own, tried in order: when their
+            //   lengths are fixed (Oniguruma's own
+            //   `divide_look_behind_alternatives`), and otherwise where
+            //   that's the same: a negative look-behind, or one without
+            //   groups (which alternative sets them could differ);
+            // - else by length ([`Compiler::behind_by_length`]), which
+            //   keeps the order they're tried in, and what they capture.
+            // Beyond fixed lengths, only while the lengths are known and
+            // few (by length, an alternative is copied for each).
             if let Node::Alt(alts) = body {
                 let lens: Vec<(u32, Option<u32>)> =
                     alts.iter().map(|a| a.char_lengths(self.groups)).collect();
                 let fixed = lens.iter().all(|&(lo, hi)| hi == Some(lo));
-                if fixed && lens.iter().any(|l| *l != lens[0]) {
+                let bounded = lens.iter().all(|&(_, hi)| hi.is_some())
+                    && lens
+                        .iter()
+                        .map(|&(lo, hi)| hi.unwrap_or(lo) - lo + 1)
+                        .sum::<u32>()
+                        <= 64;
+                let divisible = fixed || (bounded && (negative || !has_group(body)));
+                let differ = lens.iter().any(|l| *l != lens[0]);
+                if bounded && differ && !divisible {
+                    return self.behind_by_length(alts, &lens);
+                }
+                if divisible && differ {
                     let looks = alts
                         .iter()
                         .map(|a| Node::Look {
@@ -720,6 +740,70 @@ impl Compiler<'_> {
             max,
             next,
         };
+        Ok(())
+    }
+
+    /// A look-behind whose alternatives have different lengths, and
+    /// groups: as an atomic alternation of look-behinds of one length each,
+    /// nearest first, each of the alternatives that can be that long, in
+    /// order. That's the order one look-behind tries them in (each start
+    /// nearest first, then its alternatives), so the first to match, and
+    /// what it captures, are the same; atomic, as a look-behind is never
+    /// tried again. Each start skips the alternatives that can't reach
+    /// where the look-behind stands.
+    fn behind_by_length(
+        &mut self,
+        alts: &[Node],
+        lens: &[(u32, Option<u32>)],
+    ) -> Result<(), Error> {
+        let min = lens.iter().map(|l| l.0).min().unwrap_or(0);
+        let max = lens.iter().filter_map(|l| l.1).max().unwrap_or(0);
+        let looks: Vec<(u32, Node)> = (min..=max)
+            .filter_map(|l| {
+                let mut these: Vec<Node> = alts
+                    .iter()
+                    .zip(lens)
+                    .filter(|&(_, &(lo, hi))| lo <= l && hi.is_some_and(|h| l <= h))
+                    .map(|(a, _)| a.clone())
+                    .collect();
+                match these.len() {
+                    0 => None,
+                    1 => these.pop().map(|a| (l, a)),
+                    _ => Some((l, Node::Alt(these))),
+                }
+            })
+            .collect();
+        self.emit(Inst::AtomicStart);
+        let mut jumps = Vec::new();
+        for (k, (l, body)) in looks.iter().enumerate() {
+            let split = (k + 1 < looks.len()).then(|| self.emit(Inst::Split(0, 0)));
+            let start = self.emit(Inst::LookStart {
+                behind: true,
+                negative: false,
+                min: *l,
+                max: *l,
+                next: 0,
+            });
+            self.node(body)?;
+            self.emit(Inst::LookEnd);
+            let next = self.pc();
+            self.insts[start as usize] = Inst::LookStart {
+                behind: true,
+                negative: false,
+                min: *l,
+                max: *l,
+                next,
+            };
+            if let Some(split) = split {
+                jumps.push(self.emit(Inst::Jmp(0)));
+                self.insts[split as usize] = Inst::Split(split + 1, self.pc());
+            }
+        }
+        let end = self.pc();
+        for j in jumps {
+            self.insts[j as usize] = Inst::Jmp(end);
+        }
+        self.emit(Inst::AtomicEnd);
         Ok(())
     }
 
@@ -898,6 +982,20 @@ fn dispatch(v: &[Node]) -> Option<Vec<Vec<u32>>> {
 
 fn is_literal(node: &Node) -> bool {
     matches!(node, Node::Literal(c) | Node::LiteralFold(c) if !c.is_empty())
+}
+
+/// Whether `node` has a capturing group.
+fn has_group(node: &Node) -> bool {
+    match node {
+        Node::Group(..) => true,
+        Node::Concat(v) | Node::Alt(v) => v.iter().any(has_group),
+        Node::Atomic(n) => has_group(n),
+        Node::Repeat { node, .. } | Node::Look { node, .. } => has_group(node),
+        Node::Cond { cond, yes, no } => {
+            matches!(cond, Cond::Expr(c) if has_group(c)) || has_group(yes) || has_group(no)
+        }
+        _ => false,
+    }
 }
 
 fn has_call(node: &Node) -> bool {

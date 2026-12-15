@@ -341,6 +341,85 @@ fn alternations_by_first_byte() {
     assert_eq!(find("(?:a|b*|c)d", "cd"), Some((0, 2)));
 }
 
+/// Captures of a match: the whole, then each group.
+fn groups(pattern: &str, text: &str) -> Option<Vec<Option<(usize, usize)>>> {
+    let re = Regex::new(pattern).unwrap_or_else(|e| panic!("{pattern}: {e}"));
+    let c = re.search(text, 0, &mut Cache::default()).unwrap()?;
+    Some((0..=re.groups()).map(|g| c.get(g)).collect())
+}
+
+/// Runs give back to where what follows matches (the answers are
+/// Oniguruma 6.9.8's).
+#[test]
+fn runs_give_back() {
+    let cases = [
+        ("a.*b", "axxbxxbyy", vec![Some((0, 7))]),
+        ("[^{]*;", "abc;def;ghi", vec![Some((0, 8))]),
+        ("(?=[^{]*;)\\w+", "abc def;", vec![Some((0, 3))]),
+        (".*é", "aéxéy", vec![Some((0, 6))]),
+        ("\\s*(;)", "  ;", vec![Some((0, 3)), Some((2, 3))]),
+        // What follows starts with `x`, after an assertion.
+        ("x*\\bx", "xxx", vec![Some((0, 1))]),
+        ("[a-z]*(?<=c)d", "abcd", vec![Some((0, 4))]),
+    ];
+    for (pattern, text, found) in cases {
+        assert_eq!(groups(pattern, text), Some(found), "{pattern}");
+    }
+}
+
+/// A look-behind whose alternatives differ in length, with groups, tries
+/// at each start only the alternatives that can reach it (the answers are
+/// Oniguruma 6.9.8's).
+#[test]
+fn look_behinds_by_length() {
+    // By length: an atomic group of look-behinds, one of them with no
+    // room to vary.
+    let by_length = |p: &str| {
+        let re = Regex::new(p).unwrap();
+        let insts = &re.prog.insts;
+        insts.iter().any(|i| matches!(i, super::compile::Inst::AtomicStart))
+            && insts.iter().any(|i| {
+                matches!(i, super::compile::Inst::LookStart { behind: true, min, max, .. } if min == max)
+            })
+    };
+    // (pattern, text, found, by length: else divided, as fixed lengths
+    // are by Oniguruma).
+    let cases = [
+        (
+            "(?<=(^|[^:])\\s|;|\\\\.)x",
+            ": x a x",
+            Some(vec![Some((6, 7)), Some((4, 5))]),
+            true,
+        ),
+        (
+            "(?<=(^|[^:])\\s|;)x",
+            " x",
+            Some(vec![Some((1, 2)), Some((0, 0))]),
+            true,
+        ),
+        (
+            "(?<=(a)|bc)d",
+            "bcd ad",
+            Some(vec![Some((2, 3)), None]),
+            false,
+        ),
+        (
+            "(?<=(é)|bc)d",
+            "éd",
+            Some(vec![Some((2, 3)), Some((0, 2))]),
+            false,
+        ),
+        ("(?<=(^|[^:])\\s|;)x", "a:x", None, true),
+    ];
+    for (pattern, text, found, length) in cases {
+        assert_eq!(by_length(pattern), length, "{pattern}");
+        assert_eq!(groups(pattern, text), found, "{pattern}");
+    }
+    // Without groups, each alternative is a look-behind of its own.
+    assert!(!by_length("(?<!ab|cde)x"));
+    assert_eq!(find("(?<!ab|cde)x", "abx cdex zx"), Some((10, 11)));
+}
+
 #[test]
 fn captures_with_unnamed_groups() {
     // TextMate's option: named and unnamed groups both capture.
