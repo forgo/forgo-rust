@@ -298,6 +298,87 @@ loaded at runtime, the `Highlighter` running them).
   hashes by the stack's rules and scopes, so an editor can stop
   re-highlighting at the first line whose end state is unchanged.
 
+## Generated lexers (proposed, for review)
+
+After H2b the user chose exact lexers only, and hand ports where they're
+reachable. Python's grammar turned out to need an exact port of some 4,000
+to 6,000 lines (106 begin/end rules, against Rust's dozen), and the user
+asked to reconsider generating lexers from the grammars instead. This
+section proposes how, and asks for a decision before any code.
+
+### What the numbers say
+
+- **The grammars are big.** VS Code's 83 grammars hold 8,964 distinct
+  regexes, which compile to 484,028 VM instructions. TypeScript alone has
+  366 regexes and 43,802 instructions; C++ and JavaScript about as many.
+- **Where the time goes** (TypeScript, after H10b): the regex VM about
+  two thirds, the scanner (choosing among a context's patterns) about a
+  quarter, the tokenizer and the output the rest.
+- **Where a first highlight's time goes:** reading a grammar's JSON,
+  building its rules, and compiling the regexes it reaches. TypeScript
+  takes 80 ms, CSS 20, Markdown 53 (its embedded languages), against a
+  millisecond for the fast lexers.
+
+### Options
+
+1. **Every regex as Rust code.** Exact by construction, but about a
+   million lines of generated Rust for the 83 grammars, and over 100,000
+   for TypeScript alone: build times and binary size out of reach.
+2. **A different engine** (DFAs and the like): fast, but backtracking with
+   captures, look-arounds and back references, as the grammars use them,
+   can't be matched that way in general. It could serve as a prefilter.
+3. **Precompiled grammars, and code for the hot patterns** (proposed):
+   every grammar compiled ahead of time into static data, nothing parsed
+   or compiled at runtime; and, for the languages that matter most, Rust
+   code generated for the few dozen patterns that do most of the work,
+   found by profiling real code.
+
+### Proposed phases
+
+- **G1: precompiled grammars.** A build tool (in `forgo_dev`, or the
+  grammar script) writes each built-in grammar as static data: its rules
+  and their scanners' pattern lists, and every regex's compiled program
+  (instructions as compact words, sets as ranges, literal tables). The
+  crate embeds that instead of the JSON. Expected: a first highlight in
+  any language within a few milliseconds; no grammar memory on the heap.
+  Checked by comparing every stored program with the one compiled from
+  its source, and by the golden tests. Size: measured against the 4.9 MB
+  of JSON, with a compact encoding to stay at or under it.
+- **G2: generated code for hot patterns,** behind a measured gate.
+  - For each chosen language, the patterns are profiled on a corpus
+    (VS Code's fixtures, the bench inputs, real code): VM steps per pattern.
+  - The ones that cover about 90% of the steps (expected: dozens per
+    grammar, not hundreds) get a generated Rust function. It runs the same
+    program, with its instructions inlined (threaded code), and with plain
+    code for simple shapes (literals, keyword lists, character runs).
+  - Exactness: generated against interpreted on every search the tests
+    make, the Oniguruma oracle, and the golden tests.
+  - **Gate:** a prototype on TypeScript first. Go on only if it at least
+    halves the VM's share, and stays within a budget (proposed: under
+    10% more build time, under 1 MB more binary for the 11 languages).
+- **G3: generated scanners.** For each context of those languages, one
+  table from first byte to the patterns that can start there, across all
+  of them; the line is scanned once, trying candidates by position (the
+  same earliest-then-first choice as now), instead of each pattern
+  searching on its own.
+- **G4: rollout.** The plan's 11 languages get G2 and G3; every other
+  language gets G1. The fast lexers stay where they exist (JSON, Rust).
+
+### What it should give
+
+From the profile: G1 brings every language's first highlight close to
+the fast lexers'. G2 and G3 aim at TypeScript and the rest of the 11
+running about twice as fast as now, which is close to tree-sitter's
+speed, while giving VS Code's scopes exactly. The fast lexers would remain
+several times faster again.
+
+### For decision
+
+1. Go ahead with G1 (low risk, useful on its own)?
+2. G2 and G3 behind the TypeScript prototype's gate, with the budgets
+   above (or others)?
+3. Which languages get generated code (proposed: the plan's 11)?
+
 ## Front ends
 
 - **Rust crate** features:
