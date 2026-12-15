@@ -401,6 +401,22 @@ place is tried only if one of them holds there, as well as the first
 byte. Markdown's VM steps per byte: 19.6 to 8.2. With fat LTO, Markdown
 7.0 to 9.0 MB/s; nothing else moves.
 
+### H10f: the byte before
+
+Go's hottest pattern, a quarter of its VM steps, begins with a
+look-behind of fifteen alternatives (`(?<=\brange\b|\;|\bif\b|\<|...)`)
+and has no first byte to go by; Python's `(?<= \] | \) ) \s* (?=\()`,
+TypeScript's `(?<=[(=,]|=>|^return|...)` are alike. A positive
+look-behind says what comes just before where the match starts: one of
+the bytes its alternatives can end with. The compiler works that out
+(`last`, the mirror of `first`, conservative where case folding or a
+character of several bytes leaves it unsure; `^` allows a line's start,
+`\A` the text's), and where every way to start begins with one
+(`Prog::before`), a place is tried only after such a byte. VM steps per
+byte: Go 13.0 to 8.9, Python 6.9 to 6.1, JavaScript and TypeScript 4–6%
+fewer. With fat LTO, Go 5.0 to 5.5 MB/s, JavaScript +2%; Python's saved
+steps were cheap ones.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

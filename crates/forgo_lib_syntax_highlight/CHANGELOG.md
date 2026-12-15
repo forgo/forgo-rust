@@ -114,6 +114,9 @@ The first release (not yet published).
   begin many patterns with `(^|\G)`, which becomes `(^|\x{FFFF})` where
   a rule can't use `\G`, and wasn't recognized as anchored: those were
   tried at every place in a line. Markdown highlights 28% faster.
+- A pattern that begins with a look-behind (`(?<=\brange\b|;|<=)`) is
+  tried only after a byte the look-behind can end with. Go highlights 8%
+  faster, JavaScript 2%.
 - About a quarter of the allocations: matches of up to eight groups are
   kept in place, scope lists share their nodes as tokens repeat them,
   rule names are borrowed, injections' selectors are matched once per

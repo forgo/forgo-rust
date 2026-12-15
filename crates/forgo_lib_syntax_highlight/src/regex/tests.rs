@@ -464,6 +464,51 @@ fn starts_from_each_branch() {
     }
 }
 
+/// Where every way to start begins with a look-behind (or `^`), only
+/// places after a byte it can end with are tried (the answers are
+/// Oniguruma 6.9.8's).
+#[test]
+fn tried_after_what_look_behinds_end_with() {
+    // (pattern, text, search start, found, filtered)
+    let cases = [
+        (
+            "(?<=\\brange\\b|;|<=)\\s*x",
+            "arange x; x <=x",
+            0,
+            (9, 11),
+            true,
+        ),
+        (
+            "(?<=\\brange\\b|;|<=)\\s*x",
+            "arange x;  x <=x",
+            9,
+            (9, 12),
+            true,
+        ),
+        ("(?<=\\]|\\))\\s*(?=\\()", "f(a) (b] (", 0, (4, 5), true),
+        ("(?<=^|,)x", "x,x", 1, (2, 3), true),
+        ("(?<=^|,)x", "ax\nx", 0, (3, 4), true),
+        ("(?<=\\A|y)x", "xyx", 0, (0, 1), true),
+        ("(?<=\\A|y)x", "zxyx", 0, (3, 4), true),
+        // Characters of several bytes, and folded case (the Kelvin sign).
+        ("(?<=é)x", "xéx", 0, (3, 4), true),
+        ("(?<=[à-ä])x", "xàx", 0, (3, 4), true),
+        ("(?i)(?<=k)x", "\u{212A}x", 0, (3, 4), true),
+        // A way to start without one: no filter.
+        ("(?<=a)x|y", "y ax", 0, (0, 1), false),
+    ];
+    for (pattern, text, start, found, filtered) in cases {
+        let re = Regex::new(pattern).unwrap();
+        assert_eq!(re.prog.before.is_some(), filtered, "{pattern}");
+        let c = re.search(text, start, &mut Cache::default()).unwrap();
+        assert_eq!(
+            c.and_then(|c| c.get(0)),
+            Some(found),
+            "{pattern} on {text:?}"
+        );
+    }
+}
+
 #[test]
 fn captures_with_unnamed_groups() {
     // TextMate's option: named and unnamed groups both capture.
