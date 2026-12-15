@@ -300,12 +300,13 @@ loaded at runtime, the `Highlighter` running them).
 - **CLI** (H7). Settled: the commands live in the `forgo` binary, with
   its own small argument parser (no dependencies); output is ANSI for a
   terminal and HTML otherwise, and `tokens` prints each token's scopes
-  (as VS Code's scope inspector does). `--highlight` for Markdown comes
-  with H8.
+  (as VS Code's scope inspector does). `forgo markdown render
+  --highlight` (or `--classes`) colours code blocks through H8's
+  integration.
   - `forgo highlight FILE [--lang L] [--theme T] [--format html|ansi|tokens]`;
   - `forgo markdown render FILE [--highlight]`;
   - `forgo highlight --list` for languages and themes.
-- **Markdown** (H8): a `Highlighter` for `forgo_lib_markdown`'s hook. The code block's language goes to `Language::find`; unknown ones are left to Markdown's plain `<pre><code>`.
+- **Markdown** (H8): a `Highlighter` for `forgo_lib_markdown`'s hook. The code block's language goes to `Language::find`; unknown ones are left to Markdown's plain `<pre><code>`. Settled: `html::Options` itself implements the trait (feature `markdown`), so the options that choose classes or inline styles, and the theme, are what's passed: `HtmlOptions::default().with_highlighter(&html::Options::scopes())`. The `<code>` keeps Markdown's `language-…` class.
 
 ## Assets and licences
 

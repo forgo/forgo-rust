@@ -136,6 +136,24 @@ let out = h.to_ansi("hello\n", &ansi::Options::new(Theme::solarized_dark()).with
 assert_eq!(out, "\x1b[38;5;246mhello\x1b[0m\n");
 ```
 
+## Markdown's code blocks
+
+With the `markdown` feature, HTML options are a highlighter for
+[forgo_lib_markdown](../forgo_lib_markdown): each code block in a language
+the build has comes out highlighted, the others as Markdown writes them.
+
+```rust
+# #[cfg(feature = "markdown")] {
+use forgo_lib_markdown::{Document, HtmlOptions};
+use forgo_lib_syntax_highlight::html;
+
+let doc = Document::parse("```js\nlet a = 1\n```\n");
+let code = html::Options::scopes();
+let page = doc.to_html_with(&HtmlOptions::default().with_highlighter(&code));
+assert!(page.starts_with("<pre class=\"hl\"><code class=\"language-js\">"));
+# }
+```
+
 ## In the browser
 
 [forgo_lib_syntax_highlight_wasm](../forgo_lib_syntax_highlight_wasm) is

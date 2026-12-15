@@ -179,3 +179,31 @@ fn renders_markdown() {
     );
     assert_eq!(forgo(&["markdown", "draw"], "").status.code(), Some(2));
 }
+
+#[test]
+fn renders_markdown_with_its_code_highlighted() {
+    let md = "```rust\nlet x = 1;\n```\n";
+    let o = forgo(
+        &["markdown", "render", "--highlight", "-t", "one-dark-pro"],
+        md,
+    );
+    assert!(
+        stdout(&o).starts_with("<pre class=\"hl\" style=\"color:#abb2bf;background-color:#282c34\"><code class=\"language-rust\">"),
+        "{}",
+        stdout(&o)
+    );
+    let o = forgo(&["markdown", "render", "--classes", "--page"], md);
+    let page = stdout(&o);
+    assert!(page.starts_with("<!doctype html>"));
+    assert!(page.contains(":where(:is("));
+    assert!(
+        page.contains("<span class=\"hl-keyword.other.rust\">"),
+        "{page}"
+    );
+    // Without, as Markdown writes it.
+    let o = forgo(&["markdown", "render"], md);
+    assert_eq!(
+        stdout(&o),
+        "<pre><code class=\"language-rust\">let x = 1;\n</code></pre>\n"
+    );
+}

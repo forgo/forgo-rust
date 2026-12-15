@@ -9,6 +9,7 @@ use forgo_lib_markdown::{Document, HtmlOptions, ParseOptions};
 use forgo_lib_syntax_highlight::{
     CssOptions, Highlighter, Language, Render, Scope, Theme, ansi, html,
 };
+use std::borrow::Cow;
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
 
@@ -31,6 +32,10 @@ Highlight options:
       --no-pre         Leave out <pre><code> (HTML)
 
 Markdown options:
+      --highlight      Highlight code blocks (inline styles, from --theme)
+      --classes        Highlight them with scope classes (--page adds the stylesheet)
+      --page           A whole HTML page
+  -t, --theme THEME    As for highlight
       --commonmark     CommonMark only (GitHub's extensions are on by default)
       --safe           Leave out raw HTML and unsafe links (for text from others)
 
@@ -175,21 +180,8 @@ fn highlight(args: &[String]) -> Result<String> {
     if a.has("--list") {
         return Ok(list());
     }
-    let theme_owned;
-    let theme_name = a.value("--theme").unwrap_or("github-dark-default");
-    let theme: &Theme = match Theme::builtin(theme_name) {
-        Some(t) => t,
-        None if std::path::Path::new(theme_name).exists() => {
-            theme_owned = Theme::read(theme_name)
-                .map_err(|e| Failure::Error(format!("{theme_name}: {e}")))?;
-            &theme_owned
-        }
-        None => {
-            return Err(Failure::Error(format!(
-                "no theme {theme_name:?} (`forgo highlight --list` shows them)"
-            )));
-        }
-    };
+    let theme = theme(&a)?;
+    let theme: &Theme = &theme;
     let terminal = std::io::stdout().is_terminal();
     let format = a
         .value("--format")
@@ -257,6 +249,23 @@ fn highlight(args: &[String]) -> Result<String> {
         out = format!("<!doctype html>\n<meta charset=\"utf-8\">\n<style>\n{css}</style>\n{out}");
     }
     Ok(out)
+}
+
+/// The theme `--theme` names: a built-in one (GitHub Dark by default), or
+/// a VS Code theme file.
+fn theme(a: &Args) -> Result<Cow<'static, Theme>> {
+    let name = a.value("--theme").unwrap_or("github-dark-default");
+    if let Some(t) = Theme::builtin(name) {
+        return Ok(Cow::Borrowed(t));
+    }
+    if std::path::Path::new(name).exists() {
+        return Theme::read(name)
+            .map(Cow::Owned)
+            .map_err(|e| Failure::Error(format!("{name}: {e}")));
+    }
+    Err(Failure::Error(format!(
+        "no theme {name:?} (`forgo highlight --list` shows them)"
+    )))
 }
 
 /// The language `--lang` names, else the file's, else its first line's,
@@ -339,7 +348,17 @@ fn list() -> String {
 }
 
 fn markdown(args: &[String]) -> Result<String> {
-    let a = Args::parse(args, &["--commonmark", "--safe"], &[])?;
+    let a = Args::parse(
+        args,
+        &[
+            "--commonmark",
+            "--safe",
+            "--highlight",
+            "--classes",
+            "--page",
+        ],
+        &["--theme"],
+    )?;
     if a.files.len() > 1 {
         return Err(Failure::Usage("markdown render: one file at a time".into()));
     }
@@ -355,5 +374,27 @@ fn markdown(args: &[String]) -> Result<String> {
     } else {
         HtmlOptions::default()
     };
-    Ok(doc.to_html_with(&options))
+    let theme = theme(&a)?;
+    let code = if a.has("--classes") {
+        html::Options::scopes()
+    } else {
+        html::Options::inline(&theme)
+    };
+    let highlight = a.has("--highlight") || a.has("--classes");
+    let body = if highlight {
+        doc.to_html_with(&options.with_highlighter(&code))
+    } else {
+        doc.to_html_with(&options)
+    };
+    if !a.has("--page") {
+        return Ok(body);
+    }
+    let css = if a.has("--classes") {
+        theme.css(&CssOptions::scopes())
+    } else {
+        String::new()
+    };
+    Ok(format!(
+        "<!doctype html>\n<meta charset=\"utf-8\">\n<style>\n{css}</style>\n{body}"
+    ))
 }

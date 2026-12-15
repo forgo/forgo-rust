@@ -35,6 +35,7 @@
 //! |---|---|---|
 //! | `themes` | on | the built-in themes: GitHub Light and Dark (default and high contrast), One Dark Pro, Solarized Light and Dark |
 //! | `languages` | on | all of VS Code's built-in languages (72), each a `lang-*` feature below |
+//! | `markdown` | off | [`html::Options`] as a [`forgo_lib_markdown::Highlighter`]: Markdown's code blocks highlighted |
 //! | `fast` | on | fast lexers of our own for the languages that have one (JSON, JSON with comments, JSON Lines and Rust so far): VS Code's scopes, character for character, without a regex engine; without it, every language runs its TextMate grammar |
 //! | `lang-<id>` | with `languages` | one language, named by its VS Code id (`lang-rust`, `lang-javascript`, `lang-shellscript`), with the grammars it includes (HTML's CSS and JavaScript) |
 //!
@@ -71,6 +72,8 @@ mod fast;
 mod highlight;
 pub mod html;
 mod language;
+#[cfg(feature = "markdown")]
+mod markdown;
 mod paint;
 #[allow(dead_code)]
 mod regex;
