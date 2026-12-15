@@ -263,6 +263,22 @@ scanner remembers "nothing before here" and searches on from there when
 asked again. CSS gains another third, Python a fifth, TypeScript a
 tenth.
 
+### G1b: compiling a quarter faster
+
+Before storing compiled programs (G1), the compiler itself was profiled
+on every pattern of the 83 grammars (5,726, each case-sensitive and not).
+A quarter of the time was sorting: classes were joined item by item, and
+each join sorted both sets' ranges again (a Unicode class has hundreds),
+and case folding added every member of every fold group a set touched,
+`[\x{7f}-\x{10ffff}]` under `(?i)` some 2,900 characters it already held,
+then sorted them all. Joins now merge the sorted ranges, and folding adds
+only what's missing. Another seventh was working out what follows each
+node of each sequence, at every depth, for the possessive runs of H10;
+only the greedy repeats of one character use it, so it's worked out only
+where one can. The programs are the same, each of them (a test compiles
+every grammar's patterns both ways); compiling all of them takes 128 ms
+instead of 168 (CPU time, the machine being busy).
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

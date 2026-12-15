@@ -85,6 +85,11 @@ The first release (not yet published).
   lookup: a program's first highlight in Rust or JSON (fast lexers) takes
   about a millisecond instead of 17, and in a TextMate language as long
   as its own grammars take.
+- Patterns compile a quarter faster: sets are joined by merging their
+  sorted ranges, case variants a set already holds aren't added again,
+  and what follows a node is worked out only for the repeats that use
+  it. Compiling every pattern of the 83 grammars takes 128 ms instead of
+  168.
 - About a quarter of the allocations: matches of up to eight groups are
   kept in place, scope lists share their nodes as tokens repeat them,
   rule names are borrowed, injections' selectors are matched once per
