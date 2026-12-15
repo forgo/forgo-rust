@@ -85,6 +85,11 @@ The first release (not yet published).
   lookup: a program's first highlight in Rust or JSON (fast lexers) takes
   about a millisecond instead of 17, and in a TextMate language as long
   as its own grammars take.
+- A grammar's patterns are compiled once each, and shared by every
+  context that holds them: over a long file, TypeScript's 312 patterns
+  were compiled 5,613 times. A program's first highlight (2 KB) takes
+  14 ms instead of 88 in TypeScript, 16 instead of 135 in JavaScript,
+  2.9 instead of 14 in Go, and 10.5 instead of 21 in CSS.
 - Patterns compile a quarter faster: sets are joined by merging their
   sorted ranges, case variants a set already holds aren't added again,
   and what follows a node is worked out only for the repeats that use

@@ -4,7 +4,8 @@
 
 use crate::regex::{Cache, Captures, Regex};
 use std::borrow::Cow;
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// A rule's index in its grammar (from 1).
 pub(crate) type RuleId = u32;
@@ -296,12 +297,42 @@ fn resolve_anchors(source: &str, allow_a: bool, allow_g: bool) -> String {
     out
 }
 
+/// A grammar's patterns, each compiled once and shared by the scanners
+/// that hold it. A grammar includes the same patterns in many places
+/// (`$self` and repository rules), so its scanners hold far more patterns
+/// than it has: TypeScript's 312 fill 5,613 places on a long file.
+#[derive(Default)]
+pub(crate) struct Regexes(Mutex<HashMap<String, Option<Arc<Regex>>>>);
+
+impl Regexes {
+    /// The pattern compiled (`None` if it doesn't compile).
+    fn get(&self, source: &str) -> Option<Arc<Regex>> {
+        // Compiled outside the lock: two threads may both compile a
+        // pattern, and the first to finish is kept.
+        if let Some(r) = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(source)
+        {
+            return r.clone();
+        }
+        let r = Regex::new(source).ok().map(Arc::new);
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(source.to_string())
+            .or_insert(r)
+            .clone()
+    }
+}
+
 /// Several patterns searched together: the earliest match wins, the first
 /// pattern on a tie (vscode-oniguruma's `OnigScanner`).
 pub(crate) struct Scanner {
     /// Each pattern (`None` if it doesn't compile: it never matches) and
     /// its rule.
-    pub(crate) patterns: Vec<(Option<Regex>, RuleId)>,
+    pub(crate) patterns: Vec<(Option<Arc<Regex>>, RuleId)>,
     /// Whether each pattern has `\G` (its result depends on where the
     /// search starts, so it isn't remembered).
     anchored: Vec<bool>,
@@ -385,11 +416,22 @@ fn has_g_anchor(source: &str) -> bool {
 }
 
 impl Scanner {
-    pub(crate) fn new(sources: &[(String, RuleId)]) -> Scanner {
+    /// A scanner of `sources`, their patterns from `regexes`. With
+    /// `resolved`, the `end` or `while` pattern has a match's text filled
+    /// in for its back references: it's compiled for this scanner alone,
+    /// as a grammar would otherwise keep one for every text it met.
+    pub(crate) fn new(sources: &[(String, RuleId)], regexes: &Regexes, resolved: bool) -> Scanner {
         Scanner {
             patterns: sources
                 .iter()
-                .map(|(s, id)| (Regex::new(s).ok(), *id))
+                .map(|(s, id)| {
+                    let regex = if resolved && (*id == END_RULE || *id == WHILE_RULE) {
+                        Regex::new(s).ok().map(Arc::new)
+                    } else {
+                        regexes.get(s)
+                    };
+                    (regex, *id)
+                })
                 .collect(),
             anchored: sources.iter().map(|(s, _)| has_g_anchor(s)).collect(),
             id: next_scanner_id(),
