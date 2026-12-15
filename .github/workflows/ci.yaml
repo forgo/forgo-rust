@@ -171,7 +171,8 @@ jobs:
     # other TOML 1.1 parsers on 51,000 documents; the JSON bench's, that
     # every JSON crate reads the same values as forgo_lib_json; the
     # Markdown bench's, that forgo_lib_markdown writes every spec example
-    # exactly through the bench's own adapters.
+    # exactly through the bench's own adapters; the highlighting bench's,
+    # that every highlighter writes every input it has the language of.
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -180,6 +181,7 @@ jobs:
           - forgo_lib_json_bench
           - forgo_lib_markdown_bench
           - forgo_lib_semver_bench
+          - forgo_lib_syntax_highlight_bench
           - forgo_lib_toml_bench
           - forgo_lib_yaml_bench
     steps:
@@ -203,6 +205,9 @@ jobs:
           crates/forgo_lib_markdown/scripts/fetch-commonmark-spec.sh
           crates/forgo_lib_markdown/scripts/fetch-gfm-spec.sh
           crates/forgo_lib_markdown_bench/scripts/fetch-inputs.sh
+      - name: Fetch the source files to highlight
+        if: matrix.bench == 'forgo_lib_syntax_highlight_bench'
+        run: crates/forgo_lib_syntax_highlight_bench/scripts/fetch-inputs.sh
       - name: Build every target
         working-directory: crates/${{ matrix.bench }}
         run: cargo build --release --locked --all-targets
