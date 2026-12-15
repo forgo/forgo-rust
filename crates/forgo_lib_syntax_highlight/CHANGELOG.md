@@ -117,6 +117,13 @@ The first release (not yet published).
 - A pattern that begins with a look-behind (`(?<=\brange\b|;|<=)`) is
   tried only after a byte the look-behind can end with. Go highlights 8%
   faster, JavaScript 2%.
+- Costly patterns ask an automaton first whether a match can start at a
+  place, and the VM tries only where it says maybe: TypeScript highlights
+  a third faster, JavaScript 29%, CSS 21%, Go 13%. The automaton (a DFA,
+  made state by state as the text needs it) matches more than its
+  pattern, never less, so every answer is still the VM's; it's used only
+  for patterns whose tries turn out costly, and only while it saves more
+  than it costs.
 - About a quarter of the allocations: matches of up to eight groups are
   kept in place, scope lists share their nodes as tokens repeat them,
   rule names are borrowed, injections' selectors are matched once per

@@ -10,6 +10,7 @@
 mod ast;
 mod charset;
 mod compile;
+mod dfa;
 mod parse;
 mod unicode;
 mod vm;
@@ -17,6 +18,8 @@ mod vm;
 #[cfg(test)]
 mod tests;
 
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 pub(crate) use vm::Cache;
 
 use compile::{Anchor, Prog};
@@ -69,6 +72,111 @@ pub(crate) struct Regex {
     prog: Prog,
     groups: usize,
     names: Vec<(String, Vec<usize>)>,
+    /// The pattern as written, and its options: its NFA is made from them
+    /// if its searches turn out costly (see [`Filter`]).
+    source: Box<str>,
+    options: Options,
+    /// What says where a match can't start (see [`dfa`]), made when first
+    /// wanted, if the pattern isn't too big.
+    nfa: OnceLock<Option<Arc<dfa::Nfa>>>,
+    /// Whether its DFA is asked before the VM tries a place: [`WATCHING`]
+    /// (its tries counted until it's known), [`ASKING`] or [`OFF`]; the
+    /// same on every thread.
+    mode: AtomicU8,
+    /// While watching: the VM's tries and their steps.
+    tries: AtomicU32,
+    steps: AtomicU64,
+    /// The steps a try took on average, when watching stopped.
+    cost: AtomicU32,
+    /// Which pattern it is, for its DFA in [`DFAS`].
+    id: u64,
+}
+
+const WATCHING: u8 = 0;
+const ASKING: u8 = 1;
+const OFF: u8 = 2;
+
+/// Tries watched before deciding whether a pattern's DFA is worth asking
+/// (the first few of a text can be unlike the rest: imports, comments).
+const WATCH: u32 = 1024;
+/// The VM steps a try must take on average for its DFA to be asked.
+const COSTLY: u64 = 6;
+/// Questions a thread's DFA answers before it's judged.
+const JUDGE: u32 = 512;
+
+/// A thread's DFA of a pattern, and what it said since last judged: how
+/// often asked, how often no, and the bytes it read; and the VM's tries
+/// where it said maybe, and their steps.
+struct Asking {
+    dfa: dfa::Dfa,
+    asked: u32,
+    no: u32,
+    read: u64,
+    tries: u32,
+    steps: u64,
+}
+
+impl Asking {
+    fn new(nfa: Arc<dfa::Nfa>) -> Asking {
+        Asking {
+            dfa: dfa::Dfa::new(nfa),
+            asked: 0,
+            no: 0,
+            read: 0,
+            tries: 0,
+            steps: 0,
+        }
+    }
+
+    /// Whether its answers paid: what the VM's try costs, `cost` steps
+    /// (about 4 ns each) and its start (about 20), for each no; against
+    /// what asking cost (about 1.5 ns a byte read, and 5 a question).
+    fn paid(&self, cost: u64) -> bool {
+        u64::from(self.no) * (8 * cost + 40) >= 3 * self.read + 10 * u64::from(self.asked)
+    }
+}
+
+/// How a search goes: the VM alone, its tries watched, or the DFA asked.
+enum How<'a> {
+    Alone,
+    Watched,
+    Asked(&'a mut Asking),
+}
+
+/// Hashes pattern ids (counters): spread by a multiply.
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl std::hash::Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+type Dfas = std::collections::HashMap<u64, Asking, std::hash::BuildHasherDefault<IdHasher>>;
+
+thread_local! {
+    /// The DFAs of the patterns asking them, on this thread.
+    static DFAS: std::cell::RefCell<Dfas> = std::cell::RefCell::new(Dfas::default());
+}
+
+/// Patterns whose DFAs a thread keeps, before it starts again.
+const MAX_DFAS: usize = 2048;
+
+#[cfg(test)]
+thread_local! {
+    /// Search without the DFAs (what they're checked against).
+    static NO_DFA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Keep asking a DFA, whatever it answers.
+    static KEEP_ASKING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Options for a pattern as a whole.
@@ -204,10 +312,21 @@ impl Regex {
         };
         let parsed = parse::parse(pattern, flags, options.capture_group)?;
         let prog = compile::compile(&parsed)?;
+        // Tried at one place only, a pattern has nothing to filter.
+        let tried_once = !matches!(prog.anchor, Anchor::None | Anchor::LineStart);
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Ok(Regex {
             prog,
             groups: parsed.groups.len() - 1,
             names: parsed.names,
+            source: pattern.into(),
+            options,
+            nfa: OnceLock::new(),
+            mode: AtomicU8::new(if tried_once { OFF } else { WATCHING }),
+            tries: AtomicU32::new(0),
+            steps: AtomicU64::new(0),
+            cost: AtomicU32::new(0),
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
         })
     }
 
@@ -298,6 +417,97 @@ impl Regex {
                 None => return Ok(None),
             }
         }
+        #[cfg(test)]
+        let off = NO_DFA.get();
+        #[cfg(not(test))]
+        let off = false;
+        match self.mode.load(Ordering::Relaxed) {
+            _ if off => self.scan(bytes, start, cache, limit, last, How::Alone),
+            WATCHING => self.scan(bytes, start, cache, limit, last, How::Watched),
+            ASKING => DFAS.with(|all| {
+                let mut all = all.borrow_mut();
+                if all.len() >= MAX_DFAS && !all.contains_key(&self.id) {
+                    all.clear();
+                }
+                let Some(nfa) = self.nfa() else {
+                    return self.scan(bytes, start, cache, limit, last, How::Alone);
+                };
+                let asking = all
+                    .entry(self.id)
+                    .or_insert_with(|| Asking::new(nfa.clone()));
+                self.scan(bytes, start, cache, limit, last, How::Asked(asking))
+            }),
+            _ => self.scan(bytes, start, cache, limit, last, How::Alone),
+        }
+    }
+
+    /// A watched try of the VM took `steps`: once enough are watched,
+    /// whether to ask the DFA from now on.
+    fn watched(&self, steps: u64) {
+        let tries = self.tries.fetch_add(1, Ordering::Relaxed) + 1;
+        let all = self.steps.fetch_add(steps, Ordering::Relaxed) + steps;
+        if tries == WATCH {
+            let cost = all / u64::from(tries);
+            self.cost
+                .store(cost.min(u64::from(u32::MAX)) as u32, Ordering::Relaxed);
+            let asking = cost >= COSTLY && self.nfa().is_some();
+            self.mode
+                .store(if asking { ASKING } else { OFF }, Ordering::Relaxed);
+        }
+    }
+
+    /// Judges a thread's DFA once it has answered enough: asked no more if
+    /// its answers didn't pay.
+    fn judge(&self, asking: &mut Asking) {
+        #[cfg(test)]
+        if KEEP_ASKING.get() {
+            return;
+        }
+        if asking.asked < JUDGE {
+            return;
+        }
+        // The tries it let through cost about what it saved, if anything
+        // more than watching found.
+        let mut cost = u64::from(self.cost.load(Ordering::Relaxed));
+        if asking.tries > 0 {
+            cost = cost.max(asking.steps / u64::from(asking.tries));
+        }
+        if !asking.paid(cost) {
+            self.mode.store(OFF, Ordering::Relaxed);
+        }
+        asking.asked = 0;
+        asking.no = 0;
+        asking.read = 0;
+        asking.tries = 0;
+        asking.steps = 0;
+    }
+
+    /// This pattern's NFA, made the first time it's wanted (from its
+    /// source, parsed again).
+    fn nfa(&self) -> Option<&Arc<dfa::Nfa>> {
+        self.nfa
+            .get_or_init(|| {
+                let flags = Flags {
+                    ignore_case: self.options.ignore_case,
+                    ..Flags::default()
+                };
+                let parsed = parse::parse(&self.source, flags, self.options.capture_group).ok()?;
+                dfa::Nfa::new(&parsed.node).map(Arc::new)
+            })
+            .as_ref()
+    }
+
+    /// The search from `start`, trying places up to `last`, `dfa` first if
+    /// there's one.
+    fn scan(
+        &self,
+        bytes: &[u8],
+        start: usize,
+        cache: &mut Cache,
+        limit: u64,
+        last: usize,
+        mut how: How<'_>,
+    ) -> Result<Option<Captures>, vm::Limit> {
         let mut run = vm::Run {
             prog: &self.prog,
             text: bytes,
@@ -344,8 +554,33 @@ impl Regex {
                     0 => b.at_start,
                     _ => b.bytes[bytes[pos - 1] as usize],
                 });
-            if try_here && run.run(self.prog.start, pos, cache)? {
-                return Ok(Some(Captures::new(&cache.slots)));
+            if try_here {
+                let maybe = match &mut how {
+                    How::Asked(a) => {
+                        let (maybe, read) = a.dfa.can_start(bytes, pos);
+                        a.asked += 1;
+                        a.no += u32::from(!maybe);
+                        a.read += read as u64;
+                        self.judge(a);
+                        maybe
+                    }
+                    _ => true,
+                };
+                if maybe {
+                    let budget = run.budget;
+                    let found = run.run(self.prog.start, pos, cache)?;
+                    match &mut how {
+                        How::Watched => self.watched(budget - run.budget),
+                        How::Asked(a) => {
+                            a.tries += 1;
+                            a.steps += budget - run.budget;
+                        }
+                        How::Alone => {}
+                    }
+                    if found {
+                        return Ok(Some(Captures::new(&cache.slots)));
+                    }
+                }
             }
             if matches!(self.prog.anchor, Anchor::SearchStart | Anchor::TextStart) || pos >= last {
                 return Ok(None);
