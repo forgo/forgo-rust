@@ -85,6 +85,38 @@ The first release (not yet published).
   lookup: a program's first highlight in Rust or JSON (fast lexers) takes
   about a millisecond instead of 17, and in a TextMate language as long
   as its own grammars take.
+- A grammar's patterns are compiled once each, and shared by every
+  context that holds them: over a long file, TypeScript's 312 patterns
+  were compiled 5,613 times. A program's first highlight (2 KB) takes
+  14 ms instead of 88 in TypeScript, 16 instead of 135 in JavaScript,
+  2.9 instead of 14 in Go, and 10.5 instead of 21 in CSS.
+- Patterns compile a quarter faster: sets are joined by merging their
+  sorted ranges, case variants a set already holds aren't added again,
+  and what follows a node is worked out only for the repeats that use
+  it. Compiling every pattern of the 83 grammars takes 128 ms instead of
+  168.
+- Grammars are read and their rules built in half the time: a rule's
+  keys are read in one pass, its patterns aren't copied character by
+  character, raw rules aren't cloned, and repositories aren't copied
+  into every rule that has its own. Markdown, whose code blocks can embed
+  95 grammars, builds its 30,311 rules in about a third of the time.
+- Alternations are tried by the byte at hand even when some of their
+  alternatives aren't literals: CSS's lists of 450 and 700 names, each
+  holding a `repeat-[xy]` or `overflow-[xy]`, were tried name by name.
+  CSS highlights about 1.55 times as fast, Python 10% faster, JavaScript
+  and Markdown 4%.
+- Look-behinds whose alternatives differ in length try each alternative
+  only at the starts it can have: CSS's selectors begin with one of zero
+  to seven characters, whose six alternatives were all tried at each of
+  eight starts. CSS highlights another third faster.
+- A pattern is tried only where one of its ways to start allows: a
+  line's start, the search's, the text's, or a byte. VS Code's grammars
+  begin many patterns with `(^|\G)`, which becomes `(^|\x{FFFF})` where
+  a rule can't use `\G`, and wasn't recognized as anchored: those were
+  tried at every place in a line. Markdown highlights 28% faster.
+- A pattern that begins with a look-behind (`(?<=\brange\b|;|<=)`) is
+  tried only after a byte the look-behind can end with. Go highlights 8%
+  faster, JavaScript 2%.
 - About a quarter of the allocations: matches of up to eight groups are
   kept in place, scope lists share their nodes as tokens repeat them,
   rule names are borrowed, injections' selectors are matched once per

@@ -82,6 +82,7 @@ pub(crate) enum Inst {
     CloseRec(u32),
 }
 
+#[derive(Debug)]
 pub(crate) struct Prog {
     pub(crate) insts: Vec<Inst>,
     pub(crate) sets: Vec<CharSet>,
@@ -101,6 +102,15 @@ pub(crate) struct Prog {
     /// Matches can only start where the search starts (`\G`), or at the
     /// text's start (`\A`).
     pub(crate) anchor: Anchor,
+    /// Where matches can start, when `anchor` doesn't say and each way to
+    /// start does, an anchor among them: at a line's start, the search's,
+    /// the text's, or a byte (`(^|\G)...` and the like). It holds as well
+    /// as `first`.
+    pub(crate) starts: Option<Box<Starts>>,
+    /// What must come just before where a match starts, when every way to
+    /// start begins with a look-behind (or `^`): it holds as well as the
+    /// others.
+    pub(crate) before: Option<Box<Before>>,
     /// Matches can only start at a word boundary (`\b` before anything
     /// is matched): whether it's the ASCII one.
     pub(crate) boundary: Option<bool>,
@@ -108,14 +118,88 @@ pub(crate) struct Prog {
 
 /// The alternatives of an [`Inst::Literals`], and for each byte the ones
 /// that can start with it, in order.
+///
+/// After the instruction: a jump past the alternation, where a literal's
+/// match goes on, then each [`Literal::Code`] alternative's code, ending
+/// with a jump past the alternation too.
+#[derive(Debug)]
 pub(crate) struct Literals {
     pub(crate) alts: Vec<Literal>,
     pub(crate) by_byte: Vec<Vec<u32>>,
 }
 
+#[derive(Debug)]
 pub(crate) enum Literal {
     Bytes(Box<[u8]>),
     Fold(Box<[char]>),
+    /// An alternative that isn't a literal: its code's address.
+    Code(u32),
+}
+
+/// What can come just before a match: see [`Prog::before`].
+#[derive(Debug)]
+pub(crate) struct Before {
+    /// Nothing: the text's start.
+    pub(crate) at_start: bool,
+    /// The byte just before.
+    pub(crate) bytes: [bool; 256],
+}
+
+impl Before {
+    fn new() -> Before {
+        Before {
+            at_start: false,
+            bytes: [false; 256],
+        }
+    }
+
+    /// The start of the text or of a line (`^`).
+    fn line() -> Before {
+        let mut b = Before::new();
+        b.at_start = true;
+        b.bytes[b'\n' as usize] = true;
+        b
+    }
+
+    fn add(mut self, other: Before) -> Before {
+        self.at_start |= other.at_start;
+        for (b, o) in self.bytes.iter_mut().zip(other.bytes) {
+            *b |= o;
+        }
+        self
+    }
+}
+
+/// The places a match can start: see [`Prog::starts`].
+#[derive(Debug)]
+pub(crate) struct Starts {
+    pub(crate) line: bool,
+    pub(crate) search: bool,
+    pub(crate) text: bool,
+    pub(crate) bytes: [bool; 256],
+}
+
+impl Default for Starts {
+    fn default() -> Starts {
+        Starts {
+            line: false,
+            search: false,
+            text: false,
+            bytes: [false; 256],
+        }
+    }
+}
+
+impl Starts {
+    fn add(mut self, other: Starts) -> Starts {
+        self.line |= other.line;
+        self.search |= other.search;
+        self.text |= other.text;
+        for (b, o) in self.bytes.iter_mut().zip(other.bytes) {
+            *b |= o;
+        }
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,6 +311,20 @@ pub(crate) fn compile(parsed: &Parsed) -> Result<Prog, Error> {
     let anchor = anchor_of(&parsed.node);
     let boundary = leading_boundary(&parsed.node);
     let first = first_bytes(&parsed.node);
+    // (Only when an anchor is among them: bytes alone are what `first`
+    // says.)
+    let before = if anchor == Anchor::None {
+        before_of(&parsed.node).map(Box::new)
+    } else {
+        None
+    };
+    let starts = if anchor == Anchor::None {
+        starts_of(&parsed.node)
+            .filter(|s| s.line || s.search || s.text)
+            .map(Box::new)
+    } else {
+        None
+    };
     // The most selective few: each costs a look through the text.
     let mut required = requirements(&parsed.node);
     required.sort();
@@ -245,6 +343,8 @@ pub(crate) fn compile(parsed: &Parsed) -> Result<Prog, Error> {
         first,
         required: required.into_iter().map(Vec::into_boxed_slice).collect(),
         anchor,
+        starts,
+        before,
         boundary,
     })
 }
@@ -359,8 +459,58 @@ impl Compiler<'_> {
 
     /// What follows each node of a sequence: the first bytes of the nodes
     /// after it, and of what follows the sequence where those can all
-    /// match empty.
+    /// match empty. Only for the nodes that can use it (see
+    /// [`uses_follow`]); `None` for the rest.
     fn concat_follows(&self, v: &[Node]) -> Vec<Follow> {
+        #[cfg(test)]
+        if tests::EVERY_FOLLOW.get() {
+            return self.every_follow(v);
+        }
+        let mut out = vec![None; v.len()];
+        // Each node's first bytes, and whether it can match empty: found
+        // when a node before it needs them, once.
+        let mut firsts: Vec<Option<([bool; 256], bool)>> = vec![None; v.len()];
+        for i in 0..v.len() {
+            if !uses_follow(&v[i]) {
+                continue;
+            }
+            let mut set = Box::new([false; 256]);
+            let mut ends = true;
+            for j in i + 1..v.len() {
+                let (starts, empty) = firsts[j].get_or_insert_with(|| {
+                    let mut starts = [false; 256];
+                    let empty = first(&v[j], &mut starts);
+                    (starts, empty)
+                });
+                for (s, a) in set.iter_mut().zip(starts.iter()) {
+                    *s |= *a;
+                }
+                if !*empty {
+                    ends = false;
+                    break;
+                }
+            }
+            // Where everything after can match empty, what follows the
+            // sequence follows too (if that's known).
+            out[i] = if ends {
+                self.follow.as_ref().map(|a| {
+                    for (s, a) in set.iter_mut().zip(a.iter()) {
+                        *s |= *a;
+                    }
+                    set
+                })
+            } else {
+                Some(set)
+            };
+        }
+        out
+    }
+
+    /// [`concat_follows`](Self::concat_follows) for every node, as it was
+    /// before it skipped those that can't use it: the programs must be the
+    /// same.
+    #[cfg(test)]
+    fn every_follow(&self, v: &[Node]) -> Vec<Follow> {
         let mut out = vec![None; v.len()];
         let mut after = self.follow.clone();
         for i in (0..v.len()).rev() {
@@ -466,48 +616,64 @@ impl Compiler<'_> {
                     self.node_followed(n, f)?;
                 }
             }
-            Node::Alt(v) if v.len() >= 3 && v.iter().all(is_literal) => {
-                let mut by_byte = vec![Vec::new(); 256];
-                let alts = v
-                    .iter()
-                    .enumerate()
-                    .map(|(i, n)| {
-                        let mut starts = [false; 256];
-                        first(n, &mut starts);
-                        for (b, s) in starts.iter().enumerate() {
-                            if *s {
-                                by_byte[b].push(i as u32);
-                            }
-                        }
-                        match n {
-                            Node::Literal(chars) => {
+            Node::Alt(v) => {
+                if v.len() >= 3
+                    && let Some(by_byte) = dispatch(v)
+                {
+                    // The alternatives tried by the byte at hand: literals
+                    // compared in place, the others' code jumped to.
+                    let i = self.literals.len();
+                    self.literals.push(Literals {
+                        alts: Vec::new(),
+                        by_byte,
+                    });
+                    self.emit(Inst::Literals(i as u32));
+                    // Literals alone go straight on after the instruction.
+                    let mut jumps = if v.iter().all(is_literal) {
+                        Vec::new()
+                    } else {
+                        vec![self.emit(Inst::Jmp(0))]
+                    };
+                    let mut alts = Vec::with_capacity(v.len());
+                    for n in v {
+                        alts.push(match n {
+                            Node::Literal(chars) if !chars.is_empty() => {
                                 Literal::Bytes(chars.iter().collect::<String>().into_bytes().into())
                             }
-                            Node::LiteralFold(chars) => Literal::Fold(chars.clone().into()),
-                            _ => unreachable!("checked by is_literal"),
-                        }
-                    })
-                    .collect();
-                self.literals.push(Literals { alts, by_byte });
-                self.emit(Inst::Literals(self.literals.len() as u32 - 1));
-            }
-            Node::Alt(v) => {
-                // Split(a, next) a Jmp(end) Split(b, next) b Jmp(end) ... z
-                let mut jumps = Vec::new();
-                for (i, n) in v.iter().enumerate() {
-                    if i + 1 < v.len() {
-                        let split = self.emit(Inst::Split(0, 0));
-                        self.node(n)?;
-                        jumps.push(self.emit(Inst::Jmp(0)));
-                        let next = self.pc();
-                        self.insts[split as usize] = Inst::Split(split + 1, next);
-                    } else {
-                        self.node(n)?;
+                            Node::LiteralFold(chars) if !chars.is_empty() => {
+                                Literal::Fold(chars.clone().into())
+                            }
+                            _ => {
+                                let at = self.pc();
+                                self.node(n)?;
+                                jumps.push(self.emit(Inst::Jmp(0)));
+                                Literal::Code(at)
+                            }
+                        });
                     }
-                }
-                let end = self.pc();
-                for j in jumps {
-                    self.insts[j as usize] = Inst::Jmp(end);
+                    self.literals[i].alts = alts;
+                    let end = self.pc();
+                    for j in jumps {
+                        self.insts[j as usize] = Inst::Jmp(end);
+                    }
+                } else {
+                    // Split(a, next) a Jmp(end) Split(b, next) b Jmp(end) ... z
+                    let mut jumps = Vec::new();
+                    for (i, n) in v.iter().enumerate() {
+                        if i + 1 < v.len() {
+                            let split = self.emit(Inst::Split(0, 0));
+                            self.node(n)?;
+                            jumps.push(self.emit(Inst::Jmp(0)));
+                            let next = self.pc();
+                            self.insts[split as usize] = Inst::Split(split + 1, next);
+                        } else {
+                            self.node(n)?;
+                        }
+                    }
+                    let end = self.pc();
+                    for j in jumps {
+                        self.insts[j as usize] = Inst::Jmp(end);
+                    }
                 }
             }
             Node::Group(g, n) => {
@@ -600,14 +766,34 @@ impl Compiler<'_> {
 
     fn look(&mut self, body: &Node, behind: bool, negative: bool) -> Result<(), Error> {
         let (min, max) = if behind {
-            // Alternatives of different fixed lengths are look-behinds of
-            // their own, tried in order (Oniguruma's
-            // `divide_look_behind_alternatives`).
+            // Alternatives of different lengths are tried apart, each only
+            // at the starts it can have, not at every start any of them
+            // could:
+            // - as look-behinds of their own, tried in order: when their
+            //   lengths are fixed (Oniguruma's own
+            //   `divide_look_behind_alternatives`), and otherwise where
+            //   that's the same: a negative look-behind, or one without
+            //   groups (which alternative sets them could differ);
+            // - else by length ([`Compiler::behind_by_length`]), which
+            //   keeps the order they're tried in, and what they capture.
+            // Beyond fixed lengths, only while the lengths are known and
+            // few (by length, an alternative is copied for each).
             if let Node::Alt(alts) = body {
                 let lens: Vec<(u32, Option<u32>)> =
                     alts.iter().map(|a| a.char_lengths(self.groups)).collect();
                 let fixed = lens.iter().all(|&(lo, hi)| hi == Some(lo));
-                if fixed && lens.iter().any(|l| *l != lens[0]) {
+                let bounded = lens.iter().all(|&(_, hi)| hi.is_some())
+                    && lens
+                        .iter()
+                        .map(|&(lo, hi)| hi.unwrap_or(lo) - lo + 1)
+                        .sum::<u32>()
+                        <= 64;
+                let divisible = fixed || (bounded && (negative || !has_group(body)));
+                let differ = lens.iter().any(|l| *l != lens[0]);
+                if bounded && differ && !divisible {
+                    return self.behind_by_length(alts, &lens);
+                }
+                if divisible && differ {
                     let looks = alts
                         .iter()
                         .map(|a| Node::Look {
@@ -645,6 +831,70 @@ impl Compiler<'_> {
             max,
             next,
         };
+        Ok(())
+    }
+
+    /// A look-behind whose alternatives have different lengths, and
+    /// groups: as an atomic alternation of look-behinds of one length each,
+    /// nearest first, each of the alternatives that can be that long, in
+    /// order. That's the order one look-behind tries them in (each start
+    /// nearest first, then its alternatives), so the first to match, and
+    /// what it captures, are the same; atomic, as a look-behind is never
+    /// tried again. Each start skips the alternatives that can't reach
+    /// where the look-behind stands.
+    fn behind_by_length(
+        &mut self,
+        alts: &[Node],
+        lens: &[(u32, Option<u32>)],
+    ) -> Result<(), Error> {
+        let min = lens.iter().map(|l| l.0).min().unwrap_or(0);
+        let max = lens.iter().filter_map(|l| l.1).max().unwrap_or(0);
+        let looks: Vec<(u32, Node)> = (min..=max)
+            .filter_map(|l| {
+                let mut these: Vec<Node> = alts
+                    .iter()
+                    .zip(lens)
+                    .filter(|&(_, &(lo, hi))| lo <= l && hi.is_some_and(|h| l <= h))
+                    .map(|(a, _)| a.clone())
+                    .collect();
+                match these.len() {
+                    0 => None,
+                    1 => these.pop().map(|a| (l, a)),
+                    _ => Some((l, Node::Alt(these))),
+                }
+            })
+            .collect();
+        self.emit(Inst::AtomicStart);
+        let mut jumps = Vec::new();
+        for (k, (l, body)) in looks.iter().enumerate() {
+            let split = (k + 1 < looks.len()).then(|| self.emit(Inst::Split(0, 0)));
+            let start = self.emit(Inst::LookStart {
+                behind: true,
+                negative: false,
+                min: *l,
+                max: *l,
+                next: 0,
+            });
+            self.node(body)?;
+            self.emit(Inst::LookEnd);
+            let next = self.pc();
+            self.insts[start as usize] = Inst::LookStart {
+                behind: true,
+                negative: false,
+                min: *l,
+                max: *l,
+                next,
+            };
+            if let Some(split) = split {
+                jumps.push(self.emit(Inst::Jmp(0)));
+                self.insts[split as usize] = Inst::Split(split + 1, self.pc());
+            }
+        }
+        let end = self.pc();
+        for j in jumps {
+            self.insts[j as usize] = Inst::Jmp(end);
+        }
+        self.emit(Inst::AtomicEnd);
         Ok(())
     }
 
@@ -794,8 +1044,49 @@ impl Compiler<'_> {
 }
 
 /// A literal that matches at least one character.
+/// For an alternation worth dispatching on its first byte, the
+/// alternatives that can start with each byte, in order: when none can
+/// match empty (there'd be no byte to go by), and they're all literals or
+/// the byte narrows them down, to half on average or fewer.
+fn dispatch(v: &[Node]) -> Option<Vec<Vec<u32>>> {
+    let mut by_byte = vec![Vec::new(); 256];
+    for (i, n) in v.iter().enumerate() {
+        let mut starts = [false; 256];
+        if first(n, &mut starts) {
+            return None;
+        }
+        for (b, s) in starts.iter().enumerate() {
+            if *s {
+                by_byte[b].push(i as u32);
+            }
+        }
+    }
+    if v.iter().all(is_literal) {
+        return Some(by_byte);
+    }
+    let (bytes, candidates) = by_byte
+        .iter()
+        .filter(|c| !c.is_empty())
+        .fold((0, 0), |(b, c), l| (b + 1, c + l.len()));
+    (candidates * 2 <= bytes * v.len()).then_some(by_byte)
+}
+
 fn is_literal(node: &Node) -> bool {
     matches!(node, Node::Literal(c) | Node::LiteralFold(c) if !c.is_empty())
+}
+
+/// Whether `node` has a capturing group.
+fn has_group(node: &Node) -> bool {
+    match node {
+        Node::Group(..) => true,
+        Node::Concat(v) | Node::Alt(v) => v.iter().any(has_group),
+        Node::Atomic(n) => has_group(n),
+        Node::Repeat { node, .. } | Node::Look { node, .. } => has_group(node),
+        Node::Cond { cond, yes, no } => {
+            matches!(cond, Cond::Expr(c) if has_group(c)) || has_group(yes) || has_group(no)
+        }
+        _ => false,
+    }
 }
 
 fn has_call(node: &Node) -> bool {
@@ -966,6 +1257,151 @@ fn anchor_of(node: &Node) -> Anchor {
     }
 }
 
+/// What must come just before a match of `node`, if each way to start
+/// says: a look-behind it begins with, or `^`.
+fn before_of(node: &Node) -> Option<Before> {
+    match node {
+        Node::Assert(Assert::LineStart) => Some(Before::line()),
+        Node::Look {
+            node: body,
+            behind: true,
+            negative: false,
+        } => ends_of(body),
+        Node::Alt(v) => v
+            .iter()
+            .try_fold(Before::new(), |all, n| Some(all.add(before_of(n)?))),
+        Node::Group(_, n) | Node::Atomic(n) => before_of(n),
+        Node::Concat(v) => v.first().and_then(before_of),
+        _ => None,
+    }
+}
+
+/// What a match of a look-behind's `body` can end with, if each of its
+/// alternatives says: its last byte, or, matching nothing, `^` or `\A`.
+fn ends_of(body: &Node) -> Option<Before> {
+    match body {
+        Node::Alt(v) => v
+            .iter()
+            .try_fold(Before::new(), |all, n| Some(all.add(ends_of(n)?))),
+        Node::Group(_, n) | Node::Atomic(n) => ends_of(n),
+        Node::Assert(Assert::LineStart) => Some(Before::line()),
+        Node::Assert(Assert::TextStart) => {
+            let mut b = Before::new();
+            b.at_start = true;
+            Some(b)
+        }
+        _ => {
+            let mut b = Before::new();
+            (!last(body, &mut b.bytes)).then_some(b)
+        }
+    }
+}
+
+/// Adds the bytes `node` can end with (the last byte of its last
+/// character); returns whether it can match empty. Conservative: when
+/// unsure, every byte.
+fn last(node: &Node, out: &mut [bool; 256]) -> bool {
+    let all = |out: &mut [bool; 256]| out.iter_mut().for_each(|b| *b = true);
+    match node {
+        Node::Empty | Node::Keep | Node::Assert(_) | Node::Look { .. } => true,
+        Node::Literal(s) => match s.last() {
+            Some(c) => {
+                let mut b = [0u8; 4];
+                let bytes = c.encode_utf8(&mut b).as_bytes();
+                out[bytes[bytes.len() - 1] as usize] = true;
+                false
+            }
+            None => true,
+        },
+        // Folded, a character can be matched by others, or by several
+        // (`ß` by `ss`): only ASCII ones without case are certain.
+        Node::LiteralFold(s) => match s.last() {
+            Some(c) if c.is_ascii() && !c.is_ascii_alphabetic() => {
+                out[*c as usize] = true;
+                false
+            }
+            Some(_) => {
+                all(out);
+                false
+            }
+            None => true,
+        },
+        Node::Set(set) => {
+            for &(a, b) in set.ranges() {
+                for c in a..=b.min(0x7F) {
+                    out[c as usize] = true;
+                }
+                // Any character of several bytes ends with a continuation
+                // byte.
+                if b >= 0x80 {
+                    out[0x80..=0xBF].iter_mut().for_each(|x| *x = true);
+                }
+            }
+            false
+        }
+        Node::AnyButNewline | Node::Any => {
+            all(out);
+            false
+        }
+        Node::Concat(v) => {
+            for n in v.iter().rev() {
+                if !last(n, out) {
+                    return false;
+                }
+            }
+            true
+        }
+        Node::Alt(v) => {
+            let mut empty = false;
+            for n in v {
+                empty |= last(n, out);
+            }
+            empty
+        }
+        Node::Group(_, n) | Node::Atomic(n) => last(n, out),
+        Node::Repeat { node, min, .. } => {
+            let empty = last(node, out);
+            empty || *min == 0
+        }
+        Node::Cond { .. } | Node::Backref { .. } | Node::Call(_) => {
+            all(out);
+            true
+        }
+    }
+}
+
+/// Where a match of `node` can start, if each way to start says: an
+/// anchor (`^`, `\G`, `\A`) or what it matches first.
+fn starts_of(node: &Node) -> Option<Starts> {
+    let anchored = |set: fn(&mut Starts)| {
+        let mut s = Starts::default();
+        set(&mut s);
+        Some(s)
+    };
+    match anchor_of(node) {
+        Anchor::LineStart => return anchored(|s| s.line = true),
+        Anchor::SearchStart => return anchored(|s| s.search = true),
+        Anchor::TextStart => return anchored(|s| s.text = true),
+        Anchor::None => {}
+    }
+    match node {
+        Node::Alt(v) => v
+            .iter()
+            .try_fold(Starts::default(), |all, n| Some(all.add(starts_of(n)?))),
+        Node::Group(_, n) | Node::Atomic(n) => starts_of(n),
+        // A sequence starts as its first part, if that says.
+        Node::Concat(v) => v.first().and_then(starts_of).or_else(|| first_of(node)),
+        _ => first_of(node),
+    }
+}
+
+/// Where a match of `node` can start by what it matches first, if it
+/// can't match empty.
+fn first_of(node: &Node) -> Option<Starts> {
+    let mut s = Starts::default();
+    (!first(node, &mut s.bytes)).then_some(s)
+}
+
 /// The bytes a match can start with, where they're limited: by what it
 /// matches first (when it can't match empty), and by the look-aheads it
 /// starts with (`(?=[a-z])...`, which hold even for an empty match).
@@ -1046,6 +1482,25 @@ fn ahead_bytes(node: &Node) -> Option<Box<[bool; 256]>> {
     }
 }
 
+/// Whether compiling `node` can use what follows it: a greedy repeat of
+/// one character (an [`Inst::Run`]) decides from it whether to give back,
+/// and sequences, alternatives, groups and conditions pass it on.
+/// Repeats of anything else, and look-arounds, compile their bodies
+/// without it; called groups are compiled on their own. (Saying yes where
+/// it isn't used only costs time.)
+fn uses_follow(node: &Node) -> bool {
+    match node {
+        Node::Repeat { node, .. } => matches!(
+            **node,
+            Node::Set(_) | Node::Literal(_) | Node::AnyButNewline | Node::Any
+        ),
+        Node::Concat(v) | Node::Alt(v) => v.iter().any(uses_follow),
+        Node::Group(_, n) | Node::Atomic(n) => uses_follow(n),
+        Node::Cond { yes, no, .. } => uses_follow(yes) || uses_follow(no),
+        _ => false,
+    }
+}
+
 /// Adds the bytes `node` can start with; returns whether it can match
 /// empty (so what follows can start the match too). Conservative: when
 /// unsure, every byte.
@@ -1109,6 +1564,55 @@ fn first(node: &Node, out: &mut [bool; 256]) -> bool {
         Node::Backref { .. } | Node::Call(_) => {
             out.iter_mut().for_each(|b| *b = true);
             true
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::parse::{Flags, parse};
+    use super::compile;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Compile with what follows every node of a sequence worked out.
+        pub(super) static EVERY_FOLLOW: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Working out what follows only the nodes that can use it changes no
+    /// program: every pattern of the built-in grammars, either case.
+    #[test]
+    fn follows_only_where_used() {
+        let mut sources = std::collections::BTreeSet::new();
+        for g in crate::textmate::builtin_grammars() {
+            let raw = crate::textmate::RawGrammar::from_json(g.json).unwrap();
+            for r in &raw.rules {
+                for s in [&r.match_, &r.begin, &r.end, &r.while_]
+                    .into_iter()
+                    .flatten()
+                {
+                    sources.insert(s.clone());
+                }
+            }
+        }
+        let program = |source: &str, ignore_case: bool, every: bool| {
+            EVERY_FOLLOW.set(every);
+            let flags = Flags {
+                ignore_case,
+                ..Flags::default()
+            };
+            let p = parse(source, flags, true).map(|p| format!("{:?}", compile(&p)));
+            EVERY_FOLLOW.set(false);
+            p
+        };
+        for source in &sources {
+            for ignore_case in [false, true] {
+                assert_eq!(
+                    program(source, ignore_case, false),
+                    program(source, ignore_case, true),
+                    "{source}"
+                );
+            }
         }
     }
 }

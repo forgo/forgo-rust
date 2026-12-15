@@ -4,7 +4,8 @@
 
 use crate::regex::{Cache, Captures, Regex};
 use std::borrow::Cow;
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// A rule's index in its grammar (from 1).
 pub(crate) type RuleId = u32;
@@ -111,8 +112,9 @@ impl Rule {
 
 /// `\$(\d+)|\${(\d+):\/(downcase|upcase)}`.
 fn has_captures(s: &str) -> bool {
-    let b = s.as_bytes();
-    (0..b.len()).any(|i| capture_ref(s, i).is_some())
+    s.bytes()
+        .enumerate()
+        .any(|(i, b)| b == b'$' && capture_ref(s, i).is_some())
 }
 
 /// A capture reference at byte `i`: (its length, group, command).
@@ -182,6 +184,31 @@ pub(crate) struct Source {
 
 impl Source {
     pub(crate) fn new(pattern: &str) -> Source {
+        // Most patterns have no `\z` and are kept as they are: found by
+        // a pass over the bytes (what follows a `\` is skipped; a byte of
+        // a character after it is never `\`, `z`, `A` or `G`).
+        let b = pattern.as_bytes();
+        let (mut has_anchor, mut has_z) = (false, false);
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'\\' && i + 1 < b.len() {
+                match b[i + 1] {
+                    b'z' => has_z = true,
+                    b'A' | b'G' => has_anchor = true,
+                    _ => {}
+                }
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        if !has_z {
+            return Source {
+                has_back_references: has_back_references(pattern),
+                source: pattern.to_string(),
+                has_anchor,
+            };
+        }
         let mut source = String::with_capacity(pattern.len());
         let mut has_anchor = false;
         let mut chars = pattern.chars().peekable();
@@ -296,12 +323,42 @@ fn resolve_anchors(source: &str, allow_a: bool, allow_g: bool) -> String {
     out
 }
 
+/// A grammar's patterns, each compiled once and shared by the scanners
+/// that hold it. A grammar includes the same patterns in many places
+/// (`$self` and repository rules), so its scanners hold far more patterns
+/// than it has: TypeScript's 312 fill 5,613 places on a long file.
+#[derive(Default)]
+pub(crate) struct Regexes(Mutex<HashMap<String, Option<Arc<Regex>>>>);
+
+impl Regexes {
+    /// The pattern compiled (`None` if it doesn't compile).
+    fn get(&self, source: &str) -> Option<Arc<Regex>> {
+        // Compiled outside the lock: two threads may both compile a
+        // pattern, and the first to finish is kept.
+        if let Some(r) = self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(source)
+        {
+            return r.clone();
+        }
+        let r = Regex::new(source).ok().map(Arc::new);
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .entry(source.to_string())
+            .or_insert(r)
+            .clone()
+    }
+}
+
 /// Several patterns searched together: the earliest match wins, the first
 /// pattern on a tie (vscode-oniguruma's `OnigScanner`).
 pub(crate) struct Scanner {
     /// Each pattern (`None` if it doesn't compile: it never matches) and
     /// its rule.
-    pub(crate) patterns: Vec<(Option<Regex>, RuleId)>,
+    pub(crate) patterns: Vec<(Option<Arc<Regex>>, RuleId)>,
     /// Whether each pattern has `\G` (its result depends on where the
     /// search starts, so it isn't remembered).
     anchored: Vec<bool>,
@@ -385,11 +442,22 @@ fn has_g_anchor(source: &str) -> bool {
 }
 
 impl Scanner {
-    pub(crate) fn new(sources: &[(String, RuleId)]) -> Scanner {
+    /// A scanner of `sources`, their patterns from `regexes`. With
+    /// `resolved`, the `end` or `while` pattern has a match's text filled
+    /// in for its back references: it's compiled for this scanner alone,
+    /// as a grammar would otherwise keep one for every text it met.
+    pub(crate) fn new(sources: &[(String, RuleId)], regexes: &Regexes, resolved: bool) -> Scanner {
         Scanner {
             patterns: sources
                 .iter()
-                .map(|(s, id)| (Regex::new(s).ok(), *id))
+                .map(|(s, id)| {
+                    let regex = if resolved && (*id == END_RULE || *id == WHILE_RULE) {
+                        Regex::new(s).ok().map(Arc::new)
+                    } else {
+                        regexes.get(s)
+                    };
+                    (regex, *id)
+                })
                 .collect(),
             anchored: sources.iter().map(|(s, _)| has_g_anchor(s)).collect(),
             id: next_scanner_id(),
@@ -507,6 +575,12 @@ mod tests {
         assert_eq!(s.anchored(false, true), "\\G\\\u{FFFF}x\\\\G");
         assert_eq!(s.anchored(true, false), "\\\u{FFFF}\\Ax\\\\G");
         assert!(Source::new(r"(\1)").has_back_references);
+        // Escapes of characters of several bytes, and a `\` at the end.
+        let s = Source::new("\\é\\G");
+        assert!(s.has_anchor && s.source == "\\é\\G");
+        assert_eq!(Source::new("x\\").source, "x\\");
+        assert!(!Source::new("\\é").has_anchor);
+        assert_eq!(Source::new("\\é\\z").source, "\\é$(?!\\n)(?<!\\n)");
     }
 
     #[test]

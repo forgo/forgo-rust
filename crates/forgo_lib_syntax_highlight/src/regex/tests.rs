@@ -297,6 +297,218 @@ fn basics() {
     assert_eq!(find("(?x) a b # comment\n c", "abc"), Some((0, 3)));
 }
 
+/// Alternations tried by the byte at hand, literals and other
+/// alternatives mixed (`Inst::Literals` with code): still the first
+/// alternative that leads to a match, in order.
+#[test]
+fn alternations_by_first_byte() {
+    let dispatched = |p: &str| {
+        let re = Regex::new(p).unwrap();
+        re.prog.literals.iter().any(|l| {
+            l.alts
+                .iter()
+                .any(|a| matches!(a, super::compile::Literal::Code(_)))
+        })
+    };
+    let cases = [
+        // A later alternative, once an earlier one's match leads nowhere.
+        ("(?:foo|f[a-z]+|fo|x|y\\d)bar", "fobar", Some((0, 5))),
+        ("(?:a[a-z]|a|zz|q\\d)b", "ab", Some((0, 2))),
+        // The first that matches wins, not the longest.
+        ("(?:a[bc]|ab|abc|q)", "abc", Some((0, 2))),
+        ("(?:abc|a[bc]|ab|q)", "abc", Some((0, 3))),
+        // Folded case, characters of several bytes, look-behinds.
+        ("(?i)(?:abc|x[yz]|q)", "..XZ", Some((2, 4))),
+        ("(?:é|[à-ä]x|z)", "ãx", Some((0, 3))),
+        ("(?:(?<=x)a|b|[cd])", "ya xa", Some((4, 5))),
+        // Inside an atomic group, the choice is cut.
+        ("(?>(?:a[a-z]|a|zz|q\\d))b", "ab", None),
+    ];
+    for (pattern, text, found) in cases {
+        assert!(dispatched(pattern), "{pattern}");
+        assert_eq!(find(pattern, text), found, "{pattern}");
+    }
+    // Groups inside alternatives.
+    assert!(dispatched("(?:a(b)|c(d)|e(f))"));
+    let re = Regex::new("(?:a(b)|c(d)|e(f))").unwrap();
+    let c = re.search("xcd", 0, &mut Cache::default()).unwrap().unwrap();
+    assert_eq!(
+        (c.get(0), c.get(1), c.get(2)),
+        (Some((1, 3)), None, Some((2, 3)))
+    );
+    // One that can match empty: tried in order, without the byte.
+    assert!(!dispatched("(?:a|b*|c)d"));
+    assert_eq!(find("(?:a|b*|c)d", "cd"), Some((0, 2)));
+}
+
+/// Captures of a match: the whole, then each group.
+fn groups(pattern: &str, text: &str) -> Option<Vec<Option<(usize, usize)>>> {
+    let re = Regex::new(pattern).unwrap_or_else(|e| panic!("{pattern}: {e}"));
+    let c = re.search(text, 0, &mut Cache::default()).unwrap()?;
+    Some((0..=re.groups()).map(|g| c.get(g)).collect())
+}
+
+/// Runs give back to where what follows matches (the answers are
+/// Oniguruma 6.9.8's).
+#[test]
+fn runs_give_back() {
+    let cases = [
+        ("a.*b", "axxbxxbyy", vec![Some((0, 7))]),
+        ("[^{]*;", "abc;def;ghi", vec![Some((0, 8))]),
+        ("(?=[^{]*;)\\w+", "abc def;", vec![Some((0, 3))]),
+        (".*é", "aéxéy", vec![Some((0, 6))]),
+        ("\\s*(;)", "  ;", vec![Some((0, 3)), Some((2, 3))]),
+        // What follows starts with `x`, after an assertion.
+        ("x*\\bx", "xxx", vec![Some((0, 1))]),
+        ("[a-z]*(?<=c)d", "abcd", vec![Some((0, 4))]),
+    ];
+    for (pattern, text, found) in cases {
+        assert_eq!(groups(pattern, text), Some(found), "{pattern}");
+    }
+}
+
+/// A look-behind whose alternatives differ in length, with groups, tries
+/// at each start only the alternatives that can reach it (the answers are
+/// Oniguruma 6.9.8's).
+#[test]
+fn look_behinds_by_length() {
+    // By length: an atomic group of look-behinds, one of them with no
+    // room to vary.
+    let by_length = |p: &str| {
+        let re = Regex::new(p).unwrap();
+        let insts = &re.prog.insts;
+        insts.iter().any(|i| matches!(i, super::compile::Inst::AtomicStart))
+            && insts.iter().any(|i| {
+                matches!(i, super::compile::Inst::LookStart { behind: true, min, max, .. } if min == max)
+            })
+    };
+    // (pattern, text, found, by length: else divided, as fixed lengths
+    // are by Oniguruma).
+    let cases = [
+        (
+            "(?<=(^|[^:])\\s|;|\\\\.)x",
+            ": x a x",
+            Some(vec![Some((6, 7)), Some((4, 5))]),
+            true,
+        ),
+        (
+            "(?<=(^|[^:])\\s|;)x",
+            " x",
+            Some(vec![Some((1, 2)), Some((0, 0))]),
+            true,
+        ),
+        (
+            "(?<=(a)|bc)d",
+            "bcd ad",
+            Some(vec![Some((2, 3)), None]),
+            false,
+        ),
+        (
+            "(?<=(é)|bc)d",
+            "éd",
+            Some(vec![Some((2, 3)), Some((0, 2))]),
+            false,
+        ),
+        ("(?<=(^|[^:])\\s|;)x", "a:x", None, true),
+    ];
+    for (pattern, text, found, length) in cases {
+        assert_eq!(by_length(pattern), length, "{pattern}");
+        assert_eq!(groups(pattern, text), found, "{pattern}");
+    }
+    // Without groups, each alternative is a look-behind of its own.
+    assert!(!by_length("(?<!ab|cde)x"));
+    assert_eq!(find("(?<!ab|cde)x", "abx cdex zx"), Some((10, 11)));
+}
+
+/// Matches start only where one of a pattern's ways to start allows: a
+/// line's start, the search's, the text's, or a byte (the answers are
+/// Oniguruma 6.9.8's; `\x{FFFF}` is what `\G` becomes where a grammar's
+/// rule can't use it).
+#[test]
+fn starts_from_each_branch() {
+    let cases = [
+        (
+            "(^|\\x{FFFF})ab|^c",
+            "xab\nab",
+            0,
+            vec![Some((4, 6)), Some((4, 4))],
+        ),
+        (
+            "(^|\\x{FFFF})ab|^c",
+            "x\u{FFFF}ab",
+            0,
+            vec![Some((1, 6)), Some((1, 4))],
+        ),
+        ("(^|\\x{FFFF})ab|^c", "xab\nc", 0, vec![Some((4, 5)), None]),
+        (
+            "(^|\\G)x|^y",
+            "abxy\ny",
+            2,
+            vec![Some((2, 3)), Some((2, 2))],
+        ),
+        ("(^|\\G)x|^y", "abxy\ny", 1, vec![Some((5, 6)), None]),
+        ("(?:\\A|z)q|^r", "zq", 0, vec![Some((0, 2))]),
+        (
+            "((^|\\x{FFFF})([ ]{2,4}|\\t))|(^[ \\t]*$)",
+            "a  b\n   c",
+            0,
+            vec![Some((5, 8)), Some((5, 8)), Some((5, 5)), Some((5, 8)), None],
+        ),
+    ];
+    for (pattern, text, start, found) in cases {
+        let re = Regex::new(pattern).unwrap();
+        assert!(re.prog.starts.is_some(), "{pattern}");
+        let c = re.search(text, start, &mut Cache::default()).unwrap();
+        let got = c.map(|c| (0..=re.groups()).map(|g| c.get(g)).collect::<Vec<_>>());
+        assert_eq!(got, Some(found), "{pattern} on {text:?}");
+    }
+}
+
+/// Where every way to start begins with a look-behind (or `^`), only
+/// places after a byte it can end with are tried (the answers are
+/// Oniguruma 6.9.8's).
+#[test]
+fn tried_after_what_look_behinds_end_with() {
+    // (pattern, text, search start, found, filtered)
+    let cases = [
+        (
+            "(?<=\\brange\\b|;|<=)\\s*x",
+            "arange x; x <=x",
+            0,
+            (9, 11),
+            true,
+        ),
+        (
+            "(?<=\\brange\\b|;|<=)\\s*x",
+            "arange x;  x <=x",
+            9,
+            (9, 12),
+            true,
+        ),
+        ("(?<=\\]|\\))\\s*(?=\\()", "f(a) (b] (", 0, (4, 5), true),
+        ("(?<=^|,)x", "x,x", 1, (2, 3), true),
+        ("(?<=^|,)x", "ax\nx", 0, (3, 4), true),
+        ("(?<=\\A|y)x", "xyx", 0, (0, 1), true),
+        ("(?<=\\A|y)x", "zxyx", 0, (3, 4), true),
+        // Characters of several bytes, and folded case (the Kelvin sign).
+        ("(?<=é)x", "xéx", 0, (3, 4), true),
+        ("(?<=[à-ä])x", "xàx", 0, (3, 4), true),
+        ("(?i)(?<=k)x", "\u{212A}x", 0, (3, 4), true),
+        // A way to start without one: no filter.
+        ("(?<=a)x|y", "y ax", 0, (0, 1), false),
+    ];
+    for (pattern, text, start, found, filtered) in cases {
+        let re = Regex::new(pattern).unwrap();
+        assert_eq!(re.prog.before.is_some(), filtered, "{pattern}");
+        let c = re.search(text, start, &mut Cache::default()).unwrap();
+        assert_eq!(
+            c.and_then(|c| c.get(0)),
+            Some(found),
+            "{pattern} on {text:?}"
+        );
+    }
+}
+
 #[test]
 fn captures_with_unnamed_groups() {
     // TextMate's option: named and unnamed groups both capture.

@@ -322,16 +322,28 @@ impl Regex {
                     }
                     true
                 }
-                Anchor::None => match &self.prog.first {
-                    Some(first) => pos < bytes.len() && first[bytes[pos] as usize],
-                    None => true,
-                },
+                Anchor::None => {
+                    let byte = match &self.prog.first {
+                        Some(first) => pos < bytes.len() && first[bytes[pos] as usize],
+                        None => true,
+                    };
+                    byte && self.prog.starts.as_ref().is_none_or(|s| {
+                        (s.line && (pos == 0 || bytes[pos - 1] == b'\n'))
+                            || (s.search && pos == start)
+                            || (s.text && pos == 0)
+                            || bytes.get(pos).is_some_and(|&b| s.bytes[b as usize])
+                    })
+                }
             };
             let try_here = try_here
                 && self
                     .prog
                     .boundary
-                    .is_none_or(|ascii| vm::boundary_at(bytes, pos, ascii));
+                    .is_none_or(|ascii| vm::boundary_at(bytes, pos, ascii))
+                && self.prog.before.as_ref().is_none_or(|b| match pos {
+                    0 => b.at_start,
+                    _ => b.bytes[bytes[pos - 1] as usize],
+                });
             if try_here && run.run(self.prog.start, pos, cache)? {
                 return Ok(Some(Captures::new(&cache.slots)));
             }

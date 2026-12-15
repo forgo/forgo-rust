@@ -263,6 +263,160 @@ scanner remembers "nothing before here" and searches on from there when
 asked again. CSS gains another third, Python a fifth, TypeScript a
 tenth.
 
+### G1a: each pattern compiled once
+
+Each rule's scanner holds the patterns of everything it includes, and
+grammars include the same rules in many places (`$self`, and repository
+rules such as TypeScript's expressions). Each scanner compiled its own
+copies: over scanner.ts, TypeScript's 312 distinct patterns were
+compiled 5,613 times, 251 of the first pass's 360 ms; Go's 125, 6,832
+times. A grammar now keeps its patterns compiled by source, and its
+scanners share them (`Regexes`). The exception is an `end` or `while`
+with a match's text filled in for its back references (a heredoc's
+tag): it stays the scanner's own, since a grammar would otherwise keep
+one for every text it met. The first highlight of 2 KB in a new process
+goes from 88 to 14 ms in TypeScript, 135 to 16 in JavaScript, 14 to 2.9
+in Go, 21 to 10.5 in CSS. A highlight after the first compiles nothing
+either way.
+
+### G1b: compiling a quarter faster
+
+Before storing compiled programs (G1), the compiler itself was profiled
+on every pattern of the 83 grammars (5,726, each case-sensitive and not).
+A quarter of the time was sorting: classes were joined item by item, and
+each join sorted both sets' ranges again (a Unicode class has hundreds),
+and case folding added every member of every fold group a set touched,
+`[\x{7f}-\x{10ffff}]` under `(?i)` some 2,900 characters it already held,
+then sorted them all. Joins now merge the sorted ranges, and folding adds
+only what's missing. Another seventh was working out what follows each
+node of each sequence, at every depth, for the possessive runs of H10;
+only the greedy repeats of one character use it, so it's worked out only
+where one can. The programs are the same, each of them (a test compiles
+every grammar's patterns both ways); compiling all of them takes 128 ms
+instead of 168 (CPU time, the machine being busy).
+
+### G1c: grammars read and built in half the time
+
+What a first highlight pays before any pattern is compiled: reading a
+grammar's JSON and building its rules, for every grammar it can include.
+That's 30,311 rules from 95 grammars for Markdown, whose code blocks embed
+every language, and 11,143 from 8 for C++. Profiled, the time went to
+copies and lookups:
+
+- each rule object's 14 keys were looked up one at a time, each a scan of
+  its members; now one pass over the members (the last of a repeated key
+  wins, as JavaScript's `JSON.parse` keeps);
+- every pattern was copied character by character to rewrite `\z`, which
+  few have; now a pass over the bytes finds `\z`, `\A` and `\G`, and
+  only patterns with `\z` are rewritten;
+- the builder cloned each raw rule (all its strings) and captures list
+  before reading it, and remembered compiled rules in a hashed map; now
+  it borrows them, and the memo is a table by grammar and rule;
+- an included grammar's repository was made again at each include, and a
+  rule with its own repository copied the whole repository it was in;
+  now each grammar's is made once, and a rule's own one sits in front of
+  the one it's in (as in vscode-textmate, only a rule without `begin`
+  has one);
+- scope names were checked for `$1` at every byte; now only at a `$`.
+
+Every built-in grammar builds the same rules as before (compared rule
+for rule). Building Markdown, C++, HTML, TypeScript and PHP takes half
+the CPU time; Markdown's rules about a third. Built lazily, an embedded
+grammar would cost nothing until a code block needs it, but every rule
+lookup would pay a check; not done.
+
+### H10c: alternations by first byte
+
+Counting the VM's steps per pattern showed CSS's two longest patterns,
+lists of 453 and 707 names under `(?i)`, taking about 220 steps at each
+place they were tried. H10's literal alternations go straight to the
+candidates for the byte at hand, but only when every alternative is a
+literal; each list holds a few that aren't (`repeat-[xy]`,
+`overflow-[xy]`), so each was tried name by name. Now `Inst::Literals`
+also takes alternatives that aren't literals (`Literal::Code`, their code
+after the instruction): candidates by first byte, in order, a literal
+compared in place, any other jumped to, with the same frame to try the
+next on backtracking. It's used where no alternative can match empty
+(there's no byte to go by) and the byte narrows them down, to half on
+average or fewer; Python's keyword groups qualify too. VM steps per
+byte: CSS 115 to 56, Python 12.2 to 6.9, Markdown, JavaScript and
+TypeScript 6–10% fewer. With fat LTO (the scoreboard's build): CSS 1.86
+to 2.90 MB/s, Python +10%, JavaScript and Markdown +4%. Without LTO,
+Markdown read 5% slower in two runs, then faster with LTO and in a
+direct loop: the code's layout, as JSON's J6 found.
+
+### H10d: look-behinds by length
+
+After H10c, two patterns were two thirds of CSS's VM steps, at 108–125
+steps each place they were tried. Both begin with a look-behind of six
+alternatives, from zero characters (`^`) to seven (an escape,
+`\\(?:[0-9a-fA-F]{1,6}|.)`): as one look-behind, each of its eight
+starts ran all six alternatives, most of which couldn't end where the
+look-behind stands. Oniguruma divides a look-behind into one per
+alternative when their lengths are fixed; dividing is the same answer
+for any lengths, as long as nothing is captured, and this one captures
+(`(^|[^\:])\s`). So:
+
+- alternatives of different, known lengths (at most 64 lengths in all)
+  become look-behinds of their own where that's the same: a negative
+  look-behind, or one without groups;
+- otherwise the look-behind becomes an atomic alternation of look-behinds
+  of one length each, nearest first, each holding the alternatives that
+  can be that long, in order (`behind_by_length`). That's the order the
+  single look-behind tries them in (each start, nearest first, then its
+  alternatives), so the first to match, and what it captures, are the
+  same; atomic, as a look-behind is never tried again. A test checks
+  captures against Oniguruma's.
+
+It's all in the compiler. A first version, an instruction choosing the
+alternatives by length, took 2–4% from TypeScript's speed with no fewer
+steps there: the VM's loop grew. CSS's steps per byte: 55.7 to 27.9.
+With fat LTO, CSS 2.30 to 3.16 MB/s (+38%); nothing else moves.
+
+Tried and dropped: giving a run back only to where what follows can
+start (its follow set, as Oniguruma's `.*x` peeks). TypeScript took 13%
+fewer steps and no less time (the steps saved were cheap), and Markdown
+lost 4–6% to the check on every give-back.
+
+Found, not changed: Oniguruma rejects groups in a negative look-behind
+(`(?<!(a)b|c)`, error −122); this engine accepts them. No VS Code
+grammar has one.
+
+### H10e: where each branch can start
+
+Markdown's hottest pattern, `((^|\G)([ ]{2,4}|\t))|(^[ \t]*$)`, ran
+428,399 times on RELEASES.md, a fifth of Markdown's VM steps. Every
+branch starts at a line's start or at `\G`, and vscode-textmate writes
+`\G` as `\x{FFFF}` where a rule can't use it, so the pattern can start
+only at a line's start or at that character. But the line-start anchor
+counted only when every branch began with the same anchor, and the
+second branch can match empty, so no first byte limited it either: it
+was tried at every place in a line. `(^|\G)` begins dozens of VS Code's
+patterns.
+
+Now the compiler works out, branch by branch, where a match can start:
+a line's start, the search's (`\G`), the text's (`\A`), or a byte (what
+it matches first). Where an anchor is among them (`Prog::starts`), a
+place is tried only if one of them holds there, as well as the first
+byte. Markdown's VM steps per byte: 19.6 to 8.2. With fat LTO, Markdown
+7.0 to 9.0 MB/s; nothing else moves.
+
+### H10f: the byte before
+
+Go's hottest pattern, a quarter of its VM steps, begins with a
+look-behind of fifteen alternatives (`(?<=\brange\b|\;|\bif\b|\<|...)`)
+and has no first byte to go by; Python's `(?<= \] | \) ) \s* (?=\()`,
+TypeScript's `(?<=[(=,]|=>|^return|...)` are alike. A positive
+look-behind says what comes just before where the match starts: one of
+the bytes its alternatives can end with. The compiler works that out
+(`last`, the mirror of `first`, conservative where case folding or a
+character of several bytes leaves it unsure; `^` allows a line's start,
+`\A` the text's), and where every way to start begins with one
+(`Prog::before`), a place is tried only after such a byte. VM steps per
+byte: Go 13.0 to 8.9, Python 6.9 to 6.1, JavaScript and TypeScript 4–6%
+fewer. With fat LTO, Go 5.0 to 5.5 MB/s, JavaScript +2%; Python's saved
+steps were cheap ones.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

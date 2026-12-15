@@ -793,7 +793,7 @@ impl<'g> Tokenizer<'g> {
                 } else {
                     g.scanner_sources(rule, Some(&end), allow_a, allow_g)
                 };
-                let s = Arc::new(Scanner::new(&sources));
+                let s = Arc::new(Scanner::new(&sources, &g.regexes, true));
                 self.dynamic.insert(key, s.clone());
                 s
             }
