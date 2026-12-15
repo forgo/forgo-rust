@@ -129,6 +129,10 @@ The first release (not yet published).
   identifier, then a look-ahead) were taken for cheap and never asked
   their automaton. TypeScript highlights 15% faster, JavaScript and CSS
   6%, Python 3%.
+- The automaton keeps `^`, `$`, `\A`, `\z`, `\Z` and `\G`: a look-ahead
+  that can match empty only at a line's start or end (`(?=^|;|...)`,
+  `(?=\s*$)`) no longer holds anywhere. TypeScript highlights another
+  fifth faster, JavaScript 10%, CSS, Python and Go 7–8%.
 - About a quarter of the allocations: matches of up to eight groups are
   kept in place, scope lists share their nodes as tokens repeat them,
   rule names are borrowed, injections' selectors are matched once per

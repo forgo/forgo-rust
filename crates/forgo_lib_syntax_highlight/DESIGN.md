@@ -477,6 +477,32 @@ use them. VM steps per byte, after C1: TypeScript 36 to 26, JavaScript
 to 6.1. With fat LTO: TypeScript 2.98 to 3.42 MB/s (+15%), JavaScript
 and CSS +6%, Python +3%; nothing slower for the count.
 
+### C2b: anchors in the automaton
+
+TypeScript's largest VM cost left after C2a was the `end` of its const
+declarations, `(?!…)((?=^|;|}|…|^\s*$|…)|((?<!…)(?=\s*$)))`, a third of
+its steps: every way to match starts with a look-ahead that can match
+empty through `^` or `$`, which the automaton took as holding anywhere,
+so it accepted at once. Now the NFA keeps `^`, `\A`, `\G`, `$`, `\z` and
+`\Z` (word boundaries still hold anywhere):
+
+- a DFA state knows what its place has before it (after a newline or at
+  the text's start, at the text's start, at the search's start: start
+  states by those, and after a byte, whether it was a newline), and `^`,
+  `\A`, `\G` are followed only where they hold;
+- `$`, `\z`, `\Z` wait in the state for the byte after: a newline
+  settles `$` (and `\Z`, which may say more than holds, as it's allowed
+  to), the text's end all three; the newline is a byte class of its own;
+- a look-ahead whose body can match empty only where such an anchor
+  holds keeps its body.
+
+The soundness test (six million searches) is the same with and without;
+making `^` never hold, or a newline not settle `$`, makes thousands
+differ. VM steps per byte: TypeScript 25.6 to 9.1, JavaScript 14.9 to
+8.9, Go 6.1 to 4.2, Python 4.8 to 3.8, CSS 15.0 to 11.8; Markdown the
+same. CPU time on highlight loops (fat LTO): TypeScript −22%,
+JavaScript −10%, CSS, Python, Go −7 to −8%, Markdown −4%.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the
