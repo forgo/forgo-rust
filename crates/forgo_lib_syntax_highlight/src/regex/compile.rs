@@ -102,6 +102,11 @@ pub(crate) struct Prog {
     /// Matches can only start where the search starts (`\G`), or at the
     /// text's start (`\A`).
     pub(crate) anchor: Anchor,
+    /// Where matches can start, when `anchor` doesn't say and each way to
+    /// start does, an anchor among them: at a line's start, the search's,
+    /// the text's, or a byte (`(^|\G)...` and the like). It holds as well
+    /// as `first`.
+    pub(crate) starts: Option<Box<Starts>>,
     /// Matches can only start at a word boundary (`\b` before anything
     /// is matched): whether it's the ASCII one.
     pub(crate) boundary: Option<bool>,
@@ -125,6 +130,38 @@ pub(crate) enum Literal {
     Fold(Box<[char]>),
     /// An alternative that isn't a literal: its code's address.
     Code(u32),
+}
+
+/// The places a match can start: see [`Prog::starts`].
+#[derive(Debug)]
+pub(crate) struct Starts {
+    pub(crate) line: bool,
+    pub(crate) search: bool,
+    pub(crate) text: bool,
+    pub(crate) bytes: [bool; 256],
+}
+
+impl Default for Starts {
+    fn default() -> Starts {
+        Starts {
+            line: false,
+            search: false,
+            text: false,
+            bytes: [false; 256],
+        }
+    }
+}
+
+impl Starts {
+    fn add(mut self, other: Starts) -> Starts {
+        self.line |= other.line;
+        self.search |= other.search;
+        self.text |= other.text;
+        for (b, o) in self.bytes.iter_mut().zip(other.bytes) {
+            *b |= o;
+        }
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,6 +273,15 @@ pub(crate) fn compile(parsed: &Parsed) -> Result<Prog, Error> {
     let anchor = anchor_of(&parsed.node);
     let boundary = leading_boundary(&parsed.node);
     let first = first_bytes(&parsed.node);
+    // (Only when an anchor is among them: bytes alone are what `first`
+    // says.)
+    let starts = if anchor == Anchor::None {
+        starts_of(&parsed.node)
+            .filter(|s| s.line || s.search || s.text)
+            .map(Box::new)
+    } else {
+        None
+    };
     // The most selective few: each costs a look through the text.
     let mut required = requirements(&parsed.node);
     required.sort();
@@ -254,6 +300,7 @@ pub(crate) fn compile(parsed: &Parsed) -> Result<Prog, Error> {
         first,
         required: required.into_iter().map(Vec::into_boxed_slice).collect(),
         anchor,
+        starts,
         boundary,
     })
 }
@@ -1164,6 +1211,38 @@ fn anchor_of(node: &Node) -> Anchor {
         }
         _ => Anchor::None,
     }
+}
+
+/// Where a match of `node` can start, if each way to start says: an
+/// anchor (`^`, `\G`, `\A`) or what it matches first.
+fn starts_of(node: &Node) -> Option<Starts> {
+    let anchored = |set: fn(&mut Starts)| {
+        let mut s = Starts::default();
+        set(&mut s);
+        Some(s)
+    };
+    match anchor_of(node) {
+        Anchor::LineStart => return anchored(|s| s.line = true),
+        Anchor::SearchStart => return anchored(|s| s.search = true),
+        Anchor::TextStart => return anchored(|s| s.text = true),
+        Anchor::None => {}
+    }
+    match node {
+        Node::Alt(v) => v
+            .iter()
+            .try_fold(Starts::default(), |all, n| Some(all.add(starts_of(n)?))),
+        Node::Group(_, n) | Node::Atomic(n) => starts_of(n),
+        // A sequence starts as its first part, if that says.
+        Node::Concat(v) => v.first().and_then(starts_of).or_else(|| first_of(node)),
+        _ => first_of(node),
+    }
+}
+
+/// Where a match of `node` can start by what it matches first, if it
+/// can't match empty.
+fn first_of(node: &Node) -> Option<Starts> {
+    let mut s = Starts::default();
+    (!first(node, &mut s.bytes)).then_some(s)
 }
 
 /// The bytes a match can start with, where they're limited: by what it

@@ -109,6 +109,11 @@ The first release (not yet published).
   only at the starts it can have: CSS's selectors begin with one of zero
   to seven characters, whose six alternatives were all tried at each of
   eight starts. CSS highlights another third faster.
+- A pattern is tried only where one of its ways to start allows: a
+  line's start, the search's, the text's, or a byte. VS Code's grammars
+  begin many patterns with `(^|\G)`, which becomes `(^|\x{FFFF})` where
+  a rule can't use `\G`, and wasn't recognized as anchored: those were
+  tried at every place in a line. Markdown highlights 28% faster.
 - About a quarter of the allocations: matches of up to eight groups are
   kept in place, scope lists share their nodes as tokens repeat them,
   rule names are borrowed, injections' selectors are matched once per
