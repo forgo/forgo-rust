@@ -558,7 +558,7 @@ impl Regex {
             if try_here {
                 let maybe = match &mut how {
                     How::Asked(a) => {
-                        let (maybe, read) = a.dfa.can_start(bytes, pos);
+                        let (maybe, read) = a.dfa.can_start(bytes, pos, start);
                         a.asked += 1;
                         a.no += u32::from(!maybe);
                         a.read += read as u64;

@@ -5,14 +5,16 @@
 //!
 //! The automaton matches more than the pattern wherever the pattern does
 //! what an automaton can't, never less: look-behinds, negative
-//! look-aheads and assertions hold anywhere; a positive look-ahead's body
+//! look-aheads and word boundaries hold anywhere (`^`, `$`, `\A`, `\z`,
+//! `\Z` and `\G` are kept: a state knows what came before its place,
+//! and an end waits for the byte after); a positive look-ahead's body
 //! is matched and what follows it is not looked at; back references and
 //! calls match anything; atomic groups, lazy and possessive repeats are
 //! plain ones; counted repeats loosen; a class takes any character of
 //! several bytes if it takes one. It accepts as soon as a match could have
 //! been found: what comes after doesn't matter.
 
-use super::ast::{Cond, INFINITE, Node};
+use super::ast::{Assert, Cond, INFINITE, Node};
 use super::charset::CharSet;
 use super::unicode;
 use std::collections::HashMap;
@@ -25,8 +27,27 @@ enum State {
     Range { lo: u8, hi: u8, next: u32 },
     /// Either.
     Split(u32, u32),
+    /// Where this holds, `next`.
+    Look(Look, u32),
     /// A match could start here.
     Match,
+}
+
+/// The assertions an NFA keeps.
+#[derive(Clone, Copy, Debug)]
+enum Look {
+    /// `^`: at the start, or after a newline.
+    LineStart,
+    /// `\A`.
+    TextStart,
+    /// `\G`: where the search started.
+    SearchStart,
+    /// `$`: at the end, or before a newline.
+    LineEnd,
+    /// `\z`.
+    TextEnd,
+    /// `\Z`: at the end, or before a newline at the end.
+    TextEndNewline,
 }
 
 /// The `Match` state (each NFA's first).
@@ -64,6 +85,9 @@ impl Nfa {
         let mut cuts = [false; 257];
         cuts[0] = true;
         cuts[256] = true;
+        // A newline settles `$`: a class of its own.
+        cuts[b'\n' as usize] = true;
+        cuts[b'\n' as usize + 1] = true;
         for s in &b.states {
             if let State::Range { lo, hi, .. } = *s {
                 cuts[lo as usize] = true;
@@ -110,7 +134,19 @@ impl Builder {
     /// `node`, then `next`; built from the end, so `next` is known.
     fn node(&mut self, node: &Node, next: u32) -> Result<u32, TooBig> {
         match node {
-            Node::Empty | Node::Assert(_) | Node::Keep => Ok(next),
+            Node::Empty | Node::Keep => Ok(next),
+            Node::Assert(a) => {
+                let look = match a {
+                    Assert::LineStart => Look::LineStart,
+                    Assert::TextStart => Look::TextStart,
+                    Assert::SearchStart => Look::SearchStart,
+                    Assert::LineEnd => Look::LineEnd,
+                    Assert::TextEnd => Look::TextEnd,
+                    Assert::TextEndNewline => Look::TextEndNewline,
+                    Assert::WordBoundary { .. } => return Ok(next),
+                };
+                self.push(State::Look(look, next))
+            }
             Node::Look {
                 node: body,
                 behind: false,
@@ -119,8 +155,8 @@ impl Builder {
                 // The body matches where the look-ahead stands; what
                 // follows is not looked at (a match of both is a match of
                 // the body, then anything). One that can match empty
-                // always holds.
-                if can_be_empty(body) {
+                // anywhere always holds: what follows says more.
+                if always_empty(body) {
                     Ok(next)
                 } else {
                     self.node(body, MATCH)
@@ -286,17 +322,19 @@ impl Builder {
     }
 }
 
-/// Whether `node` can match empty text (assertions and look-arounds
-/// count as empty).
-fn can_be_empty(node: &Node) -> bool {
+/// Whether `node` can match empty text anywhere: past what the NFA keeps
+/// (word boundaries, look-arounds), but not where it needs `^`, `$` and
+/// the like.
+fn always_empty(node: &Node) -> bool {
     match node {
-        Node::Empty | Node::Assert(_) | Node::Keep | Node::Look { .. } => true,
+        Node::Empty | Node::Keep | Node::Look { .. } => true,
+        Node::Assert(a) => matches!(a, Assert::WordBoundary { .. }),
         Node::Literal(c) | Node::LiteralFold(c) => c.is_empty(),
         Node::Set(_) | Node::AnyButNewline | Node::Any => false,
-        Node::Concat(v) => v.iter().all(can_be_empty),
-        Node::Alt(v) => v.iter().any(can_be_empty),
-        Node::Group(_, n) | Node::Atomic(n) => can_be_empty(n),
-        Node::Repeat { node, min, .. } => *min == 0 || can_be_empty(node),
+        Node::Concat(v) => v.iter().all(always_empty),
+        Node::Alt(v) => v.iter().any(always_empty),
+        Node::Group(_, n) | Node::Atomic(n) => always_empty(n),
+        Node::Repeat { node, min, .. } => *min == 0 || always_empty(node),
         Node::Backref { .. } | Node::Call(_) | Node::Cond { .. } => true,
     }
 }
@@ -377,17 +415,28 @@ const DEAD: u32 = 0;
 /// DFAs past this many states stop growing: they say maybe.
 const MAX_DFA_STATES: usize = 2_000;
 
-/// The DFA of an NFA, its states made as the text needs them.
+/// What a place has before it, as `^`, `\A` and `\G` see it: a bit each.
+const AFTER_LINE: u32 = 1;
+const AT_TEXT_START: u32 = 2;
+const AT_SEARCH_START: u32 = 4;
+
+/// The DFA of an NFA, its states made as the text needs them. A state is
+/// the NFA's states it's in, and what its place has before it; the `$`,
+/// `\z` and `\Z` among them wait for the byte after.
 pub(crate) struct Dfa {
     nfa: Arc<Nfa>,
-    /// Each state's NFA states.
+    /// Each state's NFA states, its context last.
     sets: Vec<Box<[u32]>>,
     known: HashMap<Box<[u32]>, u32>,
     /// By state and class: the next state.
     next: Vec<u32>,
     /// Whether each state holds `Match`.
     accepts: Vec<bool>,
-    start: u32,
+    /// Whether each state would match at the text's end (worked out when
+    /// first asked).
+    at_end: Vec<Option<bool>>,
+    /// The start state, by context.
+    starts: [u32; 8],
     /// Too many states: it says maybe from now on.
     full: bool,
     /// Scratch.
@@ -405,22 +454,20 @@ impl Dfa {
             known: HashMap::new(),
             next: Vec::new(),
             accepts: Vec::new(),
-            start: DEAD,
+            at_end: Vec::new(),
+            starts: [UNKNOWN; 8],
             full: false,
             stack: Vec::new(),
             seen: vec![false; n],
             visited: Vec::new(),
         };
-        d.add(Box::new([]));
-        let start = d.nfa.start;
-        let set = d.closure(&[start]);
-        d.start = d.add(set);
+        d.add(Vec::new(), 0);
         d
     }
 
-    /// The NFA states reachable from `from` without a byte, sorted.
-    fn closure(&mut self, from: &[u32]) -> Box<[u32]> {
-        let mut out = Vec::new();
+    /// The NFA states reachable from `from` without a byte, where the place
+    /// has `context` before it, added to `out`. The ends wait in it.
+    fn closure(&mut self, from: &[u32], context: u32, out: &mut Vec<u32>) {
         self.stack.extend_from_slice(from);
         while let Some(s) = self.stack.pop() {
             if std::mem::replace(&mut self.seen[s as usize], true) {
@@ -432,25 +479,75 @@ impl Dfa {
                     self.stack.push(b);
                     self.stack.push(a);
                 }
+                State::Look(look, next) => {
+                    let holds = match look {
+                        Look::LineStart => context & AFTER_LINE != 0,
+                        Look::TextStart => context & AT_TEXT_START != 0,
+                        Look::SearchStart => context & AT_SEARCH_START != 0,
+                        Look::LineEnd | Look::TextEnd | Look::TextEndNewline => {
+                            out.push(s);
+                            false
+                        }
+                    };
+                    if holds {
+                        self.stack.push(next);
+                    }
+                }
                 State::Range { .. } | State::Match => out.push(s),
             }
         }
         for s in self.visited.drain(..) {
             self.seen[s as usize] = false;
         }
-        out.sort_unstable();
-        out.into_boxed_slice()
     }
 
-    fn add(&mut self, set: Box<[u32]>) -> u32 {
+    /// The ends waiting in `set` that hold before a newline (`end`: at
+    /// the text's end), followed: what that adds, with `context`.
+    fn ends(&mut self, set: &[u32], end: bool, context: u32, out: &mut Vec<u32>) {
+        let mut todo: Vec<u32> = set.to_vec();
+        let mut done = 0;
+        while done < todo.len() {
+            let mut held = Vec::new();
+            for &s in &todo[done..] {
+                if let State::Look(look, next) = self.nfa.states[s as usize] {
+                    // `\Z` before a newline that may not be the last: it
+                    // says more than holds, which is allowed.
+                    let holds = match look {
+                        Look::LineEnd | Look::TextEndNewline => true,
+                        Look::TextEnd => end,
+                        _ => false,
+                    };
+                    if holds {
+                        held.push(next);
+                    }
+                }
+            }
+            done = todo.len();
+            if held.is_empty() {
+                break;
+            }
+            let mut more = Vec::new();
+            self.closure(&held, context, &mut more);
+            more.retain(|s| !todo.contains(s));
+            out.extend_from_slice(&more);
+            todo.extend(more);
+        }
+    }
+
+    fn add(&mut self, mut set: Vec<u32>, context: u32) -> u32 {
+        set.sort_unstable();
+        set.dedup();
+        let accepts = set
+            .iter()
+            .any(|&s| matches!(self.nfa.states[s as usize], State::Match));
+        set.push(context);
+        let set = set.into_boxed_slice();
         if let Some(&s) = self.known.get(&set) {
             return s;
         }
         let id = self.sets.len() as u32;
-        self.accepts.push(
-            set.iter()
-                .any(|&s| matches!(self.nfa.states[s as usize], State::Match)),
-        );
+        self.accepts.push(accepts);
+        self.at_end.push(None);
         self.next.extend(std::iter::repeat_n(
             if id == DEAD { DEAD } else { UNKNOWN },
             self.nfa.count,
@@ -458,6 +555,27 @@ impl Dfa {
         self.known.insert(set.clone(), id);
         self.sets.push(set);
         id
+    }
+
+    /// The states and context of state `s`.
+    fn parts(&self, s: u32) -> (Vec<u32>, u32) {
+        let set = &self.sets[s as usize];
+        let (context, states) = set.split_last().map_or((0, &[][..]), |(c, s)| (*c, s));
+        (states.to_vec(), context)
+    }
+
+    /// The start state for a place with `context` before it.
+    fn start(&mut self, context: u32) -> u32 {
+        let s = self.starts[context as usize];
+        if s != UNKNOWN {
+            return s;
+        }
+        let mut set = Vec::new();
+        let start = self.nfa.start;
+        self.closure(&[start], context, &mut set);
+        let s = self.add(set, context);
+        self.starts[context as usize] = s;
+        s
     }
 
     /// The state after `byte` from `from`, made if need be.
@@ -471,30 +589,71 @@ impl Dfa {
             self.full = true;
             return UNKNOWN;
         }
-        let targets: Vec<u32> = self.sets[from as usize]
+        let (mut set, context) = self.parts(from);
+        if byte == b'\n' {
+            let mut more = Vec::new();
+            self.ends(&set, false, context, &mut more);
+            set.extend(more);
+        }
+        let to = if set
             .iter()
-            .filter_map(|&s| match self.nfa.states[s as usize] {
-                State::Range { lo, hi, next } if lo <= byte && byte <= hi => Some(next),
-                _ => None,
-            })
-            .collect();
-        let to = if targets.is_empty() {
-            DEAD
+            .any(|&s| matches!(self.nfa.states[s as usize], State::Match))
+        {
+            // A `$` held here, before the newline: a match can start.
+            self.add(vec![MATCH], 0)
         } else {
-            let set = self.closure(&targets);
-            self.add(set)
+            let targets: Vec<u32> = set
+                .iter()
+                .filter_map(|&s| match self.nfa.states[s as usize] {
+                    State::Range { lo, hi, next } if lo <= byte && byte <= hi => Some(next),
+                    _ => None,
+                })
+                .collect();
+            if targets.is_empty() {
+                DEAD
+            } else {
+                let after = if byte == b'\n' { AFTER_LINE } else { 0 };
+                let mut set = Vec::new();
+                self.closure(&targets, after, &mut set);
+                self.add(set, after)
+            }
         };
         self.next[i] = to;
         to
     }
 
-    /// Whether a match can start at `pos` of `text`, and how many bytes it
-    /// read to say.
-    pub(crate) fn can_start(&mut self, text: &[u8], pos: usize) -> (bool, usize) {
+    /// Whether state `s` matches at the text's end.
+    fn matches_at_end(&mut self, s: u32) -> bool {
+        if let Some(m) = self.at_end[s as usize] {
+            return m;
+        }
+        let (set, context) = self.parts(s);
+        let mut more = Vec::new();
+        self.ends(&set, true, context, &mut more);
+        let m = more
+            .iter()
+            .any(|&x| matches!(self.nfa.states[x as usize], State::Match));
+        self.at_end[s as usize] = Some(m);
+        m
+    }
+
+    /// Whether a match can start at `pos` of `text` (searched from
+    /// `start`), and how many bytes it read to say.
+    pub(crate) fn can_start(&mut self, text: &[u8], pos: usize, start: usize) -> (bool, usize) {
         if self.full {
             return (true, 0);
         }
-        let mut s = self.start;
+        let mut context = 0;
+        if pos == 0 || text[pos - 1] == b'\n' {
+            context |= AFTER_LINE;
+        }
+        if pos == 0 {
+            context |= AT_TEXT_START;
+        }
+        if pos == start {
+            context |= AT_SEARCH_START;
+        }
+        let mut s = self.start(context);
         if self.accepts[s as usize] {
             return (true, 0);
         }
@@ -510,7 +669,7 @@ impl Dfa {
                 return (true, i + 1);
             }
         }
-        (false, text.len() - pos)
+        (self.matches_at_end(s), text.len() - pos)
     }
 }
 
@@ -544,7 +703,7 @@ mod tests {
         let flags = super::super::parse::Flags::default();
         let parsed = super::super::parse::parse(pattern, flags, true).unwrap();
         let nfa = Nfa::new(&parsed.node).unwrap();
-        Dfa::new(Arc::new(nfa)).can_start(text.as_bytes(), pos).0
+        Dfa::new(Arc::new(nfa)).can_start(text.as_bytes(), pos, 0).0
     }
 
     #[test]
@@ -554,8 +713,10 @@ mod tests {
         let arrow = r"\s*(?=\(\w*\)\s*=>)";
         assert!(can(arrow, "  (a) => 1", 0));
         assert!(!can(arrow, "  (a) + 1", 0));
-        // One that can match empty holds anywhere; negative ones too.
-        assert!(can("x(?=$|y)", "xz", 0));
+        // One that can match empty anywhere holds anywhere; negative ones
+        // too. One that needs `$` needs it.
+        assert!(can(r"x(?=\b|y)", "xz", 0));
+        assert!(!can("x(?=$|y)", "xz", 0) && can("x(?=$|y)", "x", 0) && can("x(?=$|y)", "xy", 0));
         assert!(can("a(?!b)", "ab", 0));
         // A back reference matches anything.
         assert!(can(r"(a)\1", "ab", 0));
@@ -569,6 +730,35 @@ mod tests {
         assert!(can("a{5}b", "aaaaab", 0));
         // Nothing to read: only what matches empty.
         assert!(!can("a", "", 0) && can("a?", "", 0));
+    }
+
+    /// Whether the automaton of `pattern` lets a match start at `pos`, the
+    /// search started at `start`.
+    fn can_from(pattern: &str, text: &str, pos: usize, start: usize) -> bool {
+        let flags = super::super::parse::Flags::default();
+        let parsed = super::super::parse::parse(pattern, flags, true).unwrap();
+        let nfa = Nfa::new(&parsed.node).unwrap();
+        Dfa::new(Arc::new(nfa))
+            .can_start(text.as_bytes(), pos, start)
+            .0
+    }
+
+    #[test]
+    fn keeps_anchors() {
+        // `^`: after a newline, or at the start.
+        assert!(!can("^a", "ba", 1) && can("^a", "b\na", 2) && can("^a", "a", 0));
+        // `$`: before a newline, or at the end.
+        assert!(!can("a$", "ab", 0) && can("a$", "a\nb", 0) && can("a$", "a", 0));
+        assert!(can("a$$", "a\n", 0));
+        // `\z` at the end only; `\Z` before a newline too.
+        assert!(!can(r"a\z", "a\n", 0) && can(r"a\z", "a", 0) && can(r"a\Z", "a\n", 0));
+        // `\A` and `\G`.
+        assert!(can(r"\Ax", "x", 0) && !can(r"\Ax", "ax", 1));
+        assert!(can_from(r"\Gx", "ax", 1, 1) && !can_from(r"\Gx", "ax", 1, 0));
+        // A look-ahead that can match empty only where `^` or `$` holds is
+        // kept: elsewhere it needs its other alternatives.
+        assert!(!can("(?=^|;)", "ab;", 1) && can("(?=^|;)", "ab;", 2) && can("(?=^|;)", "ab;", 0));
+        assert!(!can(r"(?=\s*$)", "a  b", 1) && can(r"(?=\s*$)", "a  \n", 1));
     }
 
     #[test]
