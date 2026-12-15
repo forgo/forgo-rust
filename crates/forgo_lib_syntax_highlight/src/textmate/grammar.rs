@@ -4,7 +4,7 @@
 
 use super::matcher::{self, Matcher};
 use super::raw::{Captures, RawGrammar, RawId, parse_int};
-use super::rule::{Kind, Rule, RuleId, Scanner, Scanners, Source};
+use super::rule::{Kind, Regexes, Rule, RuleId, Scanner, Scanners, Source};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
@@ -92,6 +92,8 @@ pub(crate) struct Grammar {
     pub(crate) scanners: Vec<Scanners>,
     /// For begin/while rules, the `while` pattern's scanners.
     pub(crate) while_scanners: Vec<Scanners>,
+    /// The patterns of the scanners, each compiled once.
+    pub(crate) regexes: Regexes,
 }
 
 pub(crate) struct Injection {
@@ -186,6 +188,7 @@ impl Grammar {
             injections,
             scanners: (0..n).map(|_| Scanners::default()).collect(),
             while_scanners: (0..n).map(|_| Scanners::default()).collect(),
+            regexes: Regexes::default(),
         }
     }
 
@@ -285,13 +288,21 @@ impl Grammar {
     /// once.
     pub(crate) fn scanner(&self, id: RuleId, allow_a: bool, allow_g: bool) -> &Scanner {
         self.scanners[id as usize].get(allow_a, allow_g, || {
-            Scanner::new(&self.scanner_sources(id, None, allow_a, allow_g))
+            Scanner::new(
+                &self.scanner_sources(id, None, allow_a, allow_g),
+                &self.regexes,
+                false,
+            )
         })
     }
 
     pub(crate) fn while_scanner(&self, id: RuleId, allow_a: bool, allow_g: bool) -> &Scanner {
         self.while_scanners[id as usize].get(allow_a, allow_g, || {
-            Scanner::new(&self.while_source(id, None, allow_a, allow_g))
+            Scanner::new(
+                &self.while_source(id, None, allow_a, allow_g),
+                &self.regexes,
+                false,
+            )
         })
     }
 }

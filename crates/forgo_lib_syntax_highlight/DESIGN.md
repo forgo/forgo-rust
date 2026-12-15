@@ -263,6 +263,22 @@ scanner remembers "nothing before here" and searches on from there when
 asked again. CSS gains another third, Python a fifth, TypeScript a
 tenth.
 
+### G1a: each pattern compiled once
+
+Each rule's scanner holds the patterns of everything it includes, and
+grammars include the same rules in many places (`$self`, and repository
+rules such as TypeScript's expressions). Each scanner compiled its own
+copies: over scanner.ts, TypeScript's 312 distinct patterns were
+compiled 5,613 times, 251 of the first pass's 360 ms; Go's 125, 6,832
+times. A grammar now keeps its patterns compiled by source, and its
+scanners share them (`Regexes`). The exception is an `end` or `while`
+with a match's text filled in for its back references (a heredoc's
+tag): it stays the scanner's own, since a grammar would otherwise keep
+one for every text it met. The first highlight of 2 KB in a new process
+goes from 88 to 14 ms in TypeScript, 135 to 16 in JavaScript, 14 to 2.9
+in Go, 21 to 10.5 in CSS. A highlight after the first compiles nothing
+either way.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the
