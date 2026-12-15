@@ -95,6 +95,11 @@ The first release (not yet published).
   and what follows a node is worked out only for the repeats that use
   it. Compiling every pattern of the 83 grammars takes 128 ms instead of
   168.
+- Grammars are read and their rules built in half the time: a rule's
+  keys are read in one pass, its patterns aren't copied character by
+  character, raw rules aren't cloned, and repositories aren't copied
+  into every rule that has its own. Markdown, whose code blocks can embed
+  95 grammars, builds its 30,311 rules in about a third of the time.
 - Alternations are tried by the byte at hand even when some of their
   alternatives aren't literals: CSS's lists of 450 and 700 names, each
   holding a `repeat-[xy]` or `overflow-[xy]`, were tried name by name.
