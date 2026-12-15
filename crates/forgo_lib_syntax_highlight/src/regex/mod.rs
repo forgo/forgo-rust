@@ -513,6 +513,7 @@ impl Regex {
             text: bytes,
             search_start: start,
             budget: limit,
+            steps: 0,
         };
         let mut pos = start;
         loop {
@@ -567,13 +568,13 @@ impl Regex {
                     _ => true,
                 };
                 if maybe {
-                    let budget = run.budget;
+                    let steps = run.steps;
                     let found = run.run(self.prog.start, pos, cache)?;
                     match &mut how {
-                        How::Watched => self.watched(budget - run.budget),
+                        How::Watched => self.watched(run.steps - steps),
                         How::Asked(a) => {
                             a.tries += 1;
-                            a.steps += budget - run.budget;
+                            a.steps += run.steps - steps;
                         }
                         How::Alone => {}
                     }

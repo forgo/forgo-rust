@@ -115,6 +115,8 @@ pub(crate) struct Run<'a> {
     pub(crate) search_start: usize,
     /// Backtracks left.
     pub(crate) budget: u64,
+    /// Instructions run, in all: what tries cost.
+    pub(crate) steps: u64,
 }
 
 fn word_set() -> &'static CharSet {
@@ -183,7 +185,6 @@ impl Run<'_> {
         cache: &mut Cache,
     ) -> Result<bool, Limit> {
         let prog = self.prog;
-        let text = self.text;
         let fits = cache.slots.len() == prog.slots
             && cache.counters.len() == prog.counters
             && cache.empties.len() == prog.empties;
@@ -199,10 +200,28 @@ impl Run<'_> {
             cache.opens.clear();
         }
         cache.clean = false;
+        let mut steps = 0;
+        let found = self.exec(start_pc, pos, cache, &mut steps);
+        self.steps += steps;
+        found
+    }
+
+    /// The program's instructions from `pc` and `pos`, counting them.
+    #[inline(always)]
+    fn exec(
+        &mut self,
+        start_pc: u32,
+        pos: usize,
+        cache: &mut Cache,
+        steps: &mut u64,
+    ) -> Result<bool, Limit> {
+        let prog = self.prog;
+        let text = self.text;
         let mut keep = pos;
         let mut pc = start_pc as usize;
         let mut pos = pos;
         'run: loop {
+            *steps += 1;
             // `true`: go on at (pc, pos); `false`: backtrack.
             let ok: bool = match &prog.insts[pc] {
                 Inst::Match => {
