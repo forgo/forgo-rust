@@ -243,19 +243,21 @@ impl Regex {
         cache: &mut Cache,
         limit: u64,
     ) -> Result<Option<Captures>, vm::Limit> {
-        self.search_in(text, start, cache, limit, None)
+        self.search_in(text, start, cache, limit, None, usize::MAX)
     }
 
-    /// As [`Regex::search`], given where each byte last occurs in `text`
-    /// (one past it; 0 if nowhere), as [`last_bytes`] finds.
+    /// As [`Regex::search`], for a match that starts before `before`,
+    /// given where each byte last occurs in `text` (one past it; 0 if
+    /// nowhere), as [`last_bytes`] finds.
     pub(crate) fn search_at_most(
         &self,
         text: &str,
         start: usize,
         cache: &mut Cache,
         last_bytes: &[u32; 256],
+        before: usize,
     ) -> Result<Option<Captures>, vm::Limit> {
-        self.search_in(text, start, cache, DEFAULT_LIMIT, Some(last_bytes))
+        self.search_in(text, start, cache, DEFAULT_LIMIT, Some(last_bytes), before)
     }
 
     fn search_in(
@@ -265,11 +267,15 @@ impl Regex {
         cache: &mut Cache,
         limit: u64,
         last_bytes: Option<&[u32; 256]>,
+        before: usize,
     ) -> Result<Option<Captures>, vm::Limit> {
         let bytes = text.as_bytes();
+        if before <= start {
+            return Ok(None);
+        }
         // A match holds each required byte at or after its start: it
         // starts no later than the last of each.
-        let mut last = bytes.len();
+        let mut last = bytes.len().min(before - 1);
         for r in self.prog.required.iter() {
             let found = match last_bytes {
                 Some(table) => r

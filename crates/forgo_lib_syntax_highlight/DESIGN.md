@@ -256,7 +256,12 @@ byte limited where they were tried, and each try paid for the
 look-behind's alternatives. The bytes a leading positive look-ahead needs
 now limit where a pattern starts too (intersected with what it matches
 first, or alone for a pattern that matches nothing): bootstrap.css goes
-from 0.63 to 1.0 MB/s, TypeScript and Python gain 7–11%.
+from 0.63 to 1.0 MB/s, TypeScript and Python gain 7–11%. Then each
+pattern of a context is searched only up to the best match the patterns
+before it found (a later pattern wins only by matching earlier); the
+scanner remembers "nothing before here" and searches on from there when
+asked again. CSS gains another third, Python a fifth, TypeScript a
+tenth.
 
 ### What H4a settled
 

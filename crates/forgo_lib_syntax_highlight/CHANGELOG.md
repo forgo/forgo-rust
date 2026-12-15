@@ -77,8 +77,10 @@ The first release (not yet published).
   colorize tests, and with VS Code's default themes every colour.
 - Patterns that start with look-aheads are only tried where those can
   match (the first byte a look-ahead needs), even when the pattern
-  itself matches nothing: CSS, whose selectors begin that way,
-  highlights about 50% faster.
+  itself matches nothing; and a context's patterns are searched no
+  further than the best match found so far (a later one wins only by
+  matching earlier). CSS, whose selectors begin with look-aheads,
+  highlights about twice as fast; Python 30%, TypeScript 15% faster.
 - A built-in grammar is read when first wanted, not all 83 at the first
   lookup: a program's first highlight in Rust or JSON (fast lexers) takes
   about a millisecond instead of 17, and in a TextMate language as long
