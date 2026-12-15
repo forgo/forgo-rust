@@ -297,7 +297,11 @@ loaded at runtime, the `Highlighter` running them).
   elements highlighted apart share them; the API paints colours and
   decorations, not italic or bold. Tests: in Rust, in Node, and in a
   headless Chrome in CI.
-- **CLI** (H7):
+- **CLI** (H7). Settled: the commands live in the `forgo` binary, with
+  its own small argument parser (no dependencies); output is ANSI for a
+  terminal and HTML otherwise, and `tokens` prints each token's scopes
+  (as VS Code's scope inspector does). `--highlight` for Markdown comes
+  with H8.
   - `forgo highlight FILE [--lang L] [--theme T] [--format html|ansi|tokens]`;
   - `forgo markdown render FILE [--highlight]`;
   - `forgo highlight --list` for languages and themes.
