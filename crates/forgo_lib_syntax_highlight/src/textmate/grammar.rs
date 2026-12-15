@@ -80,8 +80,26 @@ struct RuleRef {
     raw: RawId,
 }
 
-/// A repository in scope: names to rules (`$self` and `$base` included).
-type Repo = Arc<HashMap<String, RuleRef>>;
+/// A repository in scope: names to rules (`$self` and `$base` included),
+/// a rule's own repository in front of the one it's in.
+struct RepoNode {
+    names: HashMap<String, RuleRef>,
+    outer: Option<Repo>,
+}
+
+type Repo = Arc<RepoNode>;
+
+/// The rule `name` stands for in `repo`.
+fn lookup(repo: &Repo, name: &str) -> Option<RuleRef> {
+    let mut at = Some(repo);
+    while let Some(r) = at {
+        if let Some(&found) = r.names.get(name) {
+            return Some(found);
+        }
+        at = r.outer.as_ref();
+    }
+    None
+}
 
 /// A grammar ready to tokenize with.
 pub(crate) struct Grammar {
@@ -108,7 +126,8 @@ impl Grammar {
             registry,
             instances: Vec::new(),
             external: HashMap::new(),
-            memo: HashMap::new(),
+            repos: Vec::new(),
+            memo: Vec::new(),
             rules: vec![None],
         };
         let root_instance = b.instance(raw.clone(), None);
@@ -313,12 +332,17 @@ struct Builder<'r> {
     instances: Vec<(Arc<RawGrammar>, Option<RuleRef>)>,
     /// External grammars' instances, by scope.
     external: HashMap<String, u32>,
-    memo: HashMap<RuleRef, RuleId>,
+    /// Each instance's repository, once made.
+    repos: Vec<Option<Repo>>,
+    /// Each instance's raw rules' ids, once compiled (0: not yet).
+    memo: Vec<Vec<RuleId>>,
     rules: Vec<Option<Rule>>,
 }
 
 impl Builder<'_> {
     fn instance(&mut self, raw: Arc<RawGrammar>, base: Option<RuleRef>) -> u32 {
+        self.memo.push(vec![0; raw.rules.len()]);
+        self.repos.push(None);
         self.instances.push((raw, base));
         self.instances.len() as u32 - 1
     }
@@ -336,38 +360,44 @@ impl Builder<'_> {
     }
 
     /// A grammar's repository, with `$self` and `$base` (`initGrammar`).
-    fn repo_of(&self, instance: u32) -> Repo {
+    fn repo_of(&mut self, instance: u32) -> Repo {
+        if let Some(r) = &self.repos[instance as usize] {
+            return r.clone();
+        }
         let (raw, base) = &self.instances[instance as usize];
-        let mut map = HashMap::new();
+        let mut names = HashMap::new();
         for (k, v) in &raw.repository {
-            map.insert(k.clone(), RuleRef { instance, raw: *v });
+            names.insert(k.clone(), RuleRef { instance, raw: *v });
         }
         let self_ref = RuleRef {
             instance,
             raw: raw.self_rule,
         };
-        map.insert("$self".to_string(), self_ref);
-        map.insert("$base".to_string(), base.unwrap_or(self_ref));
-        Arc::new(map)
+        names.insert("$self".to_string(), self_ref);
+        names.insert("$base".to_string(), base.unwrap_or(self_ref));
+        let repo = Arc::new(RepoNode { names, outer: None });
+        self.repos[instance as usize] = Some(repo.clone());
+        repo
     }
 
     /// `getCompiledRuleId`: a rule's id, compiling it the first time.
     fn compile(&mut self, r: RuleRef, repo: &Repo, depth: u32) -> RuleId {
-        if let Some(&id) = self.memo.get(&r) {
-            return id;
+        let known = self.memo[r.instance as usize][r.raw as usize];
+        if known != 0 {
+            return known;
         }
         let id = self.rules.len() as RuleId;
         self.rules.push(None);
-        self.memo.insert(r, id);
+        self.memo[r.instance as usize][r.raw as usize] = id;
         if depth > 512 {
             return id;
         }
         let raw_grammar = self.instances[r.instance as usize].0.clone();
-        let raw = raw_grammar.rule(r.raw).clone();
+        let raw = raw_grammar.rule(r.raw);
         let truthy = |s: &Option<String>| s.as_deref().is_some_and(|s| !s.is_empty());
-        let caps = |b: &mut Self, c: &Option<Captures>| b.captures(c, r.instance, repo, depth);
+        let caps = |b: &mut Self, c: Option<&Captures>| b.captures(c, r.instance, repo, depth);
         let rule = if truthy(&raw.match_) {
-            let captures = caps(self, &raw.captures);
+            let captures = caps(self, raw.captures.as_ref());
             Rule::new(
                 raw.name.clone(),
                 None,
@@ -379,17 +409,20 @@ impl Builder<'_> {
         } else if raw.begin.is_none() {
             let repo = match &raw.repository {
                 Some(own) => {
-                    let mut map: HashMap<String, RuleRef> = (**repo).clone();
-                    for (k, v) in own {
-                        map.insert(
-                            k.clone(),
-                            RuleRef {
+                    let names = own
+                        .iter()
+                        .map(|(k, v)| {
+                            let to = RuleRef {
                                 instance: r.instance,
                                 raw: *v,
-                            },
-                        );
-                    }
-                    Arc::new(map)
+                            };
+                            (k.clone(), to)
+                        })
+                        .collect();
+                    Arc::new(RepoNode {
+                        names,
+                        outer: Some(repo.clone()),
+                    })
                 }
                 None => repo.clone(),
             };
@@ -408,10 +441,10 @@ impl Builder<'_> {
                 },
             )
         } else if truthy(&raw.while_) {
-            let begin_c = raw.begin_captures.clone().or_else(|| raw.captures.clone());
-            let while_c = raw.while_captures.clone().or_else(|| raw.captures.clone());
-            let begin_captures = caps(self, &begin_c);
-            let while_captures = caps(self, &while_c);
+            let begin_c = raw.begin_captures.as_ref().or(raw.captures.as_ref());
+            let while_c = raw.while_captures.as_ref().or(raw.captures.as_ref());
+            let begin_captures = caps(self, begin_c);
+            let while_captures = caps(self, while_c);
             let items: Vec<Item> = raw
                 .patterns
                 .iter()
@@ -432,10 +465,10 @@ impl Builder<'_> {
                 },
             )
         } else {
-            let begin_c = raw.begin_captures.clone().or_else(|| raw.captures.clone());
-            let end_c = raw.end_captures.clone().or_else(|| raw.captures.clone());
-            let begin_captures = caps(self, &begin_c);
-            let end_captures = caps(self, &end_c);
+            let begin_c = raw.begin_captures.as_ref().or(raw.captures.as_ref());
+            let end_c = raw.end_captures.as_ref().or(raw.captures.as_ref());
+            let begin_captures = caps(self, begin_c);
+            let end_captures = caps(self, end_c);
             let items: Vec<Item> = raw
                 .patterns
                 .iter()
@@ -465,7 +498,7 @@ impl Builder<'_> {
     /// the length.
     fn captures(
         &mut self,
-        captures: &Option<Captures>,
+        captures: Option<&Captures>,
         instance: u32,
         repo: &Repo,
         depth: u32,
@@ -488,7 +521,8 @@ impl Builder<'_> {
                 instance,
                 raw: *raw_id,
             };
-            let raw = self.instances[instance as usize].0.rule(*raw_id).clone();
+            let raw_grammar = self.instances[instance as usize].0.clone();
+            let raw = raw_grammar.rule(*raw_id);
             let retokenize = raw
                 .patterns
                 .is_some()
@@ -520,8 +554,8 @@ impl Builder<'_> {
         for item in items {
             let rule = match item {
                 Item::Rule(raw) => {
-                    let rr = self.instances[instance as usize].0.rule(*raw).clone();
-                    match rr.include.as_deref() {
+                    let raw_grammar = self.instances[instance as usize].0.clone();
+                    match raw_grammar.rule(*raw).include.as_deref() {
                         Some(inc) if !inc.is_empty() => self.include(inc, repo, depth),
                         _ => Some(self.compile(
                             RuleRef {
@@ -552,12 +586,12 @@ impl Builder<'_> {
     /// An include: `$self`, `$base`, `#name`, `scope` or `scope#name`.
     fn include(&mut self, inc: &str, repo: &Repo, depth: u32) -> Option<RuleId> {
         if inc == "$self" || inc == "$base" {
-            let r = *repo.get(inc)?;
+            let r = lookup(repo, inc)?;
             return Some(self.compile(r, repo, depth + 1));
         }
         match inc.find('#') {
             Some(0) => {
-                let r = *repo.get(&inc[1..])?;
+                let r = lookup(repo, &inc[1..])?;
                 Some(self.compile(r, repo, depth + 1))
             }
             found => {
@@ -565,12 +599,12 @@ impl Builder<'_> {
                     Some(i) => (&inc[..i], Some(&inc[i + 1..])),
                     None => (inc, None),
                 };
-                let base = repo.get("$base").copied();
+                let base = lookup(repo, "$base");
                 let instance = self.external_instance(scope, base)?;
                 let ext_repo = self.repo_of(instance);
                 let r = match name {
-                    Some(n) => *ext_repo.get(n)?,
-                    None => *ext_repo.get("$self")?,
+                    Some(n) => lookup(&ext_repo, n)?,
+                    None => lookup(&ext_repo, "$self")?,
                 };
                 Some(self.compile(r, &ext_repo, depth + 1))
             }
@@ -581,4 +615,37 @@ impl Builder<'_> {
 enum Item {
     Rule(RawId),
     Include(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A rule's own repository comes first, and the one it's in still
+    /// answers for names it doesn't have; as in vscode-textmate, only a
+    /// rule without `begin` has one (a begin/end rule's is ignored).
+    #[test]
+    fn nested_repositories() {
+        let mut registry = Registry::default();
+        registry.add(
+            RawGrammar::from_json(
+                r##"{"scopeName": "source.x", "patterns": [{"include": "#a"}, {"include": "#b"}],
+                    "repository": {
+                        "x": {"match": "outer"},
+                        "y": {"match": "why"},
+                        "a": {"patterns": [{"include": "#x"}, {"include": "#y"}],
+                              "repository": {"x": {"match": "inner"}}},
+                        "b": {"begin": "<", "end": ">", "patterns": [{"include": "#x"}],
+                              "repository": {"x": {"match": "ignored"}}}}}"##,
+            )
+            .unwrap(),
+        );
+        let g = registry.grammar("source.x").unwrap();
+        let sources = |id| -> Vec<(String, RuleId)> { g.scanner_sources(id, None, true, true) };
+        let top = sources(g.root);
+        let names: Vec<&str> = top.iter().map(|(s, _)| s.as_str()).collect();
+        assert_eq!(names, ["inner", "why", "<"]);
+        let inside: Vec<String> = sources(top[2].1).into_iter().map(|(s, _)| s).collect();
+        assert_eq!(inside, [">", "outer"]);
+    }
 }

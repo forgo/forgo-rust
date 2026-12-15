@@ -112,8 +112,9 @@ impl Rule {
 
 /// `\$(\d+)|\${(\d+):\/(downcase|upcase)}`.
 fn has_captures(s: &str) -> bool {
-    let b = s.as_bytes();
-    (0..b.len()).any(|i| capture_ref(s, i).is_some())
+    s.bytes()
+        .enumerate()
+        .any(|(i, b)| b == b'$' && capture_ref(s, i).is_some())
 }
 
 /// A capture reference at byte `i`: (its length, group, command).
@@ -183,6 +184,31 @@ pub(crate) struct Source {
 
 impl Source {
     pub(crate) fn new(pattern: &str) -> Source {
+        // Most patterns have no `\z` and are kept as they are: found by
+        // a pass over the bytes (what follows a `\` is skipped; a byte of
+        // a character after it is never `\`, `z`, `A` or `G`).
+        let b = pattern.as_bytes();
+        let (mut has_anchor, mut has_z) = (false, false);
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'\\' && i + 1 < b.len() {
+                match b[i + 1] {
+                    b'z' => has_z = true,
+                    b'A' | b'G' => has_anchor = true,
+                    _ => {}
+                }
+                i += 2;
+            } else {
+                i += 1;
+            }
+        }
+        if !has_z {
+            return Source {
+                has_back_references: has_back_references(pattern),
+                source: pattern.to_string(),
+                has_anchor,
+            };
+        }
         let mut source = String::with_capacity(pattern.len());
         let mut has_anchor = false;
         let mut chars = pattern.chars().peekable();
@@ -549,6 +575,12 @@ mod tests {
         assert_eq!(s.anchored(false, true), "\\G\\\u{FFFF}x\\\\G");
         assert_eq!(s.anchored(true, false), "\\\u{FFFF}\\Ax\\\\G");
         assert!(Source::new(r"(\1)").has_back_references);
+        // Escapes of characters of several bytes, and a `\` at the end.
+        let s = Source::new("\\é\\G");
+        assert!(s.has_anchor && s.source == "\\é\\G");
+        assert_eq!(Source::new("x\\").source, "x\\");
+        assert!(!Source::new("\\é").has_anchor);
+        assert_eq!(Source::new("\\é\\z").source, "\\é$(?!\\n)(?<!\\n)");
     }
 
     #[test]
