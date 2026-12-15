@@ -966,14 +966,84 @@ fn anchor_of(node: &Node) -> Anchor {
     }
 }
 
-/// The bytes a match can start with, when it can't be empty.
+/// The bytes a match can start with, where they're limited: by what it
+/// matches first (when it can't match empty), and by the look-aheads it
+/// starts with (`(?=[a-z])...`, which hold even for an empty match).
 fn first_bytes(node: &Node) -> Option<Box<[bool; 256]>> {
     let mut set = Box::new([false; 256]);
-    if first(node, &mut set) {
-        // It can match empty: any position.
-        return None;
+    let consumed = !first(node, &mut set);
+    match (consumed, ahead_bytes(node)) {
+        (true, Some(ahead)) => {
+            for (s, a) in set.iter_mut().zip(ahead.iter()) {
+                *s &= *a;
+            }
+            Some(set)
+        }
+        (true, None) => Some(set),
+        (false, Some(ahead)) => Some(ahead),
+        (false, None) => None,
     }
-    Some(set)
+}
+
+/// What `node` matches first, if it can't match empty.
+fn consuming_first(node: &Node) -> Option<Box<[bool; 256]>> {
+    let mut set = Box::new([false; 256]);
+    (!first(node, &mut set)).then_some(set)
+}
+
+/// The bytes the positive look-aheads a match starts with need where it
+/// starts (only zero-width items before them), if there are any.
+fn ahead_bytes(node: &Node) -> Option<Box<[bool; 256]>> {
+    let both = |a: Option<Box<[bool; 256]>>, b: Option<Box<[bool; 256]>>| match (a, b) {
+        (Some(mut a), Some(b)) => {
+            for (x, y) in a.iter_mut().zip(b.iter()) {
+                *x &= *y;
+            }
+            Some(a)
+        }
+        (a, b) => a.or(b),
+    };
+    match node {
+        Node::Look {
+            node,
+            behind: false,
+            negative: false,
+        } => consuming_first(node),
+        Node::Group(_, n) | Node::Atomic(n) => ahead_bytes(n),
+        Node::Concat(v) => {
+            let mut acc = None;
+            for n in v {
+                match n {
+                    Node::Look {
+                        behind: false,
+                        negative: false,
+                        ..
+                    } => acc = both(acc, ahead_bytes(n)),
+                    Node::Look { .. } | Node::Assert(_) | Node::Keep | Node::Empty => {}
+                    // Starting where the match starts, then perhaps
+                    // consuming: what it needs, and no further.
+                    Node::Group(..) | Node::Atomic(_) => {
+                        acc = both(acc, ahead_bytes(n));
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+            acc
+        }
+        // Each branch must need something; the match needs one of them.
+        Node::Alt(v) => {
+            let mut out = Box::new([false; 256]);
+            for n in v {
+                let b = ahead_bytes(n)?;
+                for (o, x) in out.iter_mut().zip(b.iter()) {
+                    *o |= *x;
+                }
+            }
+            Some(out)
+        }
+        _ => None,
+    }
 }
 
 /// Adds the bytes `node` can start with; returns whether it can match

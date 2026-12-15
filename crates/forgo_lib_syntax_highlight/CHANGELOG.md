@@ -75,6 +75,10 @@ The first release (not yet published).
   begin/end/while, captures, back references), on the regex engine. It
   gives every token and scope VS Code gives in all 109 of VS Code's
   colorize tests, and with VS Code's default themes every colour.
+- Patterns that start with look-aheads are only tried where those can
+  match (the first byte a look-ahead needs), even when the pattern
+  itself matches nothing: CSS, whose selectors begin that way,
+  highlights about 50% faster.
 - A built-in grammar is read when first wanted, not all 83 at the first
   lookup: a program's first highlight in Rust or JSON (fast lexers) takes
   about a millisecond instead of 17, and in a TextMate language as long

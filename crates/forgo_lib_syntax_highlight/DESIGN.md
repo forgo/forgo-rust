@@ -248,6 +248,16 @@ positions lapse at the next line (tagged with the line they were pushed
 on) instead of a stack rebuilt for each line. Speed is about the same;
 the oracle and golden tests find no difference.
 
+### H10b: look-aheads as prefilters
+
+CSS was the slowest language (0.6 MB/s): its selector rules begin with a
+look-behind and a look-ahead and match nothing themselves, so no first
+byte limited where they were tried, and each try paid for the
+look-behind's alternatives. The bytes a leading positive look-ahead needs
+now limit where a pattern starts too (intersected with what it matches
+first, or alone for a pattern that matches nothing): bootstrap.css goes
+from 0.63 to 1.0 MB/s, TypeScript and Python gain 7–11%.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the
