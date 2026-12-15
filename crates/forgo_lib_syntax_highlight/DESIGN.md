@@ -234,6 +234,20 @@ searched along the line on its own (as vscode-oniguruma does). Bounding
 each pattern's search by the best match found so far, and a DFA ahead
 of the costliest patterns, are next.
 
+### H10a: first highlights and allocations
+
+The bench crate (H9) showed two costs beyond speed. A program's first
+highlight read all 83 grammars' JSON (17 ms, even for a fast lexer), and
+the TextMate path allocated about 3.5 times per byte of JavaScript. Now
+the registry keeps the built-in grammars' JSON and reads each when first
+wanted (Rust's first highlight: 1 ms), and allocations are down by about
+three quarters (sampling showed where): captures of up to eight groups
+kept in place, scope nodes shared through a small cache, rule names
+borrowed, injection selectors matched once per stack, and frames whose
+positions lapse at the next line (tagged with the line they were pushed
+on) instead of a stack rebuilt for each line. Speed is about the same;
+the oracle and golden tests find no difference.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

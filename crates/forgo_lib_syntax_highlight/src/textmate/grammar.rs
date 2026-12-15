@@ -6,20 +6,49 @@ use super::matcher::{self, Matcher};
 use super::raw::{Captures, RawGrammar, RawId, parse_int};
 use super::rule::{Kind, Rule, RuleId, Scanner, Scanners, Source};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// The grammars a grammar can include, by scope name, and the grammars
 /// injected into each scope (`injectTo`).
 #[derive(Default, Clone)]
 pub(crate) struct Registry {
-    grammars: HashMap<String, Arc<RawGrammar>>,
+    grammars: HashMap<String, Entry>,
     injections: HashMap<String, Vec<String>>,
+}
+
+/// A grammar, or the JSON of a built-in one, read when first wanted: a
+/// program that highlights one language doesn't read the others.
+#[derive(Clone)]
+struct Entry {
+    json: &'static str,
+    read: OnceLock<Option<Arc<RawGrammar>>>,
 }
 
 impl Registry {
     pub(crate) fn add(&mut self, grammar: RawGrammar) {
-        self.grammars
-            .insert(grammar.scope_name.clone(), Arc::new(grammar));
+        self.grammars.insert(
+            grammar.scope_name.clone(),
+            Entry {
+                json: "",
+                read: OnceLock::from(Some(Arc::new(grammar))),
+            },
+        );
+    }
+
+    /// A grammar of `scope` written as `json`, read when first wanted.
+    pub(crate) fn add_json_lazily(&mut self, scope: &str, json: &'static str) {
+        self.grammars.insert(
+            scope.to_string(),
+            Entry {
+                json,
+                read: OnceLock::new(),
+            },
+        );
+    }
+
+    /// Whether there's a grammar of `scope` (without reading it).
+    pub(crate) fn contains(&self, scope: &str) -> bool {
+        self.grammars.contains_key(scope)
     }
 
     /// `injector` (a grammar's scope) is injected into grammars of `target`.
@@ -31,12 +60,15 @@ impl Registry {
     }
 
     pub(crate) fn raw(&self, scope: &str) -> Option<&Arc<RawGrammar>> {
-        self.grammars.get(scope)
+        let e = self.grammars.get(scope)?;
+        e.read
+            .get_or_init(|| RawGrammar::from_json(e.json).ok().map(Arc::new))
+            .as_ref()
     }
 
     /// The grammar for `scope`, its rules compiled.
     pub(crate) fn grammar(&self, scope: &str) -> Option<Grammar> {
-        let raw = self.grammars.get(scope)?.clone();
+        let raw = self.raw(scope)?.clone();
         Some(Grammar::new(raw, self))
     }
 }

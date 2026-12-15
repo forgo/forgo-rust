@@ -41,6 +41,15 @@ impl Drop for Frame {
     }
 }
 
+/// The same list (the same node, or both empty).
+fn same_list(a: &Scopes, b: &Scopes) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 /// `pushAttributed`: the scopes of `path` (space separated) pushed on.
 pub(crate) fn push_scopes(list: &Scopes, path: Option<&str>) -> Scopes {
     let Some(path) = path else {
@@ -48,14 +57,62 @@ pub(crate) fn push_scopes(list: &Scopes, path: Option<&str>) -> Scopes {
     };
     let mut out = list.clone();
     for name in path.split(' ') {
-        let depth = out.as_ref().map_or(1, |n| n.depth + 1);
-        out = Some(Arc::new(ScopeNode {
-            parent: out,
-            scope: Scope::new(name),
-            depth,
-        }));
+        out = Some(push_scope(out, Scope::new(name)));
     }
     out
+}
+
+/// `scope` on `parent`: the same node each time while it's remembered, as
+/// the same scopes come token after token. A remembered node holds its
+/// parent, so no other node takes the parent's place in the key.
+fn push_scope(parent: Scopes, scope: Scope) -> Arc<ScopeNode> {
+    use std::cell::RefCell;
+    type Nodes = HashMap<(usize, Scope), Arc<ScopeNode>, std::hash::BuildHasherDefault<MixHasher>>;
+    thread_local! {
+        static NODES: RefCell<Nodes> = RefCell::new(Nodes::default());
+    }
+    let key = (
+        parent.as_ref().map_or(0, |p| Arc::as_ptr(p) as usize),
+        scope,
+    );
+    NODES.with(|nodes| {
+        let mut nodes = nodes.borrow_mut();
+        if let Some(node) = nodes.get(&key) {
+            return node.clone();
+        }
+        if nodes.len() >= 8192 {
+            nodes.clear();
+        }
+        let depth = parent.as_ref().map_or(1, |p| p.depth + 1);
+        let node = Arc::new(ScopeNode {
+            parent,
+            scope,
+            depth,
+        });
+        nodes.insert(key, node.clone());
+        node
+    })
+}
+
+/// A quick hash for keys of pointers and interned names.
+#[derive(Default)]
+struct MixHasher(u64);
+
+impl std::hash::Hasher for MixHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write_u64(n as u64);
+    }
 }
 
 /// The scopes from the outermost.
@@ -96,13 +153,45 @@ pub(crate) fn scopes_equal(a: &Scopes, b: &Scopes) -> bool {
 pub(crate) struct Frame {
     pub(crate) parent: Option<Stack>,
     pub(crate) rule: RuleId,
-    pub(crate) enter_pos: i64,
-    pub(crate) anchor_pos: i64,
+    /// Where the frame was entered and its anchor: on the line it was
+    /// pushed on (`line`), and -1 on later ones. vscode-textmate resets
+    /// them at each line (`reset()`); here they lapse, which costs nothing.
+    enter_pos: i64,
+    anchor_pos: i64,
+    line: u64,
     pub(crate) begin_captured_eol: bool,
     pub(crate) end_rule: Option<Arc<str>>,
     pub(crate) name_scopes: Scopes,
     pub(crate) content_scopes: Scopes,
     pub(crate) depth: u32,
+}
+
+impl Frame {
+    /// Where the frame was entered, on line `line` (-1: not on it).
+    fn enter(&self, line: u64) -> i64 {
+        if self.line == line {
+            self.enter_pos
+        } else {
+            -1
+        }
+    }
+
+    /// The frame's anchor, on line `line` (-1: not on it).
+    fn anchor(&self, line: u64) -> i64 {
+        if self.line == line {
+            self.anchor_pos
+        } else {
+            -1
+        }
+    }
+}
+
+/// A new number for each line tokenized, by any tokenizer: what makes a
+/// frame's positions lapse.
+fn next_line() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 pub(crate) type Stack = Arc<Frame>;
@@ -111,6 +200,7 @@ pub(crate) type Stack = Arc<Frame>;
 fn push(
     parent: &Stack,
     rule: RuleId,
+    line: u64,
     enter_pos: i64,
     anchor_pos: i64,
     begin_captured_eol: bool,
@@ -123,6 +213,7 @@ fn push(
         rule,
         enter_pos,
         anchor_pos,
+        line,
         begin_captured_eol,
         end_rule,
         name_scopes,
@@ -137,6 +228,7 @@ fn with_content(s: &Stack, content: Scopes) -> Stack {
         rule: s.rule,
         enter_pos: s.enter_pos,
         anchor_pos: s.anchor_pos,
+        line: s.line,
         begin_captured_eol: s.begin_captured_eol,
         end_rule: s.end_rule.clone(),
         name_scopes: s.name_scopes.clone(),
@@ -154,6 +246,7 @@ fn with_end_rule(s: &Stack, end: &str) -> Stack {
         rule: s.rule,
         enter_pos: s.enter_pos,
         anchor_pos: s.anchor_pos,
+        line: s.line,
         begin_captured_eol: s.begin_captured_eol,
         end_rule: Some(end.into()),
         name_scopes: s.name_scopes.clone(),
@@ -167,10 +260,10 @@ fn pop(s: &Stack) -> Stack {
 }
 
 /// `hasSameRuleAs`.
-fn same_rule(a: &Stack, b: &Stack) -> bool {
+fn same_rule(a: &Stack, b: &Stack, line: u64) -> bool {
     let mut el = Some(a);
     while let Some(e) = el {
-        if e.enter_pos != b.enter_pos {
+        if e.enter(line) != b.enter(line) {
             return false;
         }
         if e.rule == b.rule {
@@ -179,37 +272,6 @@ fn same_rule(a: &Stack, b: &Stack) -> bool {
         el = e.parent.as_ref();
     }
     false
-}
-
-/// The stack with every frame's positions reset (`reset()`: a new line).
-pub(crate) fn reset(s: &Stack) -> Stack {
-    // The frames, the innermost first; those outside the outermost one
-    // with a position set are kept as they are, the others made again.
-    let mut frames = Vec::new();
-    let mut el = Some(s);
-    while let Some(e) = el {
-        frames.push(e);
-        el = e.parent.as_ref();
-    }
-    let mut i = frames.len();
-    while i > 0 && frames[i - 1].enter_pos == -1 && frames[i - 1].anchor_pos == -1 {
-        i -= 1;
-    }
-    let mut out = frames.get(i).map(|f| Arc::clone(f));
-    for f in frames[..i].iter().rev() {
-        out = Some(Arc::new(Frame {
-            parent: out,
-            rule: f.rule,
-            enter_pos: -1,
-            anchor_pos: -1,
-            begin_captured_eol: f.begin_captured_eol,
-            end_rule: f.end_rule.clone(),
-            name_scopes: f.name_scopes.clone(),
-            content_scopes: f.content_scopes.clone(),
-            depth: f.depth,
-        }));
-    }
-    out.unwrap_or_else(|| s.clone())
 }
 
 /// Whether two stacks are equal as vscode-textmate's `equals` has it.
@@ -300,6 +362,11 @@ pub(crate) struct Tokenizer<'g> {
     /// memo knows it.
     epoch: u64,
     next_epoch: u64,
+    /// The line being tokenized (see [`next_line`]).
+    line: u64,
+    /// The scopes of the stack last scanned with injections, and which
+    /// injections' selectors match them.
+    injected: Option<(Scopes, Vec<bool>)>,
 }
 
 impl<'g> Tokenizer<'g> {
@@ -311,6 +378,8 @@ impl<'g> Tokenizer<'g> {
             memo: ScanMemo::default(),
             epoch: 0,
             next_epoch: 1,
+            line: 0,
+            injected: None,
         }
     }
 
@@ -324,6 +393,7 @@ impl<'g> Tokenizer<'g> {
             rule: root,
             enter_pos: -1,
             anchor_pos: -1,
+            line: 0,
             begin_captured_eol: false,
             end_rule: None,
             name_scopes: scopes.clone(),
@@ -343,8 +413,9 @@ impl<'g> Tokenizer<'g> {
     ) -> (Vec<Token>, Stack) {
         let (first, stack) = match prev {
             None => (true, self.initial()),
-            Some(s) => (false, reset(s)),
+            Some(s) => (false, s.clone()),
         };
+        self.line = next_line();
         let mut text = String::with_capacity(line.len() + 1);
         text.push_str(line);
         text.push('\n');
@@ -402,8 +473,8 @@ impl<'g> Tokenizer<'g> {
                 out.produce(&stack.content_scopes, end0);
                 let popped = stack.clone();
                 stack = pop(&stack);
-                anchor = popped.anchor_pos;
-                if !advanced && popped.enter_pos == line_pos as i64 {
+                anchor = popped.anchor(self.line);
+                if !advanced && popped.enter(self.line) == line_pos as i64 {
                     // Pushed and popped without advancing: stop.
                     stack = popped;
                     out.produce(&stack.content_scopes, line_length);
@@ -418,6 +489,7 @@ impl<'g> Tokenizer<'g> {
                 stack = push(
                     &stack,
                     matched,
+                    self.line,
                     line_pos as i64,
                     anchor,
                     end0 == line_length,
@@ -449,7 +521,7 @@ impl<'g> Tokenizer<'g> {
                             let resolved = end.resolve_back_references(line, &caps);
                             stack = with_end_rule(&stack, &resolved);
                         }
-                        if !advanced && same_rule(&before, &stack) {
+                        if !advanced && same_rule(&before, &stack, self.line) {
                             stack = pop(&stack);
                             out.produce(&stack.content_scopes, line_length);
                             return stack;
@@ -478,7 +550,7 @@ impl<'g> Tokenizer<'g> {
                             let resolved = while_.resolve_back_references(line, &caps);
                             stack = with_end_rule(&stack, &resolved);
                         }
-                        if !advanced && same_rule(&before, &stack) {
+                        if !advanced && same_rule(&before, &stack, self.line) {
                             stack = pop(&stack);
                             out.produce(&stack.content_scopes, line_length);
                             return stack;
@@ -631,12 +703,25 @@ impl<'g> Tokenizer<'g> {
         stack: &Stack,
         allow_g: bool,
     ) -> Option<(bool, (RuleId, Captures))> {
-        let names = scope_names(&stack.content_scopes);
-        let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-        let mut best: Option<(usize, i8, (RuleId, Captures))> = None;
         let g = self.g;
-        for inj in &g.injections {
-            if !inj.matcher.matches(&names) {
+        if g.injections.is_empty() {
+            return None;
+        }
+        // Which selectors match: the same for every scan of a stack.
+        let known = matches!(&self.injected, Some((s, _)) if same_list(s, &stack.content_scopes));
+        if !known {
+            let names = scope_names(&stack.content_scopes);
+            let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
+            let flags = g
+                .injections
+                .iter()
+                .map(|i| i.matcher.matches(&names))
+                .collect();
+            self.injected = Some((stack.content_scopes.clone(), flags));
+        }
+        let mut best: Option<(usize, i8, (RuleId, Captures))> = None;
+        for (i, inj) in g.injections.iter().enumerate() {
+            if !self.injected.as_ref().is_some_and(|(_, f)| f[i]) {
                 continue;
             }
             let Some(m) = self.search(
@@ -774,6 +859,7 @@ impl<'g> Tokenizer<'g> {
                 let clone = push(
                     stack,
                     retokenize,
+                    self.line,
                     start as i64,
                     -1,
                     false,
