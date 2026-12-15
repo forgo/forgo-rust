@@ -3,6 +3,7 @@
 //! they can't match, and back references to `begin` filled into `end`.
 
 use crate::regex::{Cache, Captures, Regex};
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 /// A rule's index in its grammar (from 1).
@@ -68,20 +69,20 @@ impl Rule {
 
     /// The rule's name, with `$1` and `${1:/downcase}` filled from the
     /// match.
-    pub(crate) fn name(&self, line: &str, captures: Option<&Captures>) -> Option<String> {
+    pub(crate) fn name(&self, line: &str, captures: Option<&Captures>) -> Option<Cow<'_, str>> {
         let name = self.name.as_deref()?;
         match captures {
-            Some(c) if self.name_has_captures => Some(replace_captures(name, line, c)),
-            _ => Some(name.to_string()),
+            Some(c) if self.name_has_captures => Some(Cow::Owned(replace_captures(name, line, c))),
+            _ => Some(Cow::Borrowed(name)),
         }
     }
 
-    pub(crate) fn content_name(&self, line: &str, captures: &Captures) -> Option<String> {
+    pub(crate) fn content_name(&self, line: &str, captures: &Captures) -> Option<Cow<'_, str>> {
         let name = self.content_name.as_deref()?;
         if self.content_has_captures {
-            Some(replace_captures(name, line, captures))
+            Some(Cow::Owned(replace_captures(name, line, captures)))
         } else {
-            Some(name.to_string())
+            Some(Cow::Borrowed(name))
         }
     }
 

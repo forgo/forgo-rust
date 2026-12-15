@@ -26,6 +26,8 @@ pub struct Highlighter<'l> {
     language: &'l Language,
     /// The TextMate grammar's tokenizer, made on first use.
     tokenizer: Option<Tokenizer<'l>>,
+    /// Scopes, kept between tokens so comparing them doesn't allocate.
+    scratch: Vec<Scope>,
 }
 
 impl<'l> Highlighter<'l> {
@@ -34,6 +36,7 @@ impl<'l> Highlighter<'l> {
         Highlighter {
             language,
             tokenizer: None,
+            scratch: Vec::new(),
         }
     }
 
@@ -142,7 +145,8 @@ impl<'l> Highlighter<'l> {
                 continue;
             }
             match before {
-                Some(b) if reopen_below(b, &t.scopes, &mut state.scopes, out) => {}
+                Some(b)
+                    if reopen_below(b, &t.scopes, &mut state.scopes, &mut self.scratch, out) => {}
                 _ => {
                     let scopes = scope_names(&t.scopes);
                     // The first is the grammar's own scope, open already.
@@ -192,12 +196,13 @@ fn reopen_below(
     before: &Scopes,
     now: &Scopes,
     open: &mut Vec<Scope>,
+    tail: &mut Vec<Scope>,
     out: &mut impl Render,
 ) -> bool {
     let depth = |n: Option<&Arc<ScopeNode>>| n.map_or(0, |n| n.depth);
     let (mut a, mut b) = (now.as_ref(), before.as_ref());
     // The scopes of `now` below where they meet, the innermost first.
-    let mut tail = Vec::new();
+    tail.clear();
     while depth(a) > depth(b) {
         let n = a.unwrap();
         tail.push(n.scope);
@@ -224,7 +229,7 @@ fn reopen_below(
     tail.reverse();
     let same = open[keep..]
         .iter()
-        .zip(&tail)
+        .zip(tail.iter())
         .take_while(|(x, y)| x == y)
         .count();
     for _ in keep + same..open.len() {

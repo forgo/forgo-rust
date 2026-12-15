@@ -145,20 +145,49 @@ impl fmt::Display for Error {
 /// A match: each group's start and end, in bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Captures {
-    slots: Vec<usize>,
+    slots: Slots,
 }
 
+/// Up to eight groups in place: a scanner finds and remembers a match for
+/// most of its patterns on every line, so they mustn't each allocate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Slots {
+    Inline(u8, [usize; INLINE]),
+    Shared(std::sync::Arc<[usize]>),
+}
+
+const INLINE: usize = 16;
+
 impl Captures {
+    fn new(slots: &[usize]) -> Captures {
+        let slots = if slots.len() <= INLINE {
+            let mut a = [vm::NONE; INLINE];
+            a[..slots.len()].copy_from_slice(slots);
+            Slots::Inline(slots.len() as u8, a)
+        } else {
+            Slots::Shared(slots.into())
+        };
+        Captures { slots }
+    }
+
+    fn slots(&self) -> &[usize] {
+        match &self.slots {
+            Slots::Inline(n, a) => &a[..*n as usize],
+            Slots::Shared(s) => s,
+        }
+    }
+
     /// Group `i`'s range (0: the whole match), if it matched.
     pub(crate) fn get(&self, i: usize) -> Option<(usize, usize)> {
-        let s = *self.slots.get(2 * i)?;
-        let e = *self.slots.get(2 * i + 1)?;
+        let slots = self.slots();
+        let s = *slots.get(2 * i)?;
+        let e = *slots.get(2 * i + 1)?;
         (s != vm::NONE && e != vm::NONE).then_some((s, e))
     }
 
     /// How many groups, the whole match included.
     pub(crate) fn len(&self) -> usize {
-        self.slots.len() / 2
+        self.slots().len() / 2
     }
 }
 
@@ -298,9 +327,7 @@ impl Regex {
                     .boundary
                     .is_none_or(|ascii| vm::boundary_at(bytes, pos, ascii));
             if try_here && run.run(self.prog.start, pos, cache)? {
-                return Ok(Some(Captures {
-                    slots: cache.slots.clone(),
-                }));
+                return Ok(Some(Captures::new(&cache.slots)));
             }
             if matches!(self.prog.anchor, Anchor::SearchStart | Anchor::TextStart) || pos >= last {
                 return Ok(None);

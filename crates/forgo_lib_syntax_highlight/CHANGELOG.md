@@ -75,6 +75,15 @@ The first release (not yet published).
   begin/end/while, captures, back references), on the regex engine. It
   gives every token and scope VS Code gives in all 109 of VS Code's
   colorize tests, and with VS Code's default themes every colour.
+- A built-in grammar is read when first wanted, not all 83 at the first
+  lookup: a program's first highlight in Rust or JSON (fast lexers) takes
+  about a millisecond instead of 17, and in a TextMate language as long
+  as its own grammars take.
+- About a quarter of the allocations: matches of up to eight groups are
+  kept in place, scope lists share their nodes as tokens repeat them,
+  rule names are borrowed, injections' selectors are matched once per
+  stack, and a frame's positions lapse at the next line instead of the
+  stack being made again (vscode-textmate's `reset()`).
 - The TextMate backend is about twice as fast: searches skip where a
   pattern can't match (the bytes it needs, `^`, a leading `\b`), greedy
   one-character repeats run at once (and give nothing back where that

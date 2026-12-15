@@ -231,16 +231,13 @@ fn glob(pattern: &str, name: &str) -> bool {
     go(&p, &n)
 }
 
-/// The built-in grammars, read once.
+/// The built-in grammars, each read when first wanted.
 fn builtin_registry() -> &'static Arc<Registry> {
     static REGISTRY: OnceLock<Arc<Registry>> = OnceLock::new();
     REGISTRY.get_or_init(|| {
         let mut r = Registry::default();
         for g in textmate::builtin_grammars() {
-            // The built-in grammars are VS Code's, checked when generated.
-            if let Ok(raw) = RawGrammar::from_json(g.json) {
-                r.add(raw);
-            }
+            r.add_json_lazily(g.scope, g.json);
             for target in g.inject_to {
                 r.inject(target, g.scope);
             }
@@ -358,7 +355,7 @@ impl Grammars {
 
     /// Whether a grammar with this scope name has been added.
     pub fn contains(&self, scope: &str) -> bool {
-        self.registry.raw(scope).is_some()
+        self.registry.contains(scope)
     }
 
     /// The grammars the grammar of `scope` includes, and those include, that
