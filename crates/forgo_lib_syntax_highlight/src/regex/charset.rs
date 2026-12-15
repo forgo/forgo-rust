@@ -85,8 +85,38 @@ impl CharSet {
     }
 
     pub(crate) fn union(&mut self, other: &CharSet) {
-        self.ranges.extend_from_slice(&other.ranges);
-        self.normalize();
+        if other.dirty {
+            self.ranges.extend_from_slice(&other.ranges);
+            self.normalize();
+            return;
+        }
+        self.settle();
+        if self.ranges.is_empty() {
+            self.clone_from(other);
+            return;
+        }
+        // Both sorted: merged in one pass (a Unicode class has hundreds of
+        // ranges, and classes are joined item by item).
+        let a = std::mem::take(&mut self.ranges);
+        let b = &other.ranges;
+        let mut out: Vec<(u32, u32)> = Vec::with_capacity(a.len() + b.len());
+        let (mut i, mut j) = (0, 0);
+        while i < a.len() || j < b.len() {
+            let next = if j == b.len() || (i < a.len() && a[i] <= b[j]) {
+                i += 1;
+                a[i - 1]
+            } else {
+                j += 1;
+                b[j - 1]
+            };
+            match out.last_mut() {
+                Some(last) if next.0 <= last.1.saturating_add(1) => last.1 = last.1.max(next.1),
+                _ => out.push(next),
+            }
+        }
+        self.ranges = out;
+        self.ascii[0] |= other.ascii[0];
+        self.ascii[1] |= other.ascii[1];
     }
 
     pub(crate) fn negate(&mut self) {
@@ -164,13 +194,22 @@ impl CharSet {
         }
         groups.sort_unstable();
         groups.dedup();
+        // Only what the set lacks is added (a wide range holds most of its
+        // groups already).
+        let mut extra = Vec::new();
         for g in groups {
             let (folded, start, len) = unicode::FOLD_GROUPS[g as usize];
-            self.ranges.push((folded, folded));
             let members = &unicode::FOLD_MEMBERS[start as usize..start as usize + len as usize];
-            self.ranges.extend(members.iter().map(|&m| (m, m)));
+            for c in std::iter::once(folded).chain(members.iter().copied()) {
+                if !self.contains(c) {
+                    extra.push((c, c));
+                }
+            }
         }
-        self.normalize();
+        if !extra.is_empty() {
+            self.ranges.extend(extra);
+            self.normalize();
+        }
     }
 
     #[inline]
@@ -369,5 +408,79 @@ mod tests {
         let mut s = CharSet::from_ranges([('k' as u32, 'k' as u32)]);
         s.add_case_variants();
         assert!(s.contains('K' as u32) && s.contains(0x212A));
+    }
+
+    /// Sets of a few ranges, some wide and some single characters, around
+    /// ASCII and the cased scripts.
+    fn random_sets(n: usize) -> Vec<CharSet> {
+        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = move |m: u32| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            (x % u64::from(m)) as u32
+        };
+        (0..n)
+            .map(|_| {
+                let mut s = CharSet::new();
+                for _ in 0..next(6) {
+                    let a = match next(4) {
+                        0 => next(128),
+                        1 => next(0x600),
+                        2 => next(0x11000),
+                        _ => next(0x110000),
+                    };
+                    let b = (a + [0, 1, 30, 5000][next(4) as usize]).min(0x10FFFF);
+                    s.add(a, b);
+                }
+                if next(3) == 0 {
+                    s.union(&CharSet::property(unicode::WORD));
+                }
+                s.settle();
+                s
+            })
+            .collect()
+    }
+
+    #[test]
+    fn union_merges_as_sorting_would() {
+        let sets = random_sets(300);
+        for a in &sets {
+            for b in sets.iter().step_by(7) {
+                let mut merged = a.clone();
+                merged.union(b);
+                let mut sorted = a.clone();
+                sorted.ranges.extend_from_slice(&b.ranges);
+                sorted.normalize();
+                assert_eq!(merged, sorted);
+            }
+        }
+    }
+
+    #[test]
+    fn case_variants_as_adding_every_one() {
+        for set in random_sets(300) {
+            let mut skipping = set.clone();
+            skipping.add_case_variants();
+            // Every member of every group the set touches, added.
+            let mut every = set.clone();
+            let index = fold_index();
+            let mut groups: Vec<u32> = index
+                .iter()
+                .filter(|&&(c, _)| set.contains(c))
+                .map(|&(_, g)| g)
+                .collect();
+            groups.sort_unstable();
+            groups.dedup();
+            for g in groups {
+                let (folded, start, len) = unicode::FOLD_GROUPS[g as usize];
+                every.add_char(folded);
+                for &m in &unicode::FOLD_MEMBERS[start as usize..start as usize + len as usize] {
+                    every.add_char(m);
+                }
+            }
+            every.settle();
+            assert_eq!(skipping, every);
+        }
     }
 }

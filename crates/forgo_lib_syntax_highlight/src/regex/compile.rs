@@ -82,6 +82,7 @@ pub(crate) enum Inst {
     CloseRec(u32),
 }
 
+#[derive(Debug)]
 pub(crate) struct Prog {
     pub(crate) insts: Vec<Inst>,
     pub(crate) sets: Vec<CharSet>,
@@ -108,11 +109,13 @@ pub(crate) struct Prog {
 
 /// The alternatives of an [`Inst::Literals`], and for each byte the ones
 /// that can start with it, in order.
+#[derive(Debug)]
 pub(crate) struct Literals {
     pub(crate) alts: Vec<Literal>,
     pub(crate) by_byte: Vec<Vec<u32>>,
 }
 
+#[derive(Debug)]
 pub(crate) enum Literal {
     Bytes(Box<[u8]>),
     Fold(Box<[char]>),
@@ -359,8 +362,58 @@ impl Compiler<'_> {
 
     /// What follows each node of a sequence: the first bytes of the nodes
     /// after it, and of what follows the sequence where those can all
-    /// match empty.
+    /// match empty. Only for the nodes that can use it (see
+    /// [`uses_follow`]); `None` for the rest.
     fn concat_follows(&self, v: &[Node]) -> Vec<Follow> {
+        #[cfg(test)]
+        if tests::EVERY_FOLLOW.get() {
+            return self.every_follow(v);
+        }
+        let mut out = vec![None; v.len()];
+        // Each node's first bytes, and whether it can match empty: found
+        // when a node before it needs them, once.
+        let mut firsts: Vec<Option<([bool; 256], bool)>> = vec![None; v.len()];
+        for i in 0..v.len() {
+            if !uses_follow(&v[i]) {
+                continue;
+            }
+            let mut set = Box::new([false; 256]);
+            let mut ends = true;
+            for j in i + 1..v.len() {
+                let (starts, empty) = firsts[j].get_or_insert_with(|| {
+                    let mut starts = [false; 256];
+                    let empty = first(&v[j], &mut starts);
+                    (starts, empty)
+                });
+                for (s, a) in set.iter_mut().zip(starts.iter()) {
+                    *s |= *a;
+                }
+                if !*empty {
+                    ends = false;
+                    break;
+                }
+            }
+            // Where everything after can match empty, what follows the
+            // sequence follows too (if that's known).
+            out[i] = if ends {
+                self.follow.as_ref().map(|a| {
+                    for (s, a) in set.iter_mut().zip(a.iter()) {
+                        *s |= *a;
+                    }
+                    set
+                })
+            } else {
+                Some(set)
+            };
+        }
+        out
+    }
+
+    /// [`concat_follows`](Self::concat_follows) for every node, as it was
+    /// before it skipped those that can't use it: the programs must be the
+    /// same.
+    #[cfg(test)]
+    fn every_follow(&self, v: &[Node]) -> Vec<Follow> {
         let mut out = vec![None; v.len()];
         let mut after = self.follow.clone();
         for i in (0..v.len()).rev() {
@@ -1046,6 +1099,25 @@ fn ahead_bytes(node: &Node) -> Option<Box<[bool; 256]>> {
     }
 }
 
+/// Whether compiling `node` can use what follows it: a greedy repeat of
+/// one character (an [`Inst::Run`]) decides from it whether to give back,
+/// and sequences, alternatives, groups and conditions pass it on.
+/// Repeats of anything else, and look-arounds, compile their bodies
+/// without it; called groups are compiled on their own. (Saying yes where
+/// it isn't used only costs time.)
+fn uses_follow(node: &Node) -> bool {
+    match node {
+        Node::Repeat { node, .. } => matches!(
+            **node,
+            Node::Set(_) | Node::Literal(_) | Node::AnyButNewline | Node::Any
+        ),
+        Node::Concat(v) | Node::Alt(v) => v.iter().any(uses_follow),
+        Node::Group(_, n) | Node::Atomic(n) => uses_follow(n),
+        Node::Cond { yes, no, .. } => uses_follow(yes) || uses_follow(no),
+        _ => false,
+    }
+}
+
 /// Adds the bytes `node` can start with; returns whether it can match
 /// empty (so what follows can start the match too). Conservative: when
 /// unsure, every byte.
@@ -1109,6 +1181,55 @@ fn first(node: &Node, out: &mut [bool; 256]) -> bool {
         Node::Backref { .. } | Node::Call(_) => {
             out.iter_mut().for_each(|b| *b = true);
             true
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::parse::{Flags, parse};
+    use super::compile;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Compile with what follows every node of a sequence worked out.
+        pub(super) static EVERY_FOLLOW: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Working out what follows only the nodes that can use it changes no
+    /// program: every pattern of the built-in grammars, either case.
+    #[test]
+    fn follows_only_where_used() {
+        let mut sources = std::collections::BTreeSet::new();
+        for g in crate::textmate::builtin_grammars() {
+            let raw = crate::textmate::RawGrammar::from_json(g.json).unwrap();
+            for r in &raw.rules {
+                for s in [&r.match_, &r.begin, &r.end, &r.while_]
+                    .into_iter()
+                    .flatten()
+                {
+                    sources.insert(s.clone());
+                }
+            }
+        }
+        let program = |source: &str, ignore_case: bool, every: bool| {
+            EVERY_FOLLOW.set(every);
+            let flags = Flags {
+                ignore_case,
+                ..Flags::default()
+            };
+            let p = parse(source, flags, true).map(|p| format!("{:?}", compile(&p)));
+            EVERY_FOLLOW.set(false);
+            p
+        };
+        for source in &sources {
+            for ignore_case in [false, true] {
+                assert_eq!(
+                    program(source, ignore_case, false),
+                    program(source, ignore_case, true),
+                    "{source}"
+                );
+            }
         }
     }
 }
