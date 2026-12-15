@@ -356,6 +356,47 @@ impl Grammars {
         self.registry.inject(target, injector);
     }
 
+    /// Whether a grammar with this scope name has been added.
+    pub fn contains(&self, scope: &str) -> bool {
+        self.registry.raw(scope).is_some()
+    }
+
+    /// The grammars the grammar of `scope` includes, and those include, that
+    /// haven't been added (HTML's CSS and JavaScript): what to add for all
+    /// of it to highlight, as when grammars are fetched on demand. Empty if
+    /// `scope` itself hasn't been added.
+    ///
+    /// ```
+    /// use forgo_lib_syntax_highlight::Grammars;
+    ///
+    /// let mut grammars = Grammars::new();
+    /// grammars.add_json(r#"{
+    ///     "scopeName": "text.demo",
+    ///     "patterns": [{ "include": "source.js" }, { "include": "source.css#rules" }]
+    /// }"#)?;
+    /// assert_eq!(grammars.missing("text.demo"), ["source.css", "source.js"]);
+    /// # Ok::<(), forgo_lib_syntax_highlight::Error>(())
+    /// ```
+    pub fn missing(&self, scope: &str) -> Vec<String> {
+        let mut seen = vec![scope.to_string()];
+        let mut todo = vec![scope.to_string()];
+        let mut out = Vec::new();
+        while let Some(s) = todo.pop() {
+            let Some(raw) = self.registry.raw(&s) else {
+                out.push(s);
+                continue;
+            };
+            for inc in raw.included_scopes() {
+                if !seen.contains(&inc) {
+                    seen.push(inc.clone());
+                    todo.push(inc);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
     /// A language of the grammar with this scope name, if added.
     pub fn language(&self, scope: &str) -> Option<Language> {
         let raw = self.registry.raw(scope)?;

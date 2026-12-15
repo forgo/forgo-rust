@@ -136,6 +136,12 @@ let out = h.to_ansi("hello\n", &ansi::Options::new(Theme::solarized_dark()).with
 assert_eq!(out, "\x1b[38;5;246mhello\x1b[0m\n");
 ```
 
+## In the browser
+
+[forgo_lib_syntax_highlight_wasm](../forgo_lib_syntax_highlight_wasm) is
+this crate as WebAssembly, with a JavaScript wrapper: HTML or the CSS
+Custom Highlight API, and grammars fetched on demand.
+
 ## Light and dark on one page
 
 Each stylesheet colours the HTML inside its selector, so two themes can

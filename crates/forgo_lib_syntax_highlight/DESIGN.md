@@ -284,6 +284,19 @@ loaded at runtime, the `Highlighter` running them).
   - `highlightElement(el)` for the DOM;
   - a CSS Custom Highlight API mode, which paints ranges without changing the DOM (Chrome, Edge, Safari 17.2+, Firefox 140+), and falls back to spans elsewhere;
   - languages loaded on demand as blobs.
+
+  **What H6 settled:** the package is its own crate,
+  `forgo_lib_syntax_highlight_wasm`, built by `scripts/build.sh` with
+  wasm-bindgen's CLI (`--target web`) into `pkg/`. Its WebAssembly holds
+  the engine, the themes and the fast lexers (about 1 MB, 300 KB
+  gzipped; the data, not the code, makes most of it). Other grammars are
+  the minified JSON of `grammars/`, fetched on demand: `Grammars::missing`
+  says what a grammar still needs, and `grammars/languages.json` maps
+  names to scopes. Ranges for the Custom Highlight API are UTF-16
+  offsets with highlights named after their style (`hl-ff7b72`), so
+  elements highlighted apart share them; the API paints colours and
+  decorations, not italic or bold. Tests: in Rust, in Node, and in a
+  headless Chrome in CI.
 - **CLI** (H7):
   - `forgo highlight FILE [--lang L] [--theme T] [--format html|ansi|tokens]`;
   - `forgo markdown render FILE [--highlight]`;

@@ -7,6 +7,8 @@ scripts/fetch-vscode.sh):
   dropped);
 - src/textmate/builtin.rs: the grammars and languages, each behind the
   features that need it;
+- grammars/languages.json: each language's id, aliases, extensions, file
+  names and scope, for loading grammars on demand;
 - grammars/NOTICES.md: where each grammar comes from, and the licences of
   their upstream projects (from VS Code's cgmanifest.json files and its
   ThirdPartyNotices.txt);
@@ -178,7 +180,7 @@ for lid, names in fence_names().items():
 
 os.makedirs(OUT_DIR, exist_ok=True)
 for name in os.listdir(OUT_DIR):
-    if name.endswith(".json"):
+    if name.endswith(".json") and name != "languages.json":
         os.remove(os.path.join(OUT_DIR, name))
 
 
@@ -251,6 +253,23 @@ for lid in sorted(grammar_of):
 rs.append("    v")
 rs.append("}")
 open(os.path.join(CRATE, "src/textmate/builtin.rs"), "w").write("\n".join(rs) + "\n")
+
+# The languages, for loading their grammars on demand (the wasm package).
+manifest = []
+for lid in sorted(grammar_of):
+    scope = grammar_of[lid]
+    if scope not in grammars:
+        continue
+    info = languages.get(lid, {"aliases": [], "extensions": [], "filenames": []})
+    manifest.append({
+        "id": lid,
+        "aliases": info["aliases"],
+        "extensions": info["extensions"],
+        "filenames": info["filenames"],
+        "scope": scope,
+    })
+with open(os.path.join(OUT_DIR, "languages.json"), "w", encoding="utf-8") as f:
+    json.dump(manifest, f, separators=(",", ":"), ensure_ascii=False)
 
 # Notices.
 tpn = open(os.path.join(DATA, "ThirdPartyNotices.txt"), encoding="utf-8").read()

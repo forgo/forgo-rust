@@ -55,7 +55,10 @@ The first release (not yet published).
 - `Grammars`: TextMate grammars loaded at runtime (JSON or property
   lists), with the built-in ones to include or without; `inject` for
   VS Code's `injectTo`; `language(scope)` makes a `Language` of one.
-  `ErrorKind::Grammar` for a grammar that doesn't load.
+  `ErrorKind::Grammar` for a grammar that doesn't load. `contains` and
+  `missing` (the grammars a grammar includes that aren't added yet), for
+  fetching grammars on demand; `grammars/languages.json` lists the
+  built-in languages' names, extensions and scopes for that.
 - `Color` (`from_hex`, alpha, `over`, `luminance`), `FontStyle`,
   `Style`, and `Error` for loading themes.
 - A regex engine for TextMate grammars (internal): Oniguruma 6.9.8's syntax and meaning, as VS Code
