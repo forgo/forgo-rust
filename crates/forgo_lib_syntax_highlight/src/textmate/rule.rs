@@ -648,11 +648,20 @@ impl Scanner {
                 all.clear();
             }
             let dfa = all.entry(u.id).or_insert_with(|| Dfa::new(u.nfa.clone()));
-            let mut bits = vec![0u64; self.members.len().div_ceil(64)];
+            // Bits by pattern, on the stack for up to 512.
+            let words = self.members.len().div_ceil(64);
+            let mut inline = [0u64; 8];
+            let mut heap = Vec::new();
+            let bits: &mut [u64] = if words <= inline.len() {
+                &mut inline[..words]
+            } else {
+                heap.resize(words, 0);
+                &mut heap
+            };
             let last = best.map_or(bytes.len(), |(b, _)| b);
             let mut pos = start;
             'places: while pos <= last {
-                dfa.candidates(bytes, pos, start, READ, &mut bits);
+                dfa.candidates(bytes, pos, start, READ, bits);
                 for (w, &word) in bits.iter().enumerate() {
                     let mut word = word;
                     while word != 0 {
