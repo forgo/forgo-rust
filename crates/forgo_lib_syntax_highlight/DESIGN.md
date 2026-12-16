@@ -586,6 +586,56 @@ highlights the same, but Go's 4% slower (its many scanners each make an
 automaton). Against tree-sitter's (the recorded quick run): TypeScript
 8.2, JavaScript 6.1, Python 9.4, Go 10.9 and CSS 9.1 MB/s.
 
+### D2: what the automata cost, and the tokenizer
+
+After D1, a TypeScript profile: the automaton's reading 25%, the VM 19%
+(nine tries in ten match), patterns searched on their own (`end`s, and
+those too big for an automaton) 13%, the tokenizer and allocation the
+rest. Counted per byte of text: 0.48 places asked (2.9 in Markdown, its
+lines scanned by several contexts), 3.6 bytes read by the automaton.
+
+- **The step inlined, the patterns as bits.** `Dfa::step` keeps the known
+  transition inline and makes new states in a cold function (its samples
+  were all prologue and epilogue); a state's patterns that could match,
+  and those it still has states of, are bitmasks, so a step of
+  `candidates` is a few word operations.
+- **Places none can start at.** Each automaton keeps, for each byte that
+  can come before a place, the bytes at it its patterns can start with,
+  as their checks before running say (`Regex::starts_between`). The scan
+  skips the places nothing can start at: 90% of Markdown's, 78% of CSS's,
+  40% of Python's, 6% of TypeScript's (most of its automata have a pattern
+  that can start almost anywhere, and keep no rows). The rows are made by
+  the byte before's class and the patterns with a look-behind, in 5 to 12
+  µs an automaton.
+- **Negative look-behinds.** A pattern beginning with a negative
+  look-behind of one character (`(?<![_$[:alnum:]])`, dozens of
+  TypeScript's) says what can come before it: any byte but the ASCII
+  characters it matches. The look-behinds and assertions a pattern begins
+  with all hold at the same place, so their constraints are intersected.
+- **A rule's scopes made once.** A name was split and each part looked up
+  in the global scope table (a lock and SipHash) at every push; a rule now
+  keeps its scopes, unless they have captures to fill in. 7-10% for every
+  language.
+
+Tried and dropped:
+
+- *Remembering the automaton's scan* for a later start, as each pattern's
+  search is: a scanner is never asked again from before what it found, so
+  it was used 0 to 82 times a render, and cost its clones.
+- *The big patterns in the automaton* (TypeScript's assignment of a
+  function, CSS's 22,364-state list of values): 2-4% faster highlighting,
+  2% slower first ones (their automata are bigger to make and warm).
+- *Reading only until the first pattern not ruled out is known*: 3% fewer
+  bytes read in TypeScript. The reads aren't long ones (those over 32 bytes
+  are 11%): about 7 at each place, an identifier and what follows.
+- *The reading loop by number of words* (1, 2 or any), with a state's
+  bits together: as many instructions, CSS 1.5% slower.
+
+Measured by cycles and instructions (`/usr/bin/time -l`), which a busy
+machine doesn't change as it does time. Against D1, fat LTO: TypeScript
++14.5%, JavaScript +13.1%, CSS +16.6%, Python +18.9%, Go +19.4%, Markdown
++38.4%; one cold render of each whole file 5-26% faster.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

@@ -100,6 +100,12 @@ The first release (not yet published).
   TypeScript, JavaScript, Python and Go highlight more than twice as
   fast (TypeScript 4.2 to 9.3 MB/s, Python 6.3 to 14), CSS 1.7 times,
   Markdown 1.4.
+- An automaton isn't asked where none of its patterns can start (by the
+  byte before and the byte there), a pattern beginning with a negative
+  look-behind of one character says what can come before it, and a rule's
+  scopes are made once: Markdown highlights 1.4 times as fast (12.8 to
+  18.1 MB/s), Go and Python 1.2 (Python 15.4 to 18.3), TypeScript,
+  JavaScript and CSS 1.13 to 1.16 (TypeScript 9.3 to 10.7).
 - Built-in grammars' patterns are compiled ahead (`grammars/programs/`,
   2.0 MB compressed): a program's first highlight reads them instead of
   compiling. First highlights of 2 KB: CSS 9.0 to 1.9 ms, TypeScript 9.9
