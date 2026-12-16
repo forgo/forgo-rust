@@ -47,7 +47,7 @@ pub(crate) enum Grammar {
     /// use.
     TextMate {
         registry: Arc<Registry>,
-        compiled: OnceLock<Option<textmate::Grammar>>,
+        compiled: OnceLock<Option<Box<textmate::Grammar>>>,
     },
 }
 
@@ -190,8 +190,8 @@ impl Language {
             #[cfg(feature = "fast")]
             Grammar::Fast(_) => None,
             Grammar::TextMate { registry, compiled } => compiled
-                .get_or_init(|| registry.grammar(&self.scope))
-                .as_ref(),
+                .get_or_init(|| registry.grammar(&self.scope).map(Box::new))
+                .as_deref(),
         }
     }
 }

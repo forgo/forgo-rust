@@ -95,6 +95,11 @@ The first release (not yet published).
   and what follows a node is worked out only for the repeats that use
   it. Compiling every pattern of the 83 grammars takes 128 ms instead of
   168.
+- A context's patterns share one automaton, asked once at each place for
+  the patterns that could match there; only those are tried, in order.
+  TypeScript, JavaScript, Python and Go highlight more than twice as
+  fast (TypeScript 4.2 to 9.3 MB/s, Python 6.3 to 14), CSS 1.7 times,
+  Markdown 1.4.
 - Built-in grammars' patterns are compiled ahead (`grammars/programs/`,
   2.0 MB compressed): a program's first highlight reads them instead of
   compiling. First highlights of 2 KB: CSS 9.0 to 1.9 ms, TypeScript 9.9
