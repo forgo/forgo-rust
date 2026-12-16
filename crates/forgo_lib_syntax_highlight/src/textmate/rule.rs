@@ -770,7 +770,12 @@ impl Scanner {
             last_bytes,
             ..
         } = memo;
-        let remembered = entries.entry(self.id).or_insert_with(|| vec![None; n]);
+        // What's remembered, for those searched on their own (if any).
+        let remembered: &mut [Option<Remembered>] = if made.ends.is_empty() && made.big.is_empty() {
+            &mut []
+        } else {
+            entries.entry(self.id).or_insert_with(|| vec![None; n])
+        };
         let u = &made.union;
         // The best so far (where, which), and the captures if the
         // automaton's: each pattern searched on its own wins by matching
