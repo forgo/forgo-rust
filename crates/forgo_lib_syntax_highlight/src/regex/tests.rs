@@ -496,7 +496,26 @@ fn tried_after_what_look_behinds_end_with() {
         ("(?i)(?<=k)x", "\u{212A}x", 0, (3, 4), true),
         // A way to start without one: no filter.
         ("(?<=a)x|y", "y ax", 0, (0, 1), false),
+        // Negative look-behinds of one character: any byte but the ASCII
+        // characters they match, and the text's start.
+        ("(?<![_$[:alnum:]])foo", "afoo $foo foo", 0, (10, 13), true),
+        ("(?<!a)x", "x", 0, (0, 1), true),
+        ("(?<!a|b|c)x", "ax bx cx dx", 0, (10, 11), true),
+        ("(?<!.)x", "ax\nx", 0, (3, 4), true),
+        ("(?i)(?<!k)x", "Kx kx \u{212A}x ax", 0, (12, 13), true),
+        ("(?<!é)x", "éx x", 0, (4, 5), true),
+        // Each that begins a pattern holds, a positive one's too.
+        ("\\b(?<!\\.)x", ".x ax x", 0, (6, 7), true),
+        ("(?<=,)(?<!a)x", "ax,x", 0, (3, 4), true),
+        // Of more than one character: no filter.
+        ("(?<!ab)x", "abx bx", 0, (5, 6), false),
     ];
+    // Both hold: only `,` before, not the start.
+    let re = Regex::new("(?<=,)(?<!a)x").unwrap();
+    let before = re.prog.before.as_ref().unwrap();
+    assert!(
+        before.bytes[usize::from(b',')] && !before.bytes[usize::from(b'b')] && !before.at_start
+    );
     for (pattern, text, start, found, filtered) in cases {
         let re = Regex::new(pattern).unwrap();
         assert_eq!(re.prog.before.is_some(), filtered, "{pattern}");
