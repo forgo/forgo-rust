@@ -115,6 +115,13 @@ The first release (not yet published).
   to HTML allocates 30-79% less (jquery.js 208,885
   times to 64,880, RELEASES.md 247,152 to 52,101), and runs 6-14%
   faster.
+- First highlights are shorter: a language is made when it's found (not
+  all 72), and case folding is worked out once (CSS's case-insensitive
+  lists of words were folded letter by letter, in every pattern). A first
+  highlight of 2 KB of JSON or Rust: 0.23 to 0.16 ms and 0.22 to 0.14; of
+  TypeScript, JavaScript and Go about 5% shorter. A first render of a whole
+  CSS file is 19% faster, and the second and third highlights of a small
+  one (when its automata are made) 6.0 ms to 3.4 and 2.6.
 - Built-in grammars' patterns are compiled ahead (`grammars/programs/`,
   2.0 MB compressed): a program's first highlight reads them instead of
   compiling. First highlights of 2 KB: CSS 9.0 to 1.9 ms, TypeScript 9.9

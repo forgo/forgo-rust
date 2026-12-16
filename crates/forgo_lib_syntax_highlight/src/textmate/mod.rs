@@ -34,3 +34,4 @@ pub(crate) use tokenize::{
 };
 
 pub(crate) use builtin::{grammars as builtin_grammars, languages as builtin_languages};
+pub(crate) use builtin_types::BuiltinLanguage;

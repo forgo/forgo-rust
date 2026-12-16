@@ -463,7 +463,17 @@ impl Builder {
         }
         let mut s: Option<u32> = None;
         for &(a, b) in parts.iter().rev() {
-            for seq in utf8_sequences(a, b).into_iter().rev() {
+            // Any character of several bytes, as most sets have: its
+            // sequences made once.
+            static MULTI: std::sync::OnceLock<Vec<Vec<(u8, u8)>>> = std::sync::OnceLock::new();
+            let made;
+            let seqs: &[Vec<(u8, u8)>] = if (a, b) == (0x80, 0x10FFFF) {
+                MULTI.get_or_init(|| utf8_sequences(0x80, 0x10FFFF))
+            } else {
+                made = utf8_sequences(a, b);
+                &made
+            };
+            for seq in seqs.iter().rev() {
                 let mut t = next;
                 for &(lo, hi) in seq.iter().rev() {
                     t = self.push(State::Range { lo, hi, next: t })?;
@@ -488,27 +498,21 @@ impl Builder {
         let n = chars.len();
         let mut at = vec![next; n + 1];
         for i in (0..n).rev() {
-            let mut one = CharSet::from_ranges([(chars[i] as u32, chars[i] as u32)]);
-            one.add_case_variants();
-            let mut s = self.ranges(one.ranges(), at[i + 1])?;
+            let variants = case_variants(chars[i]);
+            let mut s = self.ranges(&variants, at[i + 1])?;
+            // Characters that fold to several, as these do.
             for len in 2..=3 {
                 if i + len > n {
                     break;
                 }
-                let mut several = CharSet::new();
-                for &(from, seq) in unicode::FOLD_FULL.iter() {
-                    let k = seq.iter().take_while(|&&x| x != 0).count();
-                    if k == len
-                        && seq[..k]
-                            .iter()
-                            .zip(&chars[i..i + len])
-                            .all(|(&a, &b)| a == b as u32)
-                    {
-                        several.add_char(from);
-                    }
+                let mut key = [0u32; 3];
+                for (k, c) in key.iter_mut().zip(&chars[i..i + len]) {
+                    *k = *c as u32;
                 }
-                several.settle();
-                if !several.is_empty() {
+                if key[len - 1] == 0 {
+                    continue;
+                }
+                if let Some(several) = folds_to().get(&key) {
                     let t = self.ranges(several.ranges(), at[i + len])?;
                     s = self.split(s, t)?;
                 }
@@ -534,6 +538,43 @@ fn always_empty(node: &Node) -> bool {
         Node::Repeat { node, min, .. } => *min == 0 || always_empty(node),
         Node::Backref { .. } | Node::Call(_) | Node::Cond { .. } => true,
     }
+}
+
+/// A character and its case variants, as ranges (made once a character,
+/// on each thread).
+fn case_variants(c: char) -> std::rc::Rc<[(u32, u32)]> {
+    type Known = std::cell::RefCell<HashMap<char, std::rc::Rc<[(u32, u32)]>>>;
+    thread_local! {
+        static KNOWN: Known = std::cell::RefCell::new(HashMap::new());
+    }
+    KNOWN.with(|k| {
+        k.borrow_mut()
+            .entry(c)
+            .or_insert_with(|| {
+                let mut one = CharSet::from_ranges([(c as u32, c as u32)]);
+                one.add_case_variants();
+                one.ranges().into()
+            })
+            .clone()
+    })
+}
+
+/// The characters whose full case folding is each sequence of two or
+/// three (as `ß` to `ss`), by the sequence (a third of 0 for two).
+fn folds_to() -> &'static HashMap<[u32; 3], CharSet> {
+    static FOLDS: std::sync::OnceLock<HashMap<[u32; 3], CharSet>> = std::sync::OnceLock::new();
+    FOLDS.get_or_init(|| {
+        let mut out: HashMap<[u32; 3], CharSet> = HashMap::new();
+        for &(from, seq) in unicode::FOLD_FULL.iter() {
+            if seq[1] != 0 {
+                out.entry(seq).or_default().add_char(from);
+            }
+        }
+        for set in out.values_mut() {
+            set.settle();
+        }
+        out
+    })
 }
 
 /// The UTF-8 encodings of the characters `a..=b` (surrogates left out), as
@@ -1098,6 +1139,8 @@ mod tests {
         // characters of several bytes a class takes.
         assert!(can("(?i)straße", "STRASSE", 0));
         assert!(can("(?i)ss", "ß", 0));
+        assert!(can("(?i)ffi", "\u{FB03}", 0));
+        assert!(can("(?i)xffix", "x\u{FB03}x", 0));
         assert!(can("(?i)k", "\u{212A}", 0));
         assert!(can("[é]", "é", 0) && !can("[é]", "x", 0));
         // Counted repeats loosen: never fewer.

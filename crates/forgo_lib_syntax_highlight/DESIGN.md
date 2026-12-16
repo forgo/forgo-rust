@@ -699,6 +699,39 @@ What's left:
   scanner.ts peaks at 3.1 MB and allocates 41,642 times, where the second
   peaks at 6.5 MB and allocates 64,318 times.
 
+### D5: first highlights
+
+The bench's first-highlight rows (a new process finds the language, loads
+the theme and highlights 2 KB) lost only on CSS and JSON. Measured by
+parts:
+
+- **Finding the language** (0.1 ms): `Language::find` made all 72 built-in
+  languages, with their names as owned strings, and the registry of the 83
+  built-in grammars, to return one. Now it looks in the languages'
+  descriptions (plain text described as the others) and makes only the
+  one found; a built-in language gets the registry when its grammar is
+  first compiled, so a fast lexer's never does. The first lookup takes 12
+  µs.
+- **Case folding** (CSS): an automaton's patterns are parsed again and
+  made into NFAs, and CSS's are case-insensitive lists of hundreds of
+  words. Each letter had its case variants worked out again, the table of
+  characters that fold to several scanned twice, and the bytes of any
+  character of several made again; each class like `[\w-]` (759 ranges)
+  was closed under case again, to no change. Now a character's variants
+  and a big set's closure are kept (on each thread), and the characters
+  that fold to two or three are looked up by the sequence. CSS's 175
+  patterns parse and make their NFAs in 5.35 ms instead of 13.5.
+
+A first highlight of 2 KB (new process, best of 15): Rust 0.217 to 0.138
+ms, JSON 0.233 to 0.157, TypeScript, JavaScript and Go about 5% less. A
+first render of a whole CSS file 19% faster; the second and third
+highlights of 2 KB of CSS, when its contexts' automata are made, 6.0 ms
+to 3.4 and 2.6 (the rest of it: one pattern parsed and built for 3.6 ms,
+to be found too big for an automaton).
+
+Left: the theme (0.08 ms, built as vscode-textmate does, rule by rule);
+CSS's grammar read and its rules built.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

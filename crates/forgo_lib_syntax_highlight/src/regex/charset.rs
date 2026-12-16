@@ -176,6 +176,33 @@ impl CharSet {
     /// (simple case folding), for case-insensitive matching.
     pub(crate) fn add_case_variants(&mut self) {
         self.settle();
+        // A big set (`\w` and others, in a class of a pattern that ignores
+        // case, as many of a grammar are) closed once on each thread.
+        if self.ranges.len() >= 32 {
+            type Closed = std::cell::RefCell<std::collections::HashMap<Vec<(u32, u32)>, CharSet>>;
+            thread_local! {
+                static CLOSED: Closed = std::cell::RefCell::new(std::collections::HashMap::new());
+            }
+            if let Some(closed) = CLOSED.with(|c| c.borrow().get(&self.ranges).cloned()) {
+                *self = closed;
+                return;
+            }
+            let key = self.ranges.clone();
+            self.close_under_case();
+            CLOSED.with(|c| {
+                let mut c = c.borrow_mut();
+                if c.len() >= 256 {
+                    c.clear();
+                }
+                c.insert(key, self.clone());
+            });
+            return;
+        }
+        self.close_under_case();
+    }
+
+    /// [`CharSet::add_case_variants`], worked out.
+    fn close_under_case(&mut self) {
         // The fold groups with a character in the set: found from the
         // set's ranges in an index of every character of every group.
         let index = fold_index();
