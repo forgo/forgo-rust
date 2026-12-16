@@ -46,33 +46,27 @@ pub(crate) enum Grammar {
     /// A TextMate grammar (and the grammars it includes), compiled on first
     /// use.
     TextMate {
-        registry: Arc<Registry>,
+        /// `None`: the built-in grammars' (made when first wanted).
+        registry: Option<Arc<Registry>>,
         compiled: OnceLock<Option<Box<textmate::Grammar>>>,
     },
 }
 
-impl Language {
-    fn plain() -> Language {
-        Language {
-            name: "plaintext".into(),
-            aliases: vec![
-                "text".into(),
-                "plain".into(),
-                "txt".into(),
-                "Plain Text".into(),
-            ],
-            extensions: vec![".txt".into()],
-            filenames: Vec::new(),
-            patterns: Vec::new(),
-            first_line: None,
-            scope: "text.plain".into(),
-            grammar: Grammar::Plain,
-        }
-    }
+/// Plain text, as the built-in languages are described.
+const PLAIN: textmate::BuiltinLanguage = textmate::BuiltinLanguage {
+    id: "plaintext",
+    aliases: &["text", "plain", "txt", "Plain Text"],
+    extensions: &[".txt"],
+    filenames: &[],
+    patterns: &[],
+    first_line: None,
+    scope: "text.plain",
+};
 
+impl Language {
     /// Plain text: no scopes but `text.plain`.
     pub fn plain_text() -> &'static Language {
-        &builtin()[0]
+        builtin_at(0)
     }
 
     /// The language with this name, ignoring ASCII case: its id (`rust`,
@@ -93,19 +87,21 @@ impl Language {
     /// assert_eq!(Language::find("txt").map(|l| l.name()), Some("plaintext"));
     /// ```
     pub fn find(name: &str) -> Option<&'static Language> {
-        let all = builtin();
+        // Found by the languages' descriptions: only the one found is made.
+        let all = &builtins().described;
         let name = name.trim();
+        let ext = format!(".{name}");
         all.iter()
-            .find(|l| l.name.eq_ignore_ascii_case(name))
+            .position(|l| l.id.eq_ignore_ascii_case(name))
             .or_else(|| {
                 all.iter()
-                    .find(|l| l.aliases.iter().any(|a| a.eq_ignore_ascii_case(name)))
+                    .position(|l| l.aliases.iter().any(|a| a.eq_ignore_ascii_case(name)))
             })
             .or_else(|| {
-                let ext = format!(".{name}");
                 all.iter()
-                    .find(|l| l.extensions.iter().any(|e| e.eq_ignore_ascii_case(&ext)))
+                    .position(|l| l.extensions.iter().any(|e| e.eq_ignore_ascii_case(&ext)))
             })
+            .map(builtin_at)
     }
 
     /// The language for a file, as VS Code picks it: by its whole name
@@ -113,15 +109,15 @@ impl Language {
     /// matching extension (`.d.ts` over `.ts`), ignoring case.
     pub fn for_path(path: impl AsRef<Path>) -> Option<&'static Language> {
         let name = path.as_ref().file_name()?.to_str()?;
-        let all = builtin();
+        let all: Vec<&Language> = builtin().collect();
         let lower = name.to_lowercase();
-        if let Some(l) = all
+        if let Some(&l) = all
             .iter()
             .find(|l| l.filenames.iter().any(|f| f.to_lowercase() == lower))
         {
             return Some(l);
         }
-        if let Some(l) = all
+        if let Some(&l) = all
             .iter()
             .find(|l| l.patterns.iter().any(|p| glob(p, name)))
         {
@@ -142,7 +138,7 @@ impl Language {
     /// `<?xml`), as VS Code's languages recognize them.
     pub fn for_first_line(line: &str) -> Option<&'static Language> {
         let mut cache = crate::regex::Cache::default();
-        builtin().iter().find(|l| {
+        builtin().find(|l| {
             l.first_line.as_deref().is_some_and(|f| {
                 crate::regex::Regex::new(f)
                     .ok()
@@ -154,7 +150,7 @@ impl Language {
 
     /// Every built-in language this build has (plain text first).
     pub fn all() -> impl Iterator<Item = &'static Language> {
-        builtin().iter()
+        builtin()
     }
 
     /// The language's name (VS Code's language id: `rust`, `javascript`,
@@ -190,7 +186,10 @@ impl Language {
             #[cfg(feature = "fast")]
             Grammar::Fast(_) => None,
             Grammar::TextMate { registry, compiled } => compiled
-                .get_or_init(|| registry.grammar(&self.scope).map(Box::new))
+                .get_or_init(|| {
+                    let registry = registry.as_ref().unwrap_or_else(|| builtin_registry());
+                    registry.grammar(&self.scope).map(Box::new)
+                })
                 .as_deref(),
         }
     }
@@ -248,43 +247,61 @@ fn builtin_registry() -> &'static Arc<Registry> {
 
 /// How a built-in language is lexed: by its fast lexer, if the build has
 /// one, else by its TextMate grammar.
-fn builtin_grammar(id: &str, registry: &Arc<Registry>) -> Grammar {
+fn builtin_grammar(id: &str) -> Grammar {
     #[cfg(feature = "fast")]
     if let Some(l) = crate::fast::lexer(id) {
         return Grammar::Fast(l);
     }
     let _ = id;
     Grammar::TextMate {
-        registry: registry.clone(),
+        registry: None,
         compiled: OnceLock::new(),
     }
 }
 
-/// The built-in languages: plain text, then VS Code's.
-fn builtin() -> &'static [Language] {
-    static LANGUAGES: OnceLock<Vec<Language>> = OnceLock::new();
-    LANGUAGES.get_or_init(|| {
-        let mut v = vec![Language::plain()];
-        let languages = textmate::builtin_languages();
-        if languages.is_empty() {
-            return v;
-        }
-        let registry = builtin_registry();
-        for l in languages {
-            let owned = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-            v.push(Language {
-                name: l.id.to_string(),
-                aliases: owned(l.aliases),
-                extensions: owned(l.extensions),
-                filenames: owned(l.filenames),
-                patterns: owned(l.patterns),
-                first_line: l.first_line.map(String::from),
-                scope: l.scope.to_string(),
-                grammar: builtin_grammar(l.id, registry),
-            });
-        }
-        v
+/// The built-in languages, described (plain text, then VS Code's), and
+/// each made the first time it's wanted.
+struct Builtins {
+    described: Vec<textmate::BuiltinLanguage>,
+    made: Vec<OnceLock<Language>>,
+}
+
+fn builtins() -> &'static Builtins {
+    static BUILTINS: OnceLock<Builtins> = OnceLock::new();
+    BUILTINS.get_or_init(|| {
+        let mut described = vec![PLAIN];
+        described.extend(textmate::builtin_languages());
+        let made = described.iter().map(|_| OnceLock::new()).collect();
+        Builtins { described, made }
     })
+}
+
+/// The built-in language at `i` (plain text at 0), made if need be.
+fn builtin_at(i: usize) -> &'static Language {
+    let b = builtins();
+    b.made[i].get_or_init(|| {
+        let l = &b.described[i];
+        let owned = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        Language {
+            name: l.id.to_string(),
+            aliases: owned(l.aliases),
+            extensions: owned(l.extensions),
+            filenames: owned(l.filenames),
+            patterns: owned(l.patterns),
+            first_line: l.first_line.map(String::from),
+            scope: l.scope.to_string(),
+            grammar: if i == 0 {
+                Grammar::Plain
+            } else {
+                builtin_grammar(l.id)
+            },
+        }
+    })
+}
+
+/// The built-in languages: plain text, then VS Code's.
+fn builtin() -> impl Iterator<Item = &'static Language> {
+    (0..builtins().described.len()).map(builtin_at)
 }
 
 /// TextMate grammars to highlight with: your own (any `.tmLanguage.json`
@@ -406,7 +423,7 @@ impl Grammars {
             first_line: raw.first_line_match.clone(),
             scope: scope.to_string(),
             grammar: Grammar::TextMate {
-                registry: Arc::new(self.registry.clone()),
+                registry: Some(Arc::new(self.registry.clone())),
                 compiled: OnceLock::new(),
             },
         })
