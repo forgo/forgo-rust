@@ -111,6 +111,10 @@ The first release (not yet published).
   times as fast (14.8 to 19.0 MB/s) and renders a whole file the first
   time 1.7 times as fast; TypeScript, JavaScript, CSS and Python 1.1 to
   1.15 times (TypeScript 9.9 to 11.1 MB/s, Python 17.2 to 19.7).
+- Lists are kept from line to line and from token to token: a highlight
+  to HTML allocates 30-79% less (jquery.js 208,885
+  times to 64,880, RELEASES.md 247,152 to 52,101), and runs 6-14%
+  faster.
 - Built-in grammars' patterns are compiled ahead (`grammars/programs/`,
   2.0 MB compressed): a program's first highlight reads them instead of
   compiling. First highlights of 2 KB: CSS 9.0 to 1.9 ms, TypeScript 9.9
