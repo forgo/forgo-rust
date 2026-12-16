@@ -1,71 +1,65 @@
 # forgo_lib_syntax_highlight: how it compares
 
-Rendered by `cargo run --release --bin report -- render` in `crates/forgo_lib_syntax_highlight_bench` from 1 saved run ([`results/`](results)), on Mac14,6 (8 performance and 4 efficiency cores, 32 GiB), rustc 1.100.0 (0ef1bc386 2026-11-09), release profile, commit `f532c66fe47f`.
+Rendered by `cargo run --release --bin report -- render` in `crates/forgo_lib_syntax_highlight_bench` from 1 saved run ([`results/`](results)), on Mac14,6 (8 performance and 4 efficiency cores, 32 GiB), rustc 1.100.0 (0ef1bc386 2026-11-09), release profile, commit `375a08d9b39a`.
 
 **A quick run**: fewer rounds and shorter windows, on a machine that was in use. The numbers show the shape of the comparison; the published scoreboard needs strict runs on a quiet machine.
 
 ## Scoreboard
 
-forgo_lib_syntax_highlight against the best other highlighter on each measurement: 13 wins, 1 tie, 25 losses. A win is at least 3% better in every run; a loss at least 3% worse in the median run; anything between is a tie. Every tie and loss says why.
+forgo_lib_syntax_highlight against the best other highlighter on each measurement: 23 wins, 1 tie, 15 losses. A win is at least 3% better in every run; a loss at least 3% worse in the median run; anything between is a tie. Every tie and loss says why.
 
 | Metric | Input | forgo_lib_syntax_highlight | Best other | Result | Margin | Why |
 |---|---|--:|---|---|--:|---|
-| Highlight to HTML, MB/s | vec.rs | 61.1 | 10.8 (tree-sitter-highlight) | **win** | +466% |  |
-| Highlight to HTML, MB/s | jquery.js | 1.75 | 6.10 (tree-sitter-highlight) | loss | -71% | VS Code's TextMate grammars (where there's no fast lexer) are hundreds of regexes tried at each position, as VS Code tries them; tree-sitter runs one compiled parser per language, in C, and its own highlight queries, which mark less (no scopes for most punctuation or for meta regions), so it writes less HTML |
-| Highlight to HTML, MB/s | scanner.ts | 1.90 | 8.17 (tree-sitter-highlight) | loss | -77% | VS Code's TextMate grammars (where there's no fast lexer) are hundreds of regexes tried at each position, as VS Code tries them; tree-sitter runs one compiled parser per language, in C, and its own highlight queries, which mark less (no scopes for most punctuation or for meta regions), so it writes less HTML |
-| Highlight to HTML, MB/s | argparse.py | 4.43 | 9.42 (tree-sitter-highlight) | loss | -53% | VS Code's TextMate grammars (where there's no fast lexer) are hundreds of regexes tried at each position, as VS Code tries them; tree-sitter runs one compiled parser per language, in C, and its own highlight queries, which mark less (no scopes for most punctuation or for meta regions), so it writes less HTML |
-| Highlight to HTML, MB/s | server.go | 4.12 | 10.9 (tree-sitter-highlight) | loss | -62% | VS Code's TextMate grammars (where there's no fast lexer) are hundreds of regexes tried at each position, as VS Code tries them; tree-sitter runs one compiled parser per language, in C, and its own highlight queries, which mark less (no scopes for most punctuation or for meta regions), so it writes less HTML |
-| Highlight to HTML, MB/s | bootstrap.css | 1.46 | 9.10 (tree-sitter-highlight) | loss | -84% | VS Code's TextMate grammars (where there's no fast lexer) are hundreds of regexes tried at each position, as VS Code tries them; tree-sitter runs one compiled parser per language, in C, and its own highlight queries, which mark less (no scopes for most punctuation or for meta regions), so it writes less HTML |
-| Highlight to HTML, MB/s | twitter.json | 81.4 | 19.1 (tree-sitter-highlight) | **win** | +327% |  |
-| Highlight to HTML, MB/s | RELEASES.md | 5.40 | 3.67 (Shiki) | **win** | +47% |  |
-| First highlight in a new process, ms | vec.rs | 0.285 | 13.9 (tree-sitter-highlight) | **win** | +4791% |  |
-| First highlight in a new process, ms | jquery.js | 128 | 12.0 (tree-sitter-highlight) | loss | -91% | a TextMate grammar is read from its JSON and its regexes compiled on first use (and the grammars it includes, such as JavaScript's regular expressions); tree-sitter's parsers are compiled C tables, ready at once |
-| First highlight in a new process, ms | scanner.ts | 80.9 | 17.1 (tree-sitter-highlight) | loss | -79% | a TextMate grammar is read from its JSON and its regexes compiled on first use (and the grammars it includes, such as JavaScript's regular expressions); tree-sitter's parsers are compiled C tables, ready at once |
-| First highlight in a new process, ms | argparse.py | 3.12 | 5.72 (tree-sitter-highlight) | **win** | +84% |  |
-| First highlight in a new process, ms | server.go | 14.0 | 1.61 (tree-sitter-highlight) | loss | -88% | a TextMate grammar is read from its JSON and its regexes compiled on first use (and the grammars it includes, such as JavaScript's regular expressions); tree-sitter's parsers are compiled C tables, ready at once |
-| First highlight in a new process, ms | bootstrap.css | 20.2 | 0.863 (tree-sitter-highlight) | loss | -96% | a TextMate grammar is read from its JSON and its regexes compiled on first use (and the grammars it includes, such as JavaScript's regular expressions); tree-sitter's parsers are compiled C tables, ready at once |
-| First highlight in a new process, ms | twitter.json | 0.551 | 0.447 (tree-sitter-highlight) | loss | -19% | a TextMate grammar is read from its JSON and its regexes compiled on first use (and the grammars it includes, such as JavaScript's regular expressions); tree-sitter's parsers are compiled C tables, ready at once |
-| First highlight in a new process, ms | RELEASES.md | 53.5 | 42.5 (syntect) | loss | -21% | a TextMate grammar is read from its JSON and its regexes compiled on first use (and the grammars it includes, such as JavaScript's regular expressions); tree-sitter's parsers are compiled C tables, ready at once |
-| Latency, p99 µs | Rust 1 KB | 119 | 447 (tree-sitter-highlight) | **win** | +275% |  |
-| Allocations, per highlight | vec.rs | 60 | 19 (tree-sitter-highlight) | loss | -68% | every token of a TextMate grammar carries a list of scopes, and each line a rule stack, allocated as the tokenizer goes (as vscode-textmate's are); syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes |
-| Allocations, per highlight | jquery.js | 264,689 | 817 (tree-sitter-highlight) | loss | -100% | every token of a TextMate grammar carries a list of scopes, and each line a rule stack, allocated as the tokenizer goes (as vscode-textmate's are); syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes |
-| Allocations, per highlight | scanner.ts | 130,374 | 285 (tree-sitter-highlight) | loss | -100% | every token of a TextMate grammar carries a list of scopes, and each line a rule stack, allocated as the tokenizer goes (as vscode-textmate's are); syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes |
-| Allocations, per highlight | argparse.py | 43,995 | 17 (tree-sitter-highlight) | loss | -100% | every token of a TextMate grammar carries a list of scopes, and each line a rule stack, allocated as the tokenizer goes (as vscode-textmate's are); syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes |
-| Allocations, per highlight | server.go | 46,716 | 17 (tree-sitter-highlight) | loss | -100% | every token of a TextMate grammar carries a list of scopes, and each line a rule stack, allocated as the tokenizer goes (as vscode-textmate's are); syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes |
-| Allocations, per highlight | bootstrap.css | 147,990 | 21 (tree-sitter-highlight) | loss | -100% | every token of a TextMate grammar carries a list of scopes, and each line a rule stack, allocated as the tokenizer goes (as vscode-textmate's are); syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes |
-| Allocations, per highlight | twitter.json | 66 | 21 (tree-sitter-highlight) | loss | -68% | every token of a TextMate grammar carries a list of scopes, and each line a rule stack, allocated as the tokenizer goes (as vscode-textmate's are); syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes |
-| Allocations, per highlight | RELEASES.md | 301,399 | 2,563,941 (syntect) | **win** | +751% |  |
+| Highlight to HTML, MB/s | vec.rs | 62.9 | 11.0 (tree-sitter-highlight) | **win** | +474% |  |
+| Highlight to HTML, MB/s | jquery.js | 10.6 | 6.32 (tree-sitter-highlight) | **win** | +68% |  |
+| Highlight to HTML, MB/s | scanner.ts | 12.0 | 8.37 (tree-sitter-highlight) | **win** | +44% |  |
+| Highlight to HTML, MB/s | argparse.py | 18.7 | 9.55 (tree-sitter-highlight) | **win** | +96% |  |
+| Highlight to HTML, MB/s | server.go | 18.3 | 11.1 (tree-sitter-highlight) | **win** | +65% |  |
+| Highlight to HTML, MB/s | bootstrap.css | 12.1 | 9.34 (tree-sitter-highlight) | **win** | +30% |  |
+| Highlight to HTML, MB/s | twitter.json | 84.6 | 19.0 (tree-sitter-highlight) | **win** | +344% |  |
+| Highlight to HTML, MB/s | RELEASES.md | 18.5 | 4.76 (Shiki) | **win** | +290% |  |
+| First highlight in a new process, ms | vec.rs | 0.288 | 13.9 (tree-sitter-highlight) | **win** | +4739% |  |
+| First highlight in a new process, ms | jquery.js | 5.62 | 11.3 (tree-sitter-highlight) | **win** | +101% |  |
+| First highlight in a new process, ms | scanner.ts | 4.48 | 15.6 (tree-sitter-highlight) | **win** | +248% |  |
+| First highlight in a new process, ms | argparse.py | 1.27 | 5.72 (tree-sitter-highlight) | **win** | +351% |  |
+| First highlight in a new process, ms | server.go | 1.37 | 1.59 (tree-sitter-highlight) | **win** | +16% |  |
+| First highlight in a new process, ms | bootstrap.css | 1.94 | 0.694 (tree-sitter-highlight) | loss | -64% | a TextMate grammar is read from its JSON and its rules built on first use (its patterns are stored compiled), with the grammars it includes; tree-sitter's parsers are compiled C tables, ready at once |
+| First highlight in a new process, ms | twitter.json | 0.304 | 0.216 (tree-sitter-highlight) | loss | -29% | JSON has a fast lexer, so no grammar is read: the time is the first lookup making the list of the 72 languages (0.1 ms) and the theme read from its JSON for the inline styles (0.08 ms); tree-sitter writes classes and has no theme |
+| First highlight in a new process, ms | RELEASES.md | 22.9 | 42.2 (syntect) | **win** | +84% |  |
+| Latency, p99 µs | Rust 1 KB | 49.1 | 453 (tree-sitter-highlight) | **win** | +822% |  |
+| Allocations, per highlight | vec.rs | 60 | 19 (tree-sitter-highlight) | loss | -68% | Rust has a fast lexer: what's counted is the HTML, one string grown as it's written (by doubling), and the style of each scope met, made once |
+| Allocations, per highlight | jquery.js | 62,057 | 817 (tree-sitter-highlight) | loss | -99% | a TextMate grammar's rule stack has a frame for each begin rule entered (as vscode-textmate's has), and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some; syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes |
+| Allocations, per highlight | scanner.ts | 61,508 | 285 (tree-sitter-highlight) | loss | -100% | a TextMate grammar's rule stack has a frame for each begin rule entered (as vscode-textmate's has), and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some; syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes |
+| Allocations, per highlight | argparse.py | 17,838 | 17 (tree-sitter-highlight) | loss | -100% | a TextMate grammar's rule stack has a frame for each begin rule entered (as vscode-textmate's has), and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some; syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes |
+| Allocations, per highlight | server.go | 30,709 | 17 (tree-sitter-highlight) | loss | -100% | a TextMate grammar's rule stack has a frame for each begin rule entered (as vscode-textmate's has), and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some; syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes |
+| Allocations, per highlight | bootstrap.css | 56,640 | 21 (tree-sitter-highlight) | loss | -100% | a TextMate grammar's rule stack has a frame for each begin rule entered (as vscode-textmate's has), and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some; syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes |
+| Allocations, per highlight | twitter.json | 66 | 21 (tree-sitter-highlight) | loss | -68% | JSON has a fast lexer: what's counted is the HTML, one string grown as it's written (by doubling), and the style of each scope met, made once |
+| Allocations, per highlight | RELEASES.md | 49,768 | 2,563,941 (syntect) | **win** | +5052% |  |
 | Peak heap, per highlight | vec.rs | 504.6 KB | 1.13 MB (syntect) | **win** | +125% |  |
-| Peak heap, per highlight | jquery.js | 1.98 MB | 2.26 MB (syntect) | **win** | +14% |  |
-| Peak heap, per highlight | scanner.ts | 2.57 MB | 1.36 MB (tree-sitter-highlight) | loss | -47% | the HTML with inline styles (`style="color:#…"` on every token, and every scope's span) is larger than tree-sitter's classes; the rest is a line's tokens at a time |
-| Peak heap, per highlight | argparse.py | 1.32 MB | 577.2 KB (syntect) | loss | -56% | the HTML with inline styles (`style="color:#…"` on every token, and every scope's span) is larger than tree-sitter's classes; the rest is a line's tokens at a time |
-| Peak heap, per highlight | server.go | 1.60 MB | 671.9 KB (tree-sitter-highlight) | loss | -58% | the HTML with inline styles (`style="color:#…"` on every token, and every scope's span) is larger than tree-sitter's classes; the rest is a line's tokens at a time |
-| Peak heap, per highlight | bootstrap.css | 2.19 MB | 2.25 MB (syntect) | tie | +3% | the HTML with inline styles (`style="color:#…"` on every token, and every scope's span) is larger than tree-sitter's classes; the rest is a line's tokens at a time |
+| Peak heap, per highlight | jquery.js | 3.14 MB | 2.26 MB (syntect) | loss | -28% | the HTML with inline styles (`style="color:#…"` on every token, and every scope's span) is larger than tree-sitter's classes, and grows by doubling; and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some (a third peaks at about half) |
+| Peak heap, per highlight | scanner.ts | 5.40 MB | 1.36 MB (tree-sitter-highlight) | loss | -75% | the HTML with inline styles (`style="color:#…"` on every token, and every scope's span) is larger than tree-sitter's classes, and grows by doubling; and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some (a third peaks at about half) |
+| Peak heap, per highlight | argparse.py | 1.38 MB | 577.2 KB (syntect) | loss | -58% | the HTML with inline styles (`style="color:#…"` on every token, and every scope's span) is larger than tree-sitter's classes, and grows by doubling; and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some (a third peaks at about half) |
+| Peak heap, per highlight | server.go | 2.59 MB | 671.9 KB (tree-sitter-highlight) | loss | -74% | the HTML with inline styles (`style="color:#…"` on every token, and every scope's span) is larger than tree-sitter's classes, and grows by doubling; and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some (a third peaks at about half) |
+| Peak heap, per highlight | bootstrap.css | 2.38 MB | 2.25 MB (syntect) | loss | -5% | the HTML with inline styles (`style="color:#…"` on every token, and every scope's span) is larger than tree-sitter's classes, and grows by doubling; and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some (a third peaks at about half) |
 | Peak heap, per highlight | twitter.json | 1.99 MB | 2.69 MB (tree-sitter-highlight) | **win** | +35% |  |
-| Peak heap, per highlight | RELEASES.md | 4.67 MB | 4.48 MB (syntect) | loss | -4% | the HTML with inline styles (`style="color:#…"` on every token, and every scope's span) is larger than tree-sitter's classes; the rest is a line's tokens at a time |
-| Threads: MB/s in total | vec.rs × 8 | 267 | 42.1 (tree-sitter-highlight) | **win** | +536% |  |
-| Threads: MB/s in total | vec.rs × 12 | 263 | 29.5 (tree-sitter-highlight) | **win** | +793% |  |
-| Threads: MB/s in total | server.go × 8 | 8.10 | 26.6 (tree-sitter-highlight) | loss | -70% | each thread highlights its own copy with its own highlighter, so the single-thread result holds thread for thread |
-| Threads: MB/s in total | server.go × 12 | 14.3 | 35.9 (tree-sitter-highlight) | loss | -60% | each thread highlights its own copy with its own highlighter, so the single-thread result holds thread for thread |
-| Clean release build, s | clean build | 4.72 s | 7.47 s (tree-sitter-highlight) | **win** | +58% |  |
-| Binary size (fat LTO, stripped) | binary | 5.70 MB | 1.90 MB (syntect) | loss | -67% | the default build embeds every grammar (4.9 MB of JSON) for 72 languages; the other probes have a few languages, or syntect's packed definitions; features keep only the languages a program wants |
+| Peak heap, per highlight | RELEASES.md | 4.40 MB | 4.48 MB (syntect) | tie | +2% | the HTML with inline styles (`style="color:#…"` on every token, and every scope's span) is larger than tree-sitter's classes, and grows by doubling; and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some (a third peaks at about half) |
+| Threads: MB/s in total | vec.rs × 8 | 243 | 51.4 (tree-sitter-highlight) | **win** | +374% |  |
+| Threads: MB/s in total | vec.rs × 12 | 328 | 52.4 (tree-sitter-highlight) | **win** | +526% |  |
+| Threads: MB/s in total | server.go × 8 | 76.2 | 47.1 (tree-sitter-highlight) | **win** | +62% |  |
+| Threads: MB/s in total | server.go × 12 | 96.8 | 60.5 (tree-sitter-highlight) | **win** | +60% |  |
+| Clean release build, s | clean build | 4.77 s | 6.31 s (tree-sitter-highlight) | **win** | +32% |  |
+| Binary size (fat LTO, stripped) | binary | 7.56 MB | 1.90 MB (syntect) | loss | -75% | the default build embeds every grammar (4.9 MB of JSON, and their patterns compiled, 2 MB) for 72 languages; the other probes have a few languages, or syntect's packed definitions; features keep only the languages a program wants |
 
 **Not yet publishable:**
 
 - 1 run(s); publishing needs 3
-- 2026-12-15T07:07:03Z: a quick run
-- 2026-12-15T07:07:03Z: html started at load 29.9 (over 2)
-- 2026-12-15T07:07:03Z: cold started at load 32.0 (over 2)
-- 2026-12-15T07:07:03Z: latency started at load 31.2 (over 2)
-- 2026-12-15T07:07:03Z: memory started at load 30.8 (over 2)
-- 2026-12-15T07:07:03Z: threads started at load 32.9 (over 1)
-- 2026-12-15T07:07:03Z: build started at load 52.1 (over 2)
-- 2026-12-15T07:07:03Z: forgo timed against itself differs by 4.8% on jquery.js
-- 2026-12-15T07:07:03Z: forgo timed against itself differs by 4.4% on argparse.py
-- 2026-12-15T07:07:03Z: forgo timed against itself differs by 4.0% on server.go
-- 2026-12-15T07:07:03Z: forgo timed against itself differs by 14.3% on bootstrap.css
-- 2026-12-15T07:07:03Z: forgo timed against itself differs by 3.5% on twitter.json
-- 2026-12-15T07:07:03Z: forgo timed against itself differs by 11.6% on RELEASES.md
+- 2026-12-16T16:31:20Z: a quick run
+- 2026-12-16T16:31:20Z: html started at load 10.3 (over 2)
+- 2026-12-16T16:31:20Z: cold started at load 9.2 (over 2)
+- 2026-12-16T16:31:20Z: latency started at load 9.1 (over 2)
+- 2026-12-16T16:31:20Z: memory started at load 9.1 (over 2)
+- 2026-12-16T16:31:20Z: threads started at load 9.1 (over 1)
+- 2026-12-16T16:31:20Z: build started at load 12.3 (over 2)
 
 ## The highlighters
 
@@ -89,12 +83,12 @@ MB/s of source highlighted and written as HTML, higher is better; "—" where a 
 
 | Crate | vec.rs | jquery.js | scanner.ts | argparse.py | server.go | bootstrap.css | twitter.json | RELEASES.md |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| forgo_lib_syntax_highlight | **61.1** | 1.75 | 1.90 | 4.43 | 4.12 | 1.46 | 81.4 | 5.40 |
-| forgo_lib_syntax_highlight (again) | **61.1** | 1.67 | 1.86 | 4.64 | 4.29 | 1.25 | **84.4** | **6.12** |
-| forgo_lib_syntax_highlight (TextMate) | 7.99 | 1.80 | 1.93 | 4.55 | 4.10 | 1.26 | 14.3 | 6.00 |
-| syntect | 0.411 | 0.376 | — | 0.492 | 1.14 | 0.638 | 5.84 | 1.05 |
-| tree-sitter-highlight | 10.8 | **6.10** | **8.17** | **9.42** | **10.9** | **9.10** | 19.1 | — |
-| Shiki | 1.48 | 0.624 | 0.626 | 0.777 | 0.863 | 0.312 | 3.90 | 3.67 |
+| forgo_lib_syntax_highlight | 62.9 | **10.6** | 12.0 | 18.7 | **18.3** | **12.1** | **84.6** | 18.5 |
+| forgo_lib_syntax_highlight (again) | **63.0** | **10.6** | 12.0 | 18.8 | **18.3** | 12.0 | 83.9 | 18.5 |
+| forgo_lib_syntax_highlight (TextMate) | 30.3 | 10.0 | **12.1** | **18.9** | 18.2 | **12.1** | 29.0 | **18.6** |
+| syntect | 0.531 | 0.447 | — | 0.511 | 1.14 | 0.747 | 6.34 | 1.21 |
+| tree-sitter-highlight | 11.0 | 6.32 | 8.37 | 9.55 | 11.1 | 9.34 | 19.0 | — |
+| Shiki | 1.68 | 0.691 | 0.701 | 1.15 | 1.13 | 0.373 | 5.28 | 4.76 |
 
 No number:
 
@@ -118,11 +112,11 @@ Milliseconds from nothing loaded to the HTML of the input's first 2 KB, in a fre
 
 | Crate | vec.rs | jquery.js | scanner.ts | argparse.py | server.go | bootstrap.css | twitter.json | RELEASES.md |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| forgo_lib_syntax_highlight | **0.285** | 128 | 80.9 | **3.12** | 14.0 | 20.2 | 0.551 | 53.5 |
-| forgo_lib_syntax_highlight (TextMate) | 3.62 | 139 | 84.3 | 5.06 | 16.0 | 22.0 | 2.93 | 52.6 |
-| syntect | 16.0 | 29.9 | — | 9.67 | 13.1 | 29.5 | 2.49 | **42.5** |
-| tree-sitter-highlight | 13.9 | **12.0** | **17.1** | 5.72 | **1.61** | **0.863** | **0.447** | — |
-| Shiki | 77.5 | 214 | 165 | 102 | 98.7 | 133 | 76.7 | 103 |
+| forgo_lib_syntax_highlight | **0.288** | **5.62** | **4.48** | **1.27** | **1.37** | 1.94 | 0.304 | 22.9 |
+| forgo_lib_syntax_highlight (TextMate) | 2.56 | 6.92 | 5.78 | 2.86 | 3.02 | 3.59 | 2.41 | **22.7** |
+| syntect | 14.9 | 29.8 | — | 9.59 | 12.9 | 29.5 | 2.48 | 42.2 |
+| tree-sitter-highlight | 13.9 | 11.3 | 15.6 | 5.72 | 1.59 | **0.694** | **0.216** | — |
+| Shiki | 61.1 | 186 | 143 | 68.5 | 83.0 | 111 | 64.2 | 69.1 |
 
 No number:
 
@@ -135,11 +129,11 @@ Single highlights of a 1 KB Rust module to HTML, each timed on its own: µs at e
 
 | Highlighter | cold | p50 | p90 | p99 | p99.9 |
 |---|--:|--:|--:|--:|--:|
-| forgo_lib_syntax_highlight | 350 | 47.2 | 48.1 | 119 | 1,543 |
-| forgo_lib_syntax_highlight (TextMate) | 6,100 | 270 | 277 | 1,344 | 5,656 |
-| syntect | 26,674 | 1,930 | 2,006 | 7,459 | 27,076 |
-| tree-sitter-highlight | 14,143 | 174 | 176 | 447 | 2,329 |
-| Shiki | 15,865 | 1,331 | 1,411 | 4,755 | 12,423 |
+| forgo_lib_syntax_highlight | 347 | 47.1 | 47.7 | 49.1 | 66.6 |
+| forgo_lib_syntax_highlight (TextMate) | 3,000 | 82.2 | 83.1 | 88.1 | 193 |
+| syntect | 25,644 | 1,929 | 1,948 | 3,479 | 5,236 |
+| tree-sitter-highlight | 17,903 | 174 | 178 | 453 | 585 |
+| Shiki | 23,756 | 1,313 | 1,355 | 3,077 | 4,429 |
 
 ## Memory
 
@@ -149,8 +143,8 @@ Counted by a separate binary with a counting allocator (the timed ones use the s
 
 | Crate | vec.rs | jquery.js | scanner.ts | argparse.py | server.go | bootstrap.css | twitter.json | RELEASES.md |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| forgo_lib_syntax_highlight | 60 | 264,689 | 130,374 | 43,995 | 46,716 | 147,990 | 66 | **301,399** |
-| forgo_lib_syntax_highlight (TextMate) | 38,290 | 264,689 | 130,374 | 43,995 | 46,716 | 147,990 | 269,532 | **301,399** |
+| forgo_lib_syntax_highlight | 60 | 62,057 | 61,508 | 17,838 | 30,709 | 56,640 | 66 | **49,768** |
+| forgo_lib_syntax_highlight (TextMate) | 13,192 | 62,057 | 61,508 | 17,838 | 30,709 | 56,640 | 42,186 | **49,768** |
 | syntect | 1,163,018 | 2,710,760 | — | 968,174 | 608,609 | 2,076,497 | 1,195,706 | 2,563,941 |
 | tree-sitter-highlight | **19** | **817** | **285** | **17** | **17** | **21** | **21** | — |
 
@@ -163,9 +157,9 @@ No number:
 
 | Crate | vec.rs | jquery.js | scanner.ts | argparse.py | server.go | bootstrap.css | twitter.json | RELEASES.md |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| forgo_lib_syntax_highlight | **504.6 KB** | **1.98 MB** | 2.57 MB | 1.32 MB | 1.60 MB | **2.19 MB** | **1.99 MB** | 4.67 MB |
-| forgo_lib_syntax_highlight (TextMate) | 676.4 KB | **1.98 MB** | 2.57 MB | 1.32 MB | 1.60 MB | **2.19 MB** | 2.01 MB | 4.67 MB |
-| syntect | 1.13 MB | 2.26 MB | — | **577.2 KB** | 1.14 MB | 2.25 MB | 4.48 MB | **4.48 MB** |
+| forgo_lib_syntax_highlight | **504.6 KB** | 3.14 MB | 5.40 MB | 1.38 MB | 2.59 MB | 2.38 MB | **1.99 MB** | **4.40 MB** |
+| forgo_lib_syntax_highlight (TextMate) | 743.3 KB | 3.14 MB | 5.40 MB | 1.38 MB | 2.59 MB | 2.38 MB | 2.00 MB | **4.40 MB** |
+| syntect | 1.13 MB | **2.26 MB** | — | **577.2 KB** | 1.14 MB | **2.25 MB** | 4.48 MB | 4.48 MB |
 | tree-sitter-highlight | 1.34 MB | 2.70 MB | **1.36 MB** | 671.9 KB | **671.9 KB** | 2.69 MB | 2.69 MB | — |
 
 No number:
@@ -177,9 +171,9 @@ No number:
 
 | Crate | vec.rs | jquery.js | scanner.ts | argparse.py | server.go | bootstrap.css | twitter.json | RELEASES.md |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| forgo_lib_syntax_highlight | **505.5 KB** | **2.04 MB** | 2.65 MB | 1.35 MB | 1.78 MB | **2.21 MB** | **1.99 MB** | 4.73 MB |
-| forgo_lib_syntax_highlight (TextMate) | 699.1 KB | **2.04 MB** | 2.65 MB | 1.35 MB | 1.78 MB | **2.21 MB** | 2.01 MB | 4.73 MB |
-| syntect | 1.14 MB | 2.26 MB | — | **579.5 KB** | 1.14 MB | 2.26 MB | 4.48 MB | **4.48 MB** |
+| forgo_lib_syntax_highlight | **505.5 KB** | 3.26 MB | 5.65 MB | 1.48 MB | 2.89 MB | 2.43 MB | **1.99 MB** | **4.44 MB** |
+| forgo_lib_syntax_highlight (TextMate) | 766.6 KB | 3.26 MB | 5.65 MB | 1.48 MB | 2.89 MB | 2.43 MB | 2.00 MB | **4.44 MB** |
+| syntect | 1.14 MB | **2.26 MB** | — | **579.5 KB** | 1.14 MB | **2.26 MB** | 4.48 MB | 4.48 MB |
 | tree-sitter-highlight | 1.34 MB | 2.70 MB | **1.36 MB** | 672.3 KB | **672.3 KB** | 2.69 MB | 2.69 MB | — |
 
 No number:
@@ -195,19 +189,19 @@ Each thread highlights its own copy of the input to HTML in a loop; MB/s summed 
 
 | Crate | 1 thread | 2 threads | 4 threads | 8 threads | 12 threads |
 |---|--:|--:|--:|--:|--:|
-| forgo_lib_syntax_highlight | **57.0** | **104** | **184** | **267** | **263** |
-| forgo_lib_syntax_highlight (TextMate) | 6.51 | 14.2 | 18.3 | 28.8 | 30.3 |
-| syntect | 0.443 | 0.728 | 1.05 | 1.50 | 1.47 |
-| tree-sitter-highlight | 9.10 | 15.8 | 33.2 | 42.1 | 29.5 |
+| forgo_lib_syntax_highlight | **62.3** | **105** | **181** | **243** | **328** |
+| forgo_lib_syntax_highlight (TextMate) | 29.1 | 46.0 | 74.8 | 122 | 151 |
+| syntect | 0.482 | 0.779 | 1.36 | 2.01 | 2.39 |
+| tree-sitter-highlight | 10.8 | 17.0 | 32.6 | 51.4 | 52.4 |
 
 **server.go:**
 
 | Crate | 1 thread | 2 threads | 4 threads | 8 threads | 12 threads |
 |---|--:|--:|--:|--:|--:|
-| forgo_lib_syntax_highlight | 2.45 | 6.01 | 4.76 | 8.10 | 14.3 |
-| forgo_lib_syntax_highlight (TextMate) | 4.51 | 5.11 | 3.16 | 7.83 | 14.1 |
-| syntect | 0.660 | 1.13 | 0.890 | 2.12 | 2.57 |
-| tree-sitter-highlight | **9.67** | **14.4** | **11.3** | **26.6** | **35.9** |
+| forgo_lib_syntax_highlight | 18.7 | **31.9** | 46.2 | **76.2** | **96.8** |
+| forgo_lib_syntax_highlight (TextMate) | **18.8** | 31.0 | **48.4** | 68.4 | 88.2 |
+| syntect | 1.03 | 1.71 | 2.58 | 3.51 | 3.83 |
+| tree-sitter-highlight | 11.0 | 16.9 | 29.1 | 47.1 | 60.5 |
 
 ## Build time and binary size
 
@@ -215,9 +209,9 @@ A small program per highlighter (read a file, highlight it as Rust to HTML, prin
 
 | Highlighter | release | release, `-j1` | check | debug | size | size, `opt-level = "z"` |
 |---|--:|--:|--:|--:|--:|--:|
-| forgo_lib_syntax_highlight | 4.72 s | 15.2 s | 1.50 s | 2.67 s | 5.70 MB | 5.48 MB |
-| syntect | 10.8 s | 61.6 s | 8.23 s | 11.5 s | 1.90 MB | 1.43 MB |
-| tree-sitter-highlight | 7.47 s | 27.9 s | 2.72 s | 4.09 s | 2.45 MB | 2.06 MB |
+| forgo_lib_syntax_highlight | 4.77 s | 15.8 s | 1.34 s | 2.45 s | 7.56 MB | 7.32 MB |
+| syntect | 8.53 s | 44.0 s | 3.49 s | 4.87 s | 1.90 MB | 1.43 MB |
+| tree-sitter-highlight | 6.31 s | 24.2 s | 2.46 s | 3.01 s | 2.45 MB | 2.06 MB |
 
 forgo_lib_syntax_highlight's defaults hold all 72 of VS Code's languages; tree-sitter's probe holds Rust only, syntect's its packed definitions for some 70 languages.
 
@@ -233,5 +227,5 @@ The runs:
 
 | Started (UTC) | Commit | Profile | Seconds | Load at start of each section |
 |---|---|---|--:|---|
-| 2026-12-15T07:07:03Z | `f532c66fe47f` | release, quick | 424 | html 29.9, cold 32.0, latency 31.2, memory 30.8, threads 32.9, build 52.1, size 52.1 |
+| 2026-12-16T16:31:20Z | `375a08d9b39a` | release, quick | 321 | html 10.3, cold 9.2, latency 9.1, memory 9.1, threads 9.1, build 12.3, size 12.3 |
 
