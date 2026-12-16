@@ -38,3 +38,11 @@ built-in data from them. Likewise `python3 -I scripts/grammars.py vscode-data`
 generates the built-in grammars (`grammars/`, with `grammars/NOTICES.md`)
 and `src/textmate/builtin.rs` from VS Code's extensions, and prints the
 `lang-*` features for `Cargo.toml`.
+
+The grammars' patterns compiled ahead, `grammars/programs/<scope>.bin`,
+are written by `cargo test -p forgo_lib_syntax_highlight --lib
+write_stored_programs -- --ignored`: after the grammars change, and after
+any change to the regex compiler. `stored_programs_are_current` fails
+until they're written again (it makes each file as the compiler now would
+and compares the bytes), and `stored_programs_read_back` checks that
+every stored program reads back as what compiling its pattern gives.

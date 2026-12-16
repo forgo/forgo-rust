@@ -213,6 +213,10 @@ grammar's scopes on every Rust file of this repository (354 files,
   Code's `cgmanifest.json` files, with those projects' notices from its
   `ThirdPartyNotices.txt`, in `grammars/NOTICES.md`. All are permissive:
   MIT, BSD, Apache-2.0, and TextMate's bundle licence.
+- **Compiled ahead:** `grammars/programs/<scope>.bin` holds each
+  grammar's patterns compiled by this crate's regex compiler, compressed
+  (2.0 MB in all, against 4.9 MB of JSON), under the same licences as
+  the grammars they come from. A test keeps them what the compiler makes.
 
 VS Code's `source.c.platform` grammar, which no grammar includes, is left
 out.

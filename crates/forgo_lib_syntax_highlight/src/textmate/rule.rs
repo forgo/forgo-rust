@@ -327,24 +327,38 @@ fn resolve_anchors(source: &str, allow_a: bool, allow_g: bool) -> String {
 /// that hold it. A grammar includes the same patterns in many places
 /// (`$self` and repository rules), so its scanners hold far more patterns
 /// than it has: TypeScript's 312 fill 5,613 places on a long file.
-#[derive(Default)]
-pub(crate) struct Regexes(Mutex<HashMap<String, Option<Arc<Regex>>>>);
+pub(crate) struct Regexes {
+    compiled: Mutex<HashMap<String, Option<Arc<Regex>>>>,
+    /// The stored files of the grammar's grammars (see `stored`).
+    files: Box<[usize]>,
+}
 
 impl Regexes {
+    /// For a grammar made of the grammars with these scopes.
+    pub(crate) fn new<'a>(scopes: impl Iterator<Item = &'a str>) -> Regexes {
+        Regexes {
+            compiled: Mutex::default(),
+            files: super::stored::files(scopes).into_boxed_slice(),
+        }
+    }
+
     /// The pattern compiled (`None` if it doesn't compile).
     fn get(&self, source: &str) -> Option<Arc<Regex>> {
         // Compiled outside the lock: two threads may both compile a
         // pattern, and the first to finish is kept.
         if let Some(r) = self
-            .0
+            .compiled
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(source)
         {
             return r.clone();
         }
-        let r = Regex::new(source).ok().map(Arc::new);
-        self.0
+        // A built-in grammar's pattern is read as compiled ahead.
+        let r = super::stored::regex(&self.files, source)
+            .or_else(|| Regex::new(source).ok())
+            .map(Arc::new);
+        self.compiled
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .entry(source.to_string())

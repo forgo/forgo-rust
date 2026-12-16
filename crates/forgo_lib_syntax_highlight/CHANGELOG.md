@@ -95,6 +95,11 @@ The first release (not yet published).
   and what follows a node is worked out only for the repeats that use
   it. Compiling every pattern of the 83 grammars takes 128 ms instead of
   168.
+- Built-in grammars' patterns are compiled ahead (`grammars/programs/`,
+  2.0 MB compressed): a program's first highlight reads them instead of
+  compiling. First highlights of 2 KB: CSS 9.0 to 1.9 ms, TypeScript 9.9
+  to 4.5, JavaScript 11 to 5.6, Go 2.4 to 1.3, Python 1.9 to 1.2, Markdown
+  24 to 21.
 - Grammars are read and their rules built in half the time: a rule's
   keys are read in one pass, its patterns aren't copied character by
   character, raw rules aren't cloned, and repositories aren't copied

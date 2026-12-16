@@ -15,6 +15,7 @@ mod matcher;
 mod plist;
 mod raw;
 mod rule;
+mod stored;
 mod tokenize;
 
 #[cfg(test)]
