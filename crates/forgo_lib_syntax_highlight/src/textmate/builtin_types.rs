@@ -1,10 +1,11 @@
 //! What `builtin.rs` (generated) lists.
 
-/// A built-in grammar: its scope, its JSON, and the scopes it's injected
-/// into.
+/// A built-in grammar: its scope, its JSON, its patterns compiled ahead
+/// (see `stored`), and the scopes it's injected into.
 pub(crate) struct BuiltinGrammar {
     pub(crate) scope: &'static str,
     pub(crate) json: &'static str,
+    pub(crate) programs: &'static [u8],
     pub(crate) inject_to: &'static [&'static str],
 }
 

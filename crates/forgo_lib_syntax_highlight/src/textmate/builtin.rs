@@ -10,171 +10,171 @@ use super::builtin_types::{BuiltinGrammar, BuiltinLanguage};
 pub(crate) fn grammars() -> Vec<BuiltinGrammar> {
     let mut v = Vec::new();
     #[cfg(any(feature = "lang-javascript", feature = "lang-javascriptreact"))]
-    v.push(BuiltinGrammar { scope: "documentation.injection.js.jsx", json: include_str!("../../grammars/documentation.injection.js.jsx.json"), inject_to: &["source.js", "source.js.jsx"] });
+    v.push(BuiltinGrammar { scope: "documentation.injection.js.jsx", json: include_str!("../../grammars/documentation.injection.js.jsx.json"), programs: include_bytes!("../../grammars/programs/documentation.injection.js.jsx.bin"), inject_to: &["source.js", "source.js.jsx"] });
     #[cfg(any(feature = "lang-typescript", feature = "lang-typescriptreact"))]
-    v.push(BuiltinGrammar { scope: "documentation.injection.ts", json: include_str!("../../grammars/documentation.injection.ts.json"), inject_to: &["source.ts", "source.tsx"] });
+    v.push(BuiltinGrammar { scope: "documentation.injection.ts", json: include_str!("../../grammars/documentation.injection.ts.json"), programs: include_bytes!("../../grammars/programs/documentation.injection.ts.bin"), inject_to: &["source.ts", "source.tsx"] });
     #[cfg(feature = "lang-markdown")]
-    v.push(BuiltinGrammar { scope: "markdown.math.block", json: include_str!("../../grammars/markdown.math.block.json"), inject_to: &["text.html.markdown"] });
+    v.push(BuiltinGrammar { scope: "markdown.math.block", json: include_str!("../../grammars/markdown.math.block.json"), programs: include_bytes!("../../grammars/programs/markdown.math.block.bin"), inject_to: &["text.html.markdown"] });
     #[cfg(feature = "lang-markdown")]
-    v.push(BuiltinGrammar { scope: "markdown.math.codeblock", json: include_str!("../../grammars/markdown.math.codeblock.json"), inject_to: &["text.html.markdown"] });
+    v.push(BuiltinGrammar { scope: "markdown.math.codeblock", json: include_str!("../../grammars/markdown.math.codeblock.json"), programs: include_bytes!("../../grammars/programs/markdown.math.codeblock.bin"), inject_to: &["text.html.markdown"] });
     #[cfg(feature = "lang-markdown")]
-    v.push(BuiltinGrammar { scope: "markdown.math.inline", json: include_str!("../../grammars/markdown.math.inline.json"), inject_to: &["text.html.markdown"] });
+    v.push(BuiltinGrammar { scope: "markdown.math.inline", json: include_str!("../../grammars/markdown.math.inline.json"), programs: include_bytes!("../../grammars/programs/markdown.math.inline.bin"), inject_to: &["text.html.markdown"] });
     #[cfg(feature = "lang-vb")]
-    v.push(BuiltinGrammar { scope: "source.asp.vb.net", json: include_str!("../../grammars/source.asp.vb.net.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.asp.vb.net", json: include_str!("../../grammars/source.asp.vb.net.json"), programs: include_bytes!("../../grammars/programs/source.asp.vb.net.bin"), inject_to: &[] });
     #[cfg(feature = "lang-bat")]
-    v.push(BuiltinGrammar { scope: "source.batchfile", json: include_str!("../../grammars/source.batchfile.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.batchfile", json: include_str!("../../grammars/source.batchfile.json"), programs: include_bytes!("../../grammars/programs/source.batchfile.bin"), inject_to: &[] });
     #[cfg(feature = "lang-c")]
-    v.push(BuiltinGrammar { scope: "source.c", json: include_str!("../../grammars/source.c.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.c", json: include_str!("../../grammars/source.c.json"), programs: include_bytes!("../../grammars/programs/source.c.bin"), inject_to: &[] });
     #[cfg(feature = "lang-clojure")]
-    v.push(BuiltinGrammar { scope: "source.clojure", json: include_str!("../../grammars/source.clojure.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.clojure", json: include_str!("../../grammars/source.clojure.json"), programs: include_bytes!("../../grammars/programs/source.clojure.bin"), inject_to: &[] });
     #[cfg(feature = "lang-coffeescript")]
-    v.push(BuiltinGrammar { scope: "source.coffee", json: include_str!("../../grammars/source.coffee.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.coffee", json: include_str!("../../grammars/source.coffee.json"), programs: include_bytes!("../../grammars/programs/source.coffee.bin"), inject_to: &[] });
     #[cfg(feature = "lang-cpp")]
-    v.push(BuiltinGrammar { scope: "source.cpp", json: include_str!("../../grammars/source.cpp.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.cpp", json: include_str!("../../grammars/source.cpp.json"), programs: include_bytes!("../../grammars/programs/source.cpp.bin"), inject_to: &[] });
     #[cfg(feature = "lang-cpp_embedded_latex")]
-    v.push(BuiltinGrammar { scope: "source.cpp.embedded.latex", json: include_str!("../../grammars/source.cpp.embedded.latex.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.cpp.embedded.latex", json: include_str!("../../grammars/source.cpp.embedded.latex.json"), programs: include_bytes!("../../grammars/programs/source.cpp.embedded.latex.bin"), inject_to: &[] });
     #[cfg(feature = "lang-cpp")]
-    v.push(BuiltinGrammar { scope: "source.cpp.embedded.macro", json: include_str!("../../grammars/source.cpp.embedded.macro.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.cpp.embedded.macro", json: include_str!("../../grammars/source.cpp.embedded.macro.json"), programs: include_bytes!("../../grammars/programs/source.cpp.embedded.macro.bin"), inject_to: &[] });
     #[cfg(feature = "lang-csharp")]
-    v.push(BuiltinGrammar { scope: "source.cs", json: include_str!("../../grammars/source.cs.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.cs", json: include_str!("../../grammars/source.cs.json"), programs: include_bytes!("../../grammars/programs/source.cs.bin"), inject_to: &[] });
     #[cfg(feature = "lang-css")]
-    v.push(BuiltinGrammar { scope: "source.css", json: include_str!("../../grammars/source.css.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.css", json: include_str!("../../grammars/source.css.json"), programs: include_bytes!("../../grammars/programs/source.css.bin"), inject_to: &[] });
     #[cfg(feature = "lang-less")]
-    v.push(BuiltinGrammar { scope: "source.css.less", json: include_str!("../../grammars/source.css.less.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.css.less", json: include_str!("../../grammars/source.css.less.json"), programs: include_bytes!("../../grammars/programs/source.css.less.bin"), inject_to: &[] });
     #[cfg(feature = "lang-scss")]
-    v.push(BuiltinGrammar { scope: "source.css.scss", json: include_str!("../../grammars/source.css.scss.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.css.scss", json: include_str!("../../grammars/source.css.scss.json"), programs: include_bytes!("../../grammars/programs/source.css.scss.bin"), inject_to: &[] });
     #[cfg(feature = "lang-cuda-cpp")]
-    v.push(BuiltinGrammar { scope: "source.cuda-cpp", json: include_str!("../../grammars/source.cuda-cpp.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.cuda-cpp", json: include_str!("../../grammars/source.cuda-cpp.json"), programs: include_bytes!("../../grammars/programs/source.cuda-cpp.bin"), inject_to: &[] });
     #[cfg(feature = "lang-dart")]
-    v.push(BuiltinGrammar { scope: "source.dart", json: include_str!("../../grammars/source.dart.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.dart", json: include_str!("../../grammars/source.dart.json"), programs: include_bytes!("../../grammars/programs/source.dart.bin"), inject_to: &[] });
     #[cfg(feature = "lang-diff")]
-    v.push(BuiltinGrammar { scope: "source.diff", json: include_str!("../../grammars/source.diff.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.diff", json: include_str!("../../grammars/source.diff.json"), programs: include_bytes!("../../grammars/programs/source.diff.bin"), inject_to: &[] });
     #[cfg(feature = "lang-dockerfile")]
-    v.push(BuiltinGrammar { scope: "source.dockerfile", json: include_str!("../../grammars/source.dockerfile.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.dockerfile", json: include_str!("../../grammars/source.dockerfile.json"), programs: include_bytes!("../../grammars/programs/source.dockerfile.bin"), inject_to: &[] });
     #[cfg(feature = "lang-dotenv")]
-    v.push(BuiltinGrammar { scope: "source.dotenv", json: include_str!("../../grammars/source.dotenv.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.dotenv", json: include_str!("../../grammars/source.dotenv.json"), programs: include_bytes!("../../grammars/programs/source.dotenv.bin"), inject_to: &[] });
     #[cfg(feature = "lang-fsharp")]
-    v.push(BuiltinGrammar { scope: "source.fsharp", json: include_str!("../../grammars/source.fsharp.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.fsharp", json: include_str!("../../grammars/source.fsharp.json"), programs: include_bytes!("../../grammars/programs/source.fsharp.bin"), inject_to: &[] });
     #[cfg(feature = "lang-go")]
-    v.push(BuiltinGrammar { scope: "source.go", json: include_str!("../../grammars/source.go.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.go", json: include_str!("../../grammars/source.go.json"), programs: include_bytes!("../../grammars/programs/source.go.bin"), inject_to: &[] });
     #[cfg(feature = "lang-groovy")]
-    v.push(BuiltinGrammar { scope: "source.groovy", json: include_str!("../../grammars/source.groovy.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.groovy", json: include_str!("../../grammars/source.groovy.json"), programs: include_bytes!("../../grammars/programs/source.groovy.bin"), inject_to: &[] });
     #[cfg(feature = "lang-hlsl")]
-    v.push(BuiltinGrammar { scope: "source.hlsl", json: include_str!("../../grammars/source.hlsl.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.hlsl", json: include_str!("../../grammars/source.hlsl.json"), programs: include_bytes!("../../grammars/programs/source.hlsl.bin"), inject_to: &[] });
     #[cfg(feature = "lang-ignore")]
-    v.push(BuiltinGrammar { scope: "source.ignore", json: include_str!("../../grammars/source.ignore.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.ignore", json: include_str!("../../grammars/source.ignore.json"), programs: include_bytes!("../../grammars/programs/source.ignore.bin"), inject_to: &[] });
     #[cfg(any(feature = "lang-ini", feature = "lang-properties"))]
-    v.push(BuiltinGrammar { scope: "source.ini", json: include_str!("../../grammars/source.ini.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.ini", json: include_str!("../../grammars/source.ini.json"), programs: include_bytes!("../../grammars/programs/source.ini.bin"), inject_to: &[] });
     #[cfg(feature = "lang-java")]
-    v.push(BuiltinGrammar { scope: "source.java", json: include_str!("../../grammars/source.java.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.java", json: include_str!("../../grammars/source.java.json"), programs: include_bytes!("../../grammars/programs/source.java.bin"), inject_to: &[] });
     #[cfg(feature = "lang-javascript")]
-    v.push(BuiltinGrammar { scope: "source.js", json: include_str!("../../grammars/source.js.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.js", json: include_str!("../../grammars/source.js.json"), programs: include_bytes!("../../grammars/programs/source.js.bin"), inject_to: &[] });
     #[cfg(feature = "lang-javascriptreact")]
-    v.push(BuiltinGrammar { scope: "source.js.jsx", json: include_str!("../../grammars/source.js.jsx.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.js.jsx", json: include_str!("../../grammars/source.js.jsx.json"), programs: include_bytes!("../../grammars/programs/source.js.jsx.bin"), inject_to: &[] });
     #[cfg(any(feature = "lang-coffeescript", feature = "lang-markdown", feature = "lang-markdown_latex_combined"))]
-    v.push(BuiltinGrammar { scope: "source.js.regexp", json: include_str!("../../grammars/source.js.regexp.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.js.regexp", json: include_str!("../../grammars/source.js.regexp.json"), programs: include_bytes!("../../grammars/programs/source.js.regexp.bin"), inject_to: &[] });
     #[cfg(feature = "lang-json")]
-    v.push(BuiltinGrammar { scope: "source.json", json: include_str!("../../grammars/source.json.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.json", json: include_str!("../../grammars/source.json.json"), programs: include_bytes!("../../grammars/programs/source.json.bin"), inject_to: &[] });
     #[cfg(feature = "lang-jsonc")]
-    v.push(BuiltinGrammar { scope: "source.json.comments", json: include_str!("../../grammars/source.json.comments.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.json.comments", json: include_str!("../../grammars/source.json.comments.json"), programs: include_bytes!("../../grammars/programs/source.json.comments.bin"), inject_to: &[] });
     #[cfg(feature = "lang-snippets")]
-    v.push(BuiltinGrammar { scope: "source.json.comments.snippets", json: include_str!("../../grammars/source.json.comments.snippets.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.json.comments.snippets", json: include_str!("../../grammars/source.json.comments.snippets.json"), programs: include_bytes!("../../grammars/programs/source.json.comments.snippets.bin"), inject_to: &[] });
     #[cfg(feature = "lang-jsonl")]
-    v.push(BuiltinGrammar { scope: "source.json.lines", json: include_str!("../../grammars/source.json.lines.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.json.lines", json: include_str!("../../grammars/source.json.lines.json"), programs: include_bytes!("../../grammars/programs/source.json.lines.bin"), inject_to: &[] });
     #[cfg(feature = "lang-julia")]
-    v.push(BuiltinGrammar { scope: "source.julia", json: include_str!("../../grammars/source.julia.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.julia", json: include_str!("../../grammars/source.julia.json"), programs: include_bytes!("../../grammars/programs/source.julia.bin"), inject_to: &[] });
     #[cfg(feature = "lang-lua")]
-    v.push(BuiltinGrammar { scope: "source.lua", json: include_str!("../../grammars/source.lua.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.lua", json: include_str!("../../grammars/source.lua.json"), programs: include_bytes!("../../grammars/programs/source.lua.bin"), inject_to: &[] });
     #[cfg(feature = "lang-makefile")]
-    v.push(BuiltinGrammar { scope: "source.makefile", json: include_str!("../../grammars/source.makefile.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.makefile", json: include_str!("../../grammars/source.makefile.json"), programs: include_bytes!("../../grammars/programs/source.makefile.bin"), inject_to: &[] });
     #[cfg(feature = "lang-objective-c")]
-    v.push(BuiltinGrammar { scope: "source.objc", json: include_str!("../../grammars/source.objc.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.objc", json: include_str!("../../grammars/source.objc.json"), programs: include_bytes!("../../grammars/programs/source.objc.bin"), inject_to: &[] });
     #[cfg(feature = "lang-objective-cpp")]
-    v.push(BuiltinGrammar { scope: "source.objcpp", json: include_str!("../../grammars/source.objcpp.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.objcpp", json: include_str!("../../grammars/source.objcpp.json"), programs: include_bytes!("../../grammars/programs/source.objcpp.bin"), inject_to: &[] });
     #[cfg(feature = "lang-perl")]
-    v.push(BuiltinGrammar { scope: "source.perl", json: include_str!("../../grammars/source.perl.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.perl", json: include_str!("../../grammars/source.perl.json"), programs: include_bytes!("../../grammars/programs/source.perl.bin"), inject_to: &[] });
     #[cfg(feature = "lang-raku")]
-    v.push(BuiltinGrammar { scope: "source.perl.6", json: include_str!("../../grammars/source.perl.6.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.perl.6", json: include_str!("../../grammars/source.perl.6.json"), programs: include_bytes!("../../grammars/programs/source.perl.6.bin"), inject_to: &[] });
     #[cfg(feature = "lang-php")]
-    v.push(BuiltinGrammar { scope: "source.php", json: include_str!("../../grammars/source.php.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.php", json: include_str!("../../grammars/source.php.json"), programs: include_bytes!("../../grammars/programs/source.php.bin"), inject_to: &[] });
     #[cfg(feature = "lang-powershell")]
-    v.push(BuiltinGrammar { scope: "source.powershell", json: include_str!("../../grammars/source.powershell.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.powershell", json: include_str!("../../grammars/source.powershell.json"), programs: include_bytes!("../../grammars/programs/source.powershell.bin"), inject_to: &[] });
     #[cfg(feature = "lang-python")]
-    v.push(BuiltinGrammar { scope: "source.python", json: include_str!("../../grammars/source.python.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.python", json: include_str!("../../grammars/source.python.json"), programs: include_bytes!("../../grammars/programs/source.python.bin"), inject_to: &[] });
     #[cfg(feature = "lang-r")]
-    v.push(BuiltinGrammar { scope: "source.r", json: include_str!("../../grammars/source.r.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.r", json: include_str!("../../grammars/source.r.json"), programs: include_bytes!("../../grammars/programs/source.r.bin"), inject_to: &[] });
     #[cfg(any(feature = "lang-cpp", feature = "lang-cpp_embedded_latex", feature = "lang-cuda-cpp", feature = "lang-markdown", feature = "lang-markdown_latex_combined"))]
-    v.push(BuiltinGrammar { scope: "source.regexp.python", json: include_str!("../../grammars/source.regexp.python.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.regexp.python", json: include_str!("../../grammars/source.regexp.python.json"), programs: include_bytes!("../../grammars/programs/source.regexp.python.bin"), inject_to: &[] });
     #[cfg(feature = "lang-restructuredtext")]
-    v.push(BuiltinGrammar { scope: "source.rst", json: include_str!("../../grammars/source.rst.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.rst", json: include_str!("../../grammars/source.rst.json"), programs: include_bytes!("../../grammars/programs/source.rst.bin"), inject_to: &[] });
     #[cfg(feature = "lang-ruby")]
-    v.push(BuiltinGrammar { scope: "source.ruby", json: include_str!("../../grammars/source.ruby.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.ruby", json: include_str!("../../grammars/source.ruby.json"), programs: include_bytes!("../../grammars/programs/source.ruby.bin"), inject_to: &[] });
     #[cfg(feature = "lang-rust")]
-    v.push(BuiltinGrammar { scope: "source.rust", json: include_str!("../../grammars/source.rust.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.rust", json: include_str!("../../grammars/source.rust.json"), programs: include_bytes!("../../grammars/programs/source.rust.bin"), inject_to: &[] });
     #[cfg(feature = "lang-scss")]
-    v.push(BuiltinGrammar { scope: "source.sassdoc", json: include_str!("../../grammars/source.sassdoc.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.sassdoc", json: include_str!("../../grammars/source.sassdoc.json"), programs: include_bytes!("../../grammars/programs/source.sassdoc.bin"), inject_to: &[] });
     #[cfg(feature = "lang-shaderlab")]
-    v.push(BuiltinGrammar { scope: "source.shaderlab", json: include_str!("../../grammars/source.shaderlab.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.shaderlab", json: include_str!("../../grammars/source.shaderlab.json"), programs: include_bytes!("../../grammars/programs/source.shaderlab.bin"), inject_to: &[] });
     #[cfg(feature = "lang-shellscript")]
-    v.push(BuiltinGrammar { scope: "source.shell", json: include_str!("../../grammars/source.shell.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.shell", json: include_str!("../../grammars/source.shell.json"), programs: include_bytes!("../../grammars/programs/source.shell.bin"), inject_to: &[] });
     #[cfg(feature = "lang-sql")]
-    v.push(BuiltinGrammar { scope: "source.sql", json: include_str!("../../grammars/source.sql.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.sql", json: include_str!("../../grammars/source.sql.json"), programs: include_bytes!("../../grammars/programs/source.sql.bin"), inject_to: &[] });
     #[cfg(feature = "lang-swift")]
-    v.push(BuiltinGrammar { scope: "source.swift", json: include_str!("../../grammars/source.swift.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.swift", json: include_str!("../../grammars/source.swift.json"), programs: include_bytes!("../../grammars/programs/source.swift.bin"), inject_to: &[] });
     #[cfg(feature = "lang-typescript")]
-    v.push(BuiltinGrammar { scope: "source.ts", json: include_str!("../../grammars/source.ts.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.ts", json: include_str!("../../grammars/source.ts.json"), programs: include_bytes!("../../grammars/programs/source.ts.bin"), inject_to: &[] });
     #[cfg(feature = "lang-typescriptreact")]
-    v.push(BuiltinGrammar { scope: "source.tsx", json: include_str!("../../grammars/source.tsx.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.tsx", json: include_str!("../../grammars/source.tsx.json"), programs: include_bytes!("../../grammars/programs/source.tsx.bin"), inject_to: &[] });
     #[cfg(any(feature = "lang-dockercompose", feature = "lang-yaml"))]
-    v.push(BuiltinGrammar { scope: "source.yaml", json: include_str!("../../grammars/source.yaml.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.yaml", json: include_str!("../../grammars/source.yaml.json"), programs: include_bytes!("../../grammars/programs/source.yaml.bin"), inject_to: &[] });
     #[cfg(any(feature = "lang-dockercompose", feature = "lang-yaml"))]
-    v.push(BuiltinGrammar { scope: "source.yaml.1.0", json: include_str!("../../grammars/source.yaml.1.0.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.yaml.1.0", json: include_str!("../../grammars/source.yaml.1.0.json"), programs: include_bytes!("../../grammars/programs/source.yaml.1.0.bin"), inject_to: &[] });
     #[cfg(any(feature = "lang-dockercompose", feature = "lang-yaml"))]
-    v.push(BuiltinGrammar { scope: "source.yaml.1.1", json: include_str!("../../grammars/source.yaml.1.1.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.yaml.1.1", json: include_str!("../../grammars/source.yaml.1.1.json"), programs: include_bytes!("../../grammars/programs/source.yaml.1.1.bin"), inject_to: &[] });
     #[cfg(any(feature = "lang-dockercompose", feature = "lang-yaml"))]
-    v.push(BuiltinGrammar { scope: "source.yaml.1.2", json: include_str!("../../grammars/source.yaml.1.2.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.yaml.1.2", json: include_str!("../../grammars/source.yaml.1.2.json"), programs: include_bytes!("../../grammars/programs/source.yaml.1.2.bin"), inject_to: &[] });
     #[cfg(any(feature = "lang-dockercompose", feature = "lang-yaml"))]
-    v.push(BuiltinGrammar { scope: "source.yaml.1.3", json: include_str!("../../grammars/source.yaml.1.3.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.yaml.1.3", json: include_str!("../../grammars/source.yaml.1.3.json"), programs: include_bytes!("../../grammars/programs/source.yaml.1.3.bin"), inject_to: &[] });
     #[cfg(any(feature = "lang-dockercompose", feature = "lang-yaml"))]
-    v.push(BuiltinGrammar { scope: "source.yaml.embedded", json: include_str!("../../grammars/source.yaml.embedded.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "source.yaml.embedded", json: include_str!("../../grammars/source.yaml.embedded.json"), programs: include_bytes!("../../grammars/programs/source.yaml.embedded.bin"), inject_to: &[] });
     #[cfg(feature = "lang-bibtex")]
-    v.push(BuiltinGrammar { scope: "text.bibtex", json: include_str!("../../grammars/text.bibtex.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.bibtex", json: include_str!("../../grammars/text.bibtex.json"), programs: include_bytes!("../../grammars/programs/text.bibtex.bin"), inject_to: &[] });
     #[cfg(feature = "lang-git-commit")]
-    v.push(BuiltinGrammar { scope: "text.git-commit", json: include_str!("../../grammars/text.git-commit.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.git-commit", json: include_str!("../../grammars/text.git-commit.json"), programs: include_bytes!("../../grammars/programs/text.git-commit.bin"), inject_to: &[] });
     #[cfg(feature = "lang-git-rebase")]
-    v.push(BuiltinGrammar { scope: "text.git-rebase", json: include_str!("../../grammars/text.git-rebase.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.git-rebase", json: include_str!("../../grammars/text.git-rebase.json"), programs: include_bytes!("../../grammars/programs/text.git-rebase.bin"), inject_to: &[] });
     #[cfg(any(feature = "lang-handlebars", feature = "lang-html", feature = "lang-jade", feature = "lang-latex", feature = "lang-markdown", feature = "lang-markdown_latex_combined", feature = "lang-perl", feature = "lang-php", feature = "lang-ruby", feature = "lang-search-result"))]
-    v.push(BuiltinGrammar { scope: "text.html.basic", json: include_str!("../../grammars/text.html.basic.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.html.basic", json: include_str!("../../grammars/text.html.basic.json"), programs: include_bytes!("../../grammars/programs/text.html.basic.bin"), inject_to: &[] });
     #[cfg(feature = "lang-razor")]
-    v.push(BuiltinGrammar { scope: "text.html.cshtml", json: include_str!("../../grammars/text.html.cshtml.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.html.cshtml", json: include_str!("../../grammars/text.html.cshtml.json"), programs: include_bytes!("../../grammars/programs/text.html.cshtml.bin"), inject_to: &[] });
     #[cfg(feature = "lang-html")]
-    v.push(BuiltinGrammar { scope: "text.html.derivative", json: include_str!("../../grammars/text.html.derivative.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.html.derivative", json: include_str!("../../grammars/text.html.derivative.json"), programs: include_bytes!("../../grammars/programs/text.html.derivative.bin"), inject_to: &[] });
     #[cfg(feature = "lang-handlebars")]
-    v.push(BuiltinGrammar { scope: "text.html.handlebars", json: include_str!("../../grammars/text.html.handlebars.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.html.handlebars", json: include_str!("../../grammars/text.html.handlebars.json"), programs: include_bytes!("../../grammars/programs/text.html.handlebars.bin"), inject_to: &[] });
     #[cfg(feature = "lang-markdown")]
-    v.push(BuiltinGrammar { scope: "text.html.markdown", json: include_str!("../../grammars/text.html.markdown.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.html.markdown", json: include_str!("../../grammars/text.html.markdown.json"), programs: include_bytes!("../../grammars/programs/text.html.markdown.bin"), inject_to: &[] });
     #[cfg(feature = "lang-markdown-math")]
-    v.push(BuiltinGrammar { scope: "text.html.markdown.math", json: include_str!("../../grammars/text.html.markdown.math.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.html.markdown.math", json: include_str!("../../grammars/text.html.markdown.math.json"), programs: include_bytes!("../../grammars/programs/text.html.markdown.math.bin"), inject_to: &[] });
     #[cfg(any(feature = "lang-chatagent", feature = "lang-instructions", feature = "lang-prompt", feature = "lang-skill"))]
-    v.push(BuiltinGrammar { scope: "text.html.markdown.prompt", json: include_str!("../../grammars/text.html.markdown.prompt.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.html.markdown.prompt", json: include_str!("../../grammars/text.html.markdown.prompt.json"), programs: include_bytes!("../../grammars/programs/text.html.markdown.prompt.bin"), inject_to: &[] });
     #[cfg(feature = "lang-php")]
-    v.push(BuiltinGrammar { scope: "text.html.php", json: include_str!("../../grammars/text.html.php.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.html.php", json: include_str!("../../grammars/text.html.php.json"), programs: include_bytes!("../../grammars/programs/text.html.php.bin"), inject_to: &[] });
     #[cfg(feature = "lang-log")]
-    v.push(BuiltinGrammar { scope: "text.log", json: include_str!("../../grammars/text.log.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.log", json: include_str!("../../grammars/text.log.json"), programs: include_bytes!("../../grammars/programs/text.log.bin"), inject_to: &[] });
     #[cfg(feature = "lang-jade")]
-    v.push(BuiltinGrammar { scope: "text.pug", json: include_str!("../../grammars/text.pug.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.pug", json: include_str!("../../grammars/text.pug.json"), programs: include_bytes!("../../grammars/programs/text.pug.bin"), inject_to: &[] });
     #[cfg(feature = "lang-search-result")]
-    v.push(BuiltinGrammar { scope: "text.searchResult", json: include_str!("../../grammars/text.searchResult.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.searchResult", json: include_str!("../../grammars/text.searchResult.json"), programs: include_bytes!("../../grammars/programs/text.searchResult.bin"), inject_to: &[] });
     #[cfg(feature = "lang-tex")]
-    v.push(BuiltinGrammar { scope: "text.tex", json: include_str!("../../grammars/text.tex.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.tex", json: include_str!("../../grammars/text.tex.json"), programs: include_bytes!("../../grammars/programs/text.tex.bin"), inject_to: &[] });
     #[cfg(feature = "lang-latex")]
-    v.push(BuiltinGrammar { scope: "text.tex.latex", json: include_str!("../../grammars/text.tex.latex.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.tex.latex", json: include_str!("../../grammars/text.tex.latex.json"), programs: include_bytes!("../../grammars/programs/text.tex.latex.bin"), inject_to: &[] });
     #[cfg(feature = "lang-markdown_latex_combined")]
-    v.push(BuiltinGrammar { scope: "text.tex.markdown_latex_combined", json: include_str!("../../grammars/text.tex.markdown_latex_combined.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.tex.markdown_latex_combined", json: include_str!("../../grammars/text.tex.markdown_latex_combined.json"), programs: include_bytes!("../../grammars/programs/text.tex.markdown_latex_combined.bin"), inject_to: &[] });
     #[cfg(feature = "lang-xml")]
-    v.push(BuiltinGrammar { scope: "text.xml", json: include_str!("../../grammars/text.xml.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.xml", json: include_str!("../../grammars/text.xml.json"), programs: include_bytes!("../../grammars/programs/text.xml.bin"), inject_to: &[] });
     #[cfg(feature = "lang-xsl")]
-    v.push(BuiltinGrammar { scope: "text.xml.xsl", json: include_str!("../../grammars/text.xml.xsl.json"), inject_to: &[] });
+    v.push(BuiltinGrammar { scope: "text.xml.xsl", json: include_str!("../../grammars/text.xml.xsl.json"), programs: include_bytes!("../../grammars/programs/text.xml.xsl.bin"), inject_to: &[] });
     v
 }
 

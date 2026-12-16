@@ -503,6 +503,52 @@ differ. VM steps per byte: TypeScript 25.6 to 9.1, JavaScript 14.9 to
 same. CPU time on highlight loops (fat LTO): TypeScript −22%,
 JavaScript −10%, CSS, Python, Go −7 to −8%, Markdown −4%.
 
+### After C: one automaton per context goes to D
+
+With C2b, the VM is no longer the half of the time it was: the scanner
+asks each pattern of a context, about 35 short searches each time it's
+called (1.49 million for 42,000 calls on scanner.ts, all of them needed:
+a scanner that took its patterns from heaps, by where each one's next
+match can start, made exactly the same searches, checked call by call on
+every test, and was two to three times as slow). A cheaper memo and a
+first-byte look at the stretch each search covers were no faster either.
+One automaton per context, deciding for all its patterns in one pass,
+would take those searches away; that's the core of D, which the user chose
+to fold it into, built ahead of time there.
+
+### G1d: patterns compiled ahead
+
+What a first highlight spent after G1a–c (2 KB): TypeScript 7.3 of its
+9.5 ms compiling patterns, CSS 7.0 of 7.8, C++ 21.6 of 28.8, HTML 12.7 of
+15.2. Now each built-in grammar's patterns are stored compiled, in
+`grammars/programs/<scope>.bin` (behind the grammar's features, as its
+JSON): each pattern its scanners can ask for, in each form `\A` and `\G`
+take (9,918 programs from 6,354 patterns). A grammar's scanners look a
+pattern up there, by a 128-bit hash of its source, before compiling it;
+only in the files of the grammars it's made of.
+
+- **Format** (`regex/store.rs`): LEB128 numbers; every instruction, the
+  literal tables (only bytes with candidates), what says where matches
+  start; the character sets in a table the file's programs share (they
+  were 52 of 55 MB written in each program: 989 distinct sets, half a
+  megabyte). Each file: a sorted table of keys and where their programs
+  are, then the rest compressed with a small LZ77 (`store::compress`, a
+  few dozen lines to read back), decompressed when a pattern is first
+  found in it (Markdown holds 95 grammars: decompressing them all to look
+  cost more than it saved). 2.0 MB in all, against 4.9 MB of JSON.
+- **Kept current:** a test (`stored_programs_are_current`) makes each file
+  as the compiler now would and compares the bytes; another reads every
+  stored program back and compares it, instruction for instruction, with
+  what compiling gives. `write_stored_programs` (ignored) writes them
+  again, after any change to the compiler.
+
+First highlights of 2 KB (fat LTO): CSS 9.0 to 1.9 ms, TypeScript 9.9 to
+4.5, JavaScript 11 to 5.6, Go 2.4 to 1.3, Python 1.9 to 1.2, Markdown 24 to
+21; throughput the same. Against tree-sitter's: TypeScript (17.1),
+JavaScript (12.0), Go (1.6) and Python (5.7) win; CSS (0.86) doesn't.
+Markdown's rest is reading and building the 95 grammars its code blocks
+can hold (G1e). A binary with every language grows by 1.8 MB.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

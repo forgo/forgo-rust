@@ -182,6 +182,11 @@ os.makedirs(OUT_DIR, exist_ok=True)
 for name in os.listdir(OUT_DIR):
     if name.endswith(".json") and name != "languages.json":
         os.remove(os.path.join(OUT_DIR, name))
+# Each grammar's patterns compiled ahead (G1d), written by the crate's
+# `write_stored_programs` test: an empty file stands for none yet (its
+# patterns are compiled when wanted), and a test fails until it's written.
+PROGRAMS_DIR = os.path.join(OUT_DIR, "programs")
+os.makedirs(PROGRAMS_DIR, exist_ok=True)
 
 
 def rust_str(s):
@@ -230,7 +235,10 @@ for s in sorted(grammars):
         f.write(text)
     total += len(text.encode())
     rs.append("    " + cfg(features[s]))
-    rs.append("    v.push(BuiltinGrammar { scope: %s, json: include_str!(\"../../grammars/%s\"), inject_to: %s });" % (rust_str(s), fname, strs(g["inject_to"])))
+    programs = os.path.join(PROGRAMS_DIR, s + ".bin")
+    if not os.path.exists(programs):
+        open(programs, "wb").close()
+    rs.append("    v.push(BuiltinGrammar { scope: %s, json: include_str!(\"../../grammars/%s\"), programs: include_bytes!(\"../../grammars/programs/%s.bin\"), inject_to: %s });" % (rust_str(s), fname, s, strs(g["inject_to"])))
 rs.append("    v")
 rs.append("}")
 rs.append("")

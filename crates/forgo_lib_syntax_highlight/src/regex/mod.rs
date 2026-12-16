@@ -12,12 +12,14 @@ mod charset;
 mod compile;
 mod dfa;
 mod parse;
+pub(crate) mod store;
 mod unicode;
 mod vm;
 
 #[cfg(test)]
 mod tests;
 
+pub(crate) use charset::CharSet;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 pub(crate) use vm::Cache;
@@ -312,13 +314,61 @@ impl Regex {
         };
         let parsed = parse::parse(pattern, flags, options.capture_group)?;
         let prog = compile::compile(&parsed)?;
+        Ok(Regex::made(
+            pattern,
+            options,
+            prog,
+            parsed.groups.len() - 1,
+            parsed.names,
+        ))
+    }
+
+    /// A pattern compiled ahead, from [`store::encode`]'s bytes and its
+    /// file's sets (with the default options), if they read back.
+    pub(crate) fn stored(pattern: &str, bytes: &[u8], sets: &[charset::CharSet]) -> Option<Regex> {
+        let s = store::decode(bytes, sets)?;
+        Some(Regex::made(
+            pattern,
+            Options::default(),
+            s.prog,
+            s.groups,
+            s.names,
+        ))
+    }
+
+    /// The pattern compiled, as bytes for [`Regex::stored`] (`place`
+    /// giving each set's place in its file's table).
+    #[cfg(test)]
+    pub(crate) fn encoded(&self, place: impl FnMut(&charset::CharSet) -> usize) -> Vec<u8> {
+        store::encode(&self.prog, self.groups, &self.names, place)
+    }
+
+    /// The pattern's sets.
+    #[cfg(test)]
+    pub(crate) fn sets(&self) -> &[charset::CharSet] {
+        &self.prog.sets
+    }
+
+    /// All of what the pattern compiled to, written out (to compare).
+    #[cfg(test)]
+    pub(crate) fn described(&self) -> String {
+        format!("{:?} {} {:?}", self.prog, self.groups, self.names)
+    }
+
+    fn made(
+        pattern: &str,
+        options: Options,
+        prog: Prog,
+        groups: usize,
+        names: Vec<(String, Vec<usize>)>,
+    ) -> Regex {
         // Tried at one place only, a pattern has nothing to filter.
         let tried_once = !matches!(prog.anchor, Anchor::None | Anchor::LineStart);
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        Ok(Regex {
+        Regex {
             prog,
-            groups: parsed.groups.len() - 1,
-            names: parsed.names,
+            groups,
+            names,
             source: pattern.into(),
             options,
             nfa: OnceLock::new(),
@@ -327,7 +377,7 @@ impl Regex {
             steps: AtomicU64::new(0),
             cost: AtomicU32::new(0),
             id: NEXT.fetch_add(1, Ordering::Relaxed),
-        })
+        }
     }
 
     /// How many capture groups (not counting the whole match).

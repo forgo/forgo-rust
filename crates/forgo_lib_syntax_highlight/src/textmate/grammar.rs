@@ -184,6 +184,7 @@ impl Grammar {
             }
         }
         injections.sort_by_key(|i| i.priority);
+        let regexes = Regexes::new(b.instances.iter().map(|(raw, _)| raw.scope_name.as_str()));
         let rules: Vec<Rule> = b
             .rules
             .into_iter()
@@ -207,7 +208,7 @@ impl Grammar {
             injections,
             scanners: (0..n).map(|_| Scanners::default()).collect(),
             while_scanners: (0..n).map(|_| Scanners::default()).collect(),
-            regexes: Regexes::default(),
+            regexes,
         }
     }
 
