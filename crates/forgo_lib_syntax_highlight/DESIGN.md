@@ -676,6 +676,29 @@ Still made at a fourth render of the same text: some transitions of
 automata (TypeScript 33, Python 240, Go 295; none of one pattern's), why
 not yet known: perhaps 3% of Go's render.
 
+### D4: allocations
+
+Counted by call site (a backtrace for one allocation in 64, in a second
+highlight to HTML), what a highlight allocated beyond the rule stack's
+frames was lists made again for every line or token: the line with its
+newline, its tokens and its `while` rules; a token's scopes, where they
+don't share the last token's; and, whenever the scopes change, the names
+and flags for matching injections' selectors. Each is now kept and
+emptied for the next, and a scanner whose patterns are all in its
+automaton keeps no list of what each found. 30-79%
+fewer allocations (jquery.js 208,885 to 64,880, RELEASES.md 247,152 to
+52,101), and 6-14% faster.
+
+What's left:
+
+- **The rule stack's frames**, a few for every begin rule (half to two
+  thirds of what's left). They could be kept when popped and used again.
+- **Captures of more than eight groups**, which share an allocation.
+- **Automata made during the measured highlight**: a context's is made
+  at its 256th scan, so a second highlight still makes some. A third of
+  scanner.ts peaks at 3.1 MB and allocates 41,642 times, where the second
+  peaks at 6.5 MB and allocates 64,318 times.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

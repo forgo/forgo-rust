@@ -29,7 +29,8 @@ pub(crate) use raw::RawGrammar;
 pub(crate) use tokenize::vscode_tokens;
 #[allow(unused_imports)]
 pub(crate) use tokenize::{
-    ScopeNode, Scopes, Stack, Token, Tokenizer, hash_stack, scope_names, stacks_equal,
+    ScopeNode, Scopes, Stack, Token, Tokenizer, hash_stack, scope_names, scope_names_into,
+    stacks_equal,
 };
 
 pub(crate) use builtin::{grammars as builtin_grammars, languages as builtin_languages};

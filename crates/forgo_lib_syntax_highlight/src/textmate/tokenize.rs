@@ -141,13 +141,19 @@ impl std::hash::Hasher for MixHasher {
 /// The scopes from the outermost.
 pub(crate) fn scope_names(list: &Scopes) -> Vec<Scope> {
     let mut v = Vec::new();
+    scope_names_into(list, &mut v);
+    v
+}
+
+/// [`scope_names`] into `out` (emptied first).
+pub(crate) fn scope_names_into(list: &Scopes, out: &mut Vec<Scope>) {
+    out.clear();
     let mut n = list.as_ref();
     while let Some(node) = n {
-        v.push(node.scope);
+        out.push(node.scope);
         n = node.parent.as_ref();
     }
-    v.reverse();
-    v
+    out.reverse();
 }
 
 /// Same scopes, by name.
@@ -401,6 +407,12 @@ pub(crate) struct Tokenizer<'g> {
     injected: Option<(Scopes, Vec<bool>)>,
     /// Lists for [`Tokenizer::handle_captures`], kept for the next.
     spare: Vec<Vec<(Scopes, usize)>>,
+    /// The line with its newline, kept for the next.
+    text: String,
+    /// Scope names, kept for matching injections' selectors.
+    names: Vec<&'static str>,
+    /// The `while` rules of a stack, kept from line to line.
+    whiles: Vec<Stack>,
 }
 
 impl<'g> Tokenizer<'g> {
@@ -415,6 +427,9 @@ impl<'g> Tokenizer<'g> {
             line: 0,
             injected: None,
             spare: Vec::new(),
+            text: String::new(),
+            names: Vec::new(),
+            whiles: Vec::new(),
         }
     }
 
@@ -437,27 +452,48 @@ impl<'g> Tokenizer<'g> {
         })
     }
 
-    /// Tokenizes `line` (without its line break) after `prev` (`None` for
-    /// the first line). The tokens cover the line and the `\n` added to it,
-    /// as vscode-textmate tokenizes; the stack is the state for the next
-    /// line.
+    /// [`Tokenizer::tokenize_line_into`], into a new list.
+    #[cfg(test)]
     pub(crate) fn tokenize_line(
         &mut self,
         line: &str,
         prev: Option<&Stack>,
     ) -> (Vec<Token>, Stack) {
+        let mut tokens = Vec::new();
+        let stack = self.tokenize_line_into(line, prev, &mut tokens);
+        (tokens, stack)
+    }
+
+    /// Tokenizes `line` (without its line break) after `prev` (`None` for
+    /// the first line), into `tokens` (emptied first: a list kept from line
+    /// to line doesn't allocate). The tokens cover the line and the `\n`
+    /// added to it, as vscode-textmate tokenizes; the stack is the state
+    /// for the next line.
+    pub(crate) fn tokenize_line_into(
+        &mut self,
+        line: &str,
+        prev: Option<&Stack>,
+        tokens: &mut Vec<Token>,
+    ) -> Stack {
         let (first, stack) = match prev {
             None => (true, self.initial()),
             Some(s) => (false, s.clone()),
         };
         self.line = next_line();
-        let mut text = String::with_capacity(line.len() + 1);
+        let mut text = std::mem::take(&mut self.text);
+        text.clear();
         text.push_str(line);
         text.push('\n');
-        let mut out = Tokens::default();
+        tokens.clear();
+        let mut out = Tokens {
+            tokens: std::mem::take(tokens),
+            last_end: 0,
+        };
         self.epoch = self.fresh_epoch();
         let stack = self.tokenize_string(&text, first, 0, stack, &mut out, true, 0);
-        (out.tokens, stack)
+        self.text = text;
+        *tokens = out.tokens;
+        stack
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -633,7 +669,7 @@ impl<'g> Tokenizer<'g> {
     ) -> (Stack, usize, bool, i64) {
         let g = self.g;
         let mut anchor: i64 = if stack.begin_captured_eol { 0 } else { -1 };
-        let mut whiles: Vec<Stack> = Vec::new();
+        let mut whiles = std::mem::take(&mut self.whiles);
         let mut node = Some(stack.clone());
         while let Some(n) = node {
             if matches!(g.rule(n.rule).kind, Kind::BeginWhile { .. }) {
@@ -686,6 +722,8 @@ impl<'g> Tokenizer<'g> {
                 }
             }
         }
+        whiles.clear();
+        self.whiles = whiles;
         (stack, line_pos, is_first_line, anchor)
     }
 
@@ -742,14 +780,20 @@ impl<'g> Tokenizer<'g> {
         // Which selectors match: the same for every scan of a stack.
         let known = matches!(&self.injected, Some((s, _)) if same_list(s, &stack.content_scopes));
         if !known {
-            let names = scope_names(&stack.content_scopes);
-            let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect();
-            let flags = g
-                .injections
-                .iter()
-                .map(|i| i.matcher.matches(&names))
-                .collect();
+            // The lists kept from the last time.
+            let mut names = std::mem::take(&mut self.names);
+            names.clear();
+            let mut n = stack.content_scopes.as_ref();
+            while let Some(node) = n {
+                names.push(node.scope.as_str());
+                n = node.parent.as_ref();
+            }
+            names.reverse();
+            let mut flags = self.injected.take().map(|(_, f)| f).unwrap_or_default();
+            flags.clear();
+            flags.extend(g.injections.iter().map(|i| i.matcher.matches(&names)));
             self.injected = Some((stack.content_scopes.clone(), flags));
+            self.names = names;
         }
         let mut best: Option<(usize, i8, (RuleId, Captures))> = None;
         for (i, inj) in g.injections.iter().enumerate() {

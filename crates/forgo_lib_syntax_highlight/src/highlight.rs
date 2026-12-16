@@ -5,7 +5,7 @@ use crate::html;
 use crate::language::{Language, State};
 use crate::render::Render;
 use crate::scope::Scope;
-use crate::textmate::{ScopeNode, Scopes, Tokenizer, scope_names};
+use crate::textmate::{ScopeNode, Scopes, Token, Tokenizer, scope_names_into};
 use std::sync::Arc;
 
 /// Highlights code in one language, into any [`Render`]: HTML, ANSI, or
@@ -28,6 +28,10 @@ pub struct Highlighter<'l> {
     tokenizer: Option<Tokenizer<'l>>,
     /// Scopes, kept between tokens so comparing them doesn't allocate.
     scratch: Vec<Scope>,
+    /// A line's tokens, kept from line to line.
+    tokens: Vec<Token>,
+    /// A token's scopes, kept from token to token.
+    names: Vec<Scope>,
 }
 
 impl<'l> Highlighter<'l> {
@@ -37,6 +41,8 @@ impl<'l> Highlighter<'l> {
             language,
             tokenizer: None,
             scratch: Vec::new(),
+            tokens: Vec::new(),
+            names: Vec::new(),
         }
     }
 
@@ -129,11 +135,12 @@ impl<'l> Highlighter<'l> {
             .tokenizer
             .get_or_insert_with(|| Tokenizer::new(grammar));
         let (content, ending) = split_ending(line);
-        let (tokens, stack) = tokenizer.tokenize_line(content, state.stack.as_ref());
+        let stack = tokenizer.tokenize_line_into(content, state.stack.as_ref(), &mut self.tokens);
+        let tokens = &self.tokens;
         // The scopes of the token before: tokens share their scopes'
         // outer part, so each needs comparing only below it.
         let mut before: Option<&Scopes> = None;
-        for t in &tokens {
+        for t in tokens {
             // The text of the token; the one for the newline the tokenizer
             // adds is the line's own ending.
             let text = if t.start >= content.len() {
@@ -148,9 +155,9 @@ impl<'l> Highlighter<'l> {
                 Some(b)
                     if reopen_below(b, &t.scopes, &mut state.scopes, &mut self.scratch, out) => {}
                 _ => {
-                    let scopes = scope_names(&t.scopes);
+                    scope_names_into(&t.scopes, &mut self.names);
                     // The first is the grammar's own scope, open already.
-                    reopen(&mut state.scopes, scopes.get(1..).unwrap_or(&[]), out);
+                    reopen(&mut state.scopes, self.names.get(1..).unwrap_or(&[]), out);
                 }
             }
             before = Some(&t.scopes);
