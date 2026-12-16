@@ -7,10 +7,10 @@
 //! keeps its own stack, so no input can overflow the call stack, and that
 //! gives up past a limit on backtracking, so no input can hang it.
 
-mod ast;
+pub(crate) mod ast;
 mod charset;
 mod compile;
-mod dfa;
+pub(crate) mod dfa;
 mod parse;
 pub(crate) mod store;
 mod unicode;
@@ -532,9 +532,66 @@ impl Regex {
         asking.steps = 0;
     }
 
+    /// One try of the VM at `pos` (the search having started at `start`):
+    /// a match that starts there, if any. A try that gives up finds
+    /// nothing.
+    pub(crate) fn try_at(
+        &self,
+        text: &str,
+        pos: usize,
+        start: usize,
+        cache: &mut Cache,
+    ) -> Option<Captures> {
+        let bytes = text.as_bytes();
+        if let Some(first) = &self.prog.first
+            && !bytes.get(pos).is_some_and(|&b| first[b as usize])
+        {
+            return None;
+        }
+        if let Some(ascii) = self.prog.boundary
+            && !vm::boundary_at(bytes, pos, ascii)
+        {
+            return None;
+        }
+        // What must come before, and where a branch can start.
+        if let Some(b) = &self.prog.before
+            && !match pos {
+                0 => b.at_start,
+                _ => b.bytes[bytes[pos - 1] as usize],
+            }
+        {
+            return None;
+        }
+        if let Some(s) = &self.prog.starts
+            && !((s.line && (pos == 0 || bytes[pos - 1] == b'\n'))
+                || (s.search && pos == start)
+                || (s.text && pos == 0)
+                || bytes.get(pos).is_some_and(|&b| s.bytes[b as usize]))
+        {
+            return None;
+        }
+        match self.prog.anchor {
+            Anchor::SearchStart if pos != start => return None,
+            Anchor::TextStart if pos != 0 => return None,
+            Anchor::LineStart if pos > 0 && bytes[pos - 1] != b'\n' => return None,
+            _ => {}
+        }
+        let mut run = vm::Run {
+            prog: &self.prog,
+            text: bytes,
+            search_start: start,
+            budget: DEFAULT_LIMIT,
+            steps: 0,
+        };
+        match run.run(self.prog.start, pos, cache) {
+            Ok(true) => Some(Captures::new(&cache.slots)),
+            _ => None,
+        }
+    }
+
     /// This pattern's NFA, made the first time it's wanted (from its
     /// source, parsed again).
-    fn nfa(&self) -> Option<&Arc<dfa::Nfa>> {
+    pub(crate) fn nfa(&self) -> Option<&Arc<dfa::Nfa>> {
         self.nfa
             .get_or_init(|| {
                 let flags = Flags {

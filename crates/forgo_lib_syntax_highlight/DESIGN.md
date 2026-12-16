@@ -549,6 +549,43 @@ JavaScript (12.0), Go (1.6) and Python (5.7) win; CSS (0.86) doesn't.
 Markdown's rest is reading and building the 95 grammars its code blocks
 can hold (G1e). A binary with every language grows by 1.8 MB.
 
+### D1: one automaton per context
+
+D (see "Generated lexers"), started with what C couldn't do pattern by
+pattern: a scanner searched each of its patterns, about 35 short searches
+every time it was asked. Now a scanner asked often (256 times) has one
+automaton for its patterns:
+
+- **Made from its patterns' own.** Each pattern's NFA (C1's, made once
+  whatever scanners have it) is copied in, its `Match` tagged with its
+  place (`Nfa::union`); a DFA state knows which patterns it holds the
+  match of, and which it still has states of. A pattern of more than
+  8,000 states stays out.
+- **Asked once at each place.** From where the search starts, place by
+  place, the DFA reads until no pattern it hasn't ruled out could still
+  be told apart (or 256 bytes: then each it hasn't ruled out counts), and
+  the patterns that could match there are tried by the VM in order, one
+  try each, with their cheap checks first (first byte, what comes before,
+  where a branch can start). The first that matches is the earliest at the
+  first place, so as before.
+- **In three steps.** A scanner's `end` and `while` patterns aren't in its
+  automaton, so scanners that differ only in them share one (and its DFA,
+  per thread): a grammar keeps automata by the patterns in them. They're
+  searched first, as before and remembered (an `end` often matches far on:
+  a long line of `]`, searched from each place up to the next, made a test
+  of nesting take two minutes); the automaton is asked only up to where
+  they match; the patterns too big for it are searched last, up to the
+  best found.
+
+In the tests every scanner has its automaton from the first time it's
+asked, and every answer is checked against the patterns searched one by
+one; dropping one candidate fails five tests. With fat LTO: TypeScript
+4.2 to 9.3 MB/s, JavaScript 3.3 to 7.8, Python 6.3 to 14.2, Go 6.6 to 13.7,
+CSS 5.4 to 9.3, Markdown 8.9 to 12.5, Go on 8 threads +46%; first
+highlights the same, but Go's 4% slower (its many scanners each make an
+automaton). Against tree-sitter's (the recorded quick run): TypeScript
+8.2, JavaScript 6.1, Python 9.4, Go 10.9 and CSS 9.1 MB/s.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

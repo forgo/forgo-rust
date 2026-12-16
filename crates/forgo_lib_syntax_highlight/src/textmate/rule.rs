@@ -2,6 +2,7 @@
 //! a pattern's source with `\z` rewritten, its `\A` and `\G` disabled where
 //! they can't match, and back references to `begin` filled into `end`.
 
+use crate::regex::dfa::{Dfa, Nfa};
 use crate::regex::{Cache, Captures, Regex};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -331,7 +332,13 @@ pub(crate) struct Regexes {
     compiled: Mutex<HashMap<String, Option<Arc<Regex>>>>,
     /// The stored files of the grammar's grammars (see `stored`).
     files: Box<[usize]>,
+    /// The grammar's scanners' automata, by the patterns in them: scanners
+    /// that differ only in their `end` share one.
+    unions: Unions,
 }
+
+/// Automata by the patterns in them (their addresses, in order).
+type Unions = Arc<Mutex<HashMap<Vec<usize>, Option<Arc<Union>>>>>;
 
 impl Regexes {
     /// For a grammar made of the grammars with these scopes.
@@ -339,6 +346,7 @@ impl Regexes {
         Regexes {
             compiled: Mutex::default(),
             files: super::stored::files(scopes).into_boxed_slice(),
+            unions: Unions::default(),
         }
     }
 
@@ -378,6 +386,48 @@ pub(crate) struct Scanner {
     anchored: Vec<bool>,
     /// Identifies the scanner in a [`ScanMemo`].
     id: u64,
+    /// How often it's been asked, until its automaton is made.
+    calls: std::sync::atomic::AtomicU32,
+    /// Its patterns but its `end` and `while` (in the automaton, if an NFA
+    /// can be made of them), and where the grammar keeps automata.
+    members: Vec<usize>,
+    unions: Unions,
+    /// Its automaton, made once it's been asked [`HOT`] times, and the
+    /// patterns searched each on its own: its `end` and `while`, and those
+    /// too big for an NFA.
+    union: OnceLock<Option<Made>>,
+}
+
+/// A scanner's automaton, and the patterns it searches each on its own, in
+/// order: its `end` and `while` (searched first, up to where they match),
+/// and those too big for an NFA (searched last, up to the best found).
+struct Made {
+    union: Arc<Union>,
+    ends: Vec<usize>,
+    big: Vec<usize>,
+}
+
+/// Patterns in one automaton (those an NFA can be made of), shared by the
+/// scanners that have them: each one's place, its tag.
+struct Union {
+    nfa: Arc<Nfa>,
+    kept: Vec<bool>,
+    /// Identifies it for its DFAs in [`UNIONS`].
+    id: u64,
+}
+
+/// Calls before a scanner's automaton is made (in the tests, made at once,
+/// and every call checked against the patterns searched one by one).
+const HOT: u32 = 256;
+
+/// Bytes an automaton reads from a place before taking every pattern it
+/// hasn't ruled out as one that could match there.
+const READ: usize = 256;
+
+thread_local! {
+    /// Each scanner's DFA, on this thread.
+    static UNIONS: std::cell::RefCell<HashMap<u64, Dfa, IdHash>> =
+        std::cell::RefCell::new(HashMap::default());
 }
 
 /// What each pattern of each scanner last found on the current text: a
@@ -475,7 +525,170 @@ impl Scanner {
                 .collect(),
             anchored: sources.iter().map(|(s, _)| has_g_anchor(s)).collect(),
             id: next_scanner_id(),
+            calls: std::sync::atomic::AtomicU32::new(0),
+            members: sources
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, id))| *id != END_RULE && *id != WHILE_RULE)
+                .map(|(i, _)| i)
+                .collect(),
+            unions: regexes.unions.clone(),
+            union: OnceLock::new(),
         }
+    }
+
+    /// Its automaton, and the patterns searched each on its own, made the
+    /// first time they're wanted.
+    fn union(&self) -> Option<&Made> {
+        self.union
+            .get_or_init(|| {
+                let regexes: Vec<Option<&Arc<Regex>>> = self
+                    .members
+                    .iter()
+                    .map(|&i| self.patterns[i].0.as_ref())
+                    .collect();
+                let key: Vec<usize> = regexes
+                    .iter()
+                    .map(|r| r.map_or(0, |r| Arc::as_ptr(r) as usize))
+                    .collect();
+                // Made outside the lock (a scanner of another thread may
+                // make the same; the first kept).
+                let known = self
+                    .unions
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .get(&key)
+                    .cloned();
+                let union = match known {
+                    Some(u) => u,
+                    None => {
+                        // Each pattern's own NFA (made once, whatever
+                        // scanners it's in), copied in.
+                        let parts: Vec<Option<&Nfa>> = regexes
+                            .iter()
+                            .map(|r| r.and_then(|r| r.nfa()).map(|n| &**n))
+                            .collect();
+                        let made = Nfa::union(&parts).map(|(nfa, kept)| {
+                            Arc::new(Union {
+                                nfa: Arc::new(nfa),
+                                kept,
+                                id: next_scanner_id(),
+                            })
+                        });
+                        self.unions
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .entry(key)
+                            .or_insert(made)
+                            .clone()
+                    }
+                }?;
+                let ends = (0..self.patterns.len())
+                    .filter(|i| !self.members.contains(i) && self.patterns[*i].0.is_some())
+                    .collect();
+                let big = self
+                    .members
+                    .iter()
+                    .enumerate()
+                    .filter(|&(t, &i)| !union.kept[t] && self.patterns[i].0.is_some())
+                    .map(|(_, &i)| i)
+                    .collect();
+                Some(Made { union, ends, big })
+            })
+            .as_ref()
+    }
+
+    /// [`Scanner::find`] with its automaton: its `end` and `while` first
+    /// (remembered as by [`Scanner::find_one_by_one`]: an `end` often
+    /// matches far on); then from `start`, place by place up to the best of
+    /// those, the automaton's patterns that could match there tried in
+    /// order; then the patterns too big for it, up to the best found.
+    fn find_union(
+        &self,
+        made: &Made,
+        line: &str,
+        start: usize,
+        cache: &mut Cache,
+        memo: &mut ScanMemo,
+        epoch: u64,
+    ) -> Option<(RuleId, Captures)> {
+        let bytes = line.as_bytes();
+        let n = self.patterns.len();
+        let ScanMemo {
+            entries,
+            last_bytes,
+            ..
+        } = memo;
+        let remembered = entries.entry(self.id).or_insert_with(|| vec![None; n]);
+        let u = &made.union;
+        // The best so far (where, which), and the captures if the
+        // automaton's: each pattern searched on its own wins by matching
+        // before it, or with it if it comes first.
+        let mut best: Option<(usize, usize)> = None;
+        let mut won: Option<Captures> = None;
+        let mut alone = |j: usize,
+                         best: &mut Option<(usize, usize)>,
+                         won: &mut Option<Captures>,
+                         cache: &mut Cache| {
+            let before = best.map_or(usize::MAX, |(b, bi)| if j < bi { b + 1 } else { b });
+            if let Some(at) =
+                self.first_from(j, line, start, before, cache, remembered, epoch, last_bytes)
+                && best.is_none_or(|(b, bi)| (at, j) < (b, bi))
+            {
+                *best = Some((at, j));
+                *won = None;
+            }
+        };
+        for &j in &made.ends {
+            alone(j, &mut best, &mut won, cache);
+        }
+        UNIONS.with(|all| {
+            let mut all = all.borrow_mut();
+            if all.len() >= 1024 && !all.contains_key(&u.id) {
+                all.clear();
+            }
+            let dfa = all.entry(u.id).or_insert_with(|| Dfa::new(u.nfa.clone()));
+            let mut bits = vec![0u64; self.members.len().div_ceil(64)];
+            let last = best.map_or(bytes.len(), |(b, _)| b);
+            let mut pos = start;
+            'places: while pos <= last {
+                dfa.candidates(bytes, pos, start, READ, &mut bits);
+                for (w, &word) in bits.iter().enumerate() {
+                    let mut word = word;
+                    while word != 0 {
+                        let t = w * 64 + word.trailing_zeros() as usize;
+                        word &= word - 1;
+                        let Some(&i) = self.members.get(t) else {
+                            continue;
+                        };
+                        // Where the best stands, only an earlier pattern wins.
+                        if best.is_some_and(|(b, bi)| pos == b && i > bi) {
+                            break 'places;
+                        }
+                        if let Some(Some(re)) = self.patterns.get(i).map(|p| &p.0)
+                            && let Some(c) = re.try_at(line, pos, start, cache)
+                        {
+                            best = Some((pos, i));
+                            won = Some(c);
+                            break 'places;
+                        }
+                    }
+                }
+                pos += 1;
+                while pos < bytes.len() && bytes[pos] & 0xC0 == 0x80 {
+                    pos += 1;
+                }
+            }
+        });
+        for &j in &made.big {
+            alone(j, &mut best, &mut won, cache);
+        }
+        let (_, i) = best?;
+        if let Some(c) = won {
+            return Some((self.patterns[i].1, c));
+        }
+        let (_, _, _, found) = remembered[i].as_ref()?;
+        Some((self.patterns[i].1, found.clone()?))
     }
 
     /// The first match from `start` on `line` (text epoch `epoch`): its
@@ -495,49 +708,103 @@ impl Scanner {
             crate::regex::last_bytes(line, &mut memo.last_bytes);
             memo.last_epoch = epoch;
         }
-        let last_bytes = &*memo.last_bytes;
+        // A scanner asked often enough asks its automaton.
+        if self.patterns.len() > 1
+            && (cfg!(test) || self.calls.load(std::sync::atomic::Ordering::Relaxed) >= HOT)
+            && let Some(u) = self.union()
+        {
+            let found = self.find_union(u, line, start, cache, memo, epoch);
+            #[cfg(test)]
+            {
+                let one_by_one = self.find_one_by_one(line, start, cache, memo, epoch);
+                assert_eq!(
+                    found.as_ref().map(|(r, c)| (*r, c.get(0))),
+                    one_by_one.map(|(r, c)| (r, c.get(0))),
+                    "the automaton and the patterns one by one differ from {start} on {line:?}"
+                );
+            }
+            return found;
+        }
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.find_one_by_one(line, start, cache, memo, epoch)
+    }
+
+    /// Pattern `i`'s first match from `start` that starts before `before`,
+    /// as `remembered` (from an earlier search of the text of `epoch`) or
+    /// searched for (and remembered): where it starts.
+    #[allow(clippy::too_many_arguments)]
+    fn first_from(
+        &self,
+        i: usize,
+        line: &str,
+        start: usize,
+        before: usize,
+        cache: &mut Cache,
+        remembered: &mut [Option<Remembered>],
+        epoch: u64,
+        last_bytes: &[u32; 256],
+    ) -> Option<usize> {
+        let regex = self.patterns[i].0.as_ref()?;
+        // From where to search, if at all: what's remembered may say
+        // there's nothing to find before `before`, or what's first.
+        let mut from = start;
+        let known = match &remembered[i] {
+            Some((g, f, upto, found)) if *g == epoch && *f <= start && !self.anchored[i] => {
+                match found.as_ref().map(|c| c.get(0).map_or(usize::MAX, |r| r.0)) {
+                    Some(at) if at >= start => Some(Some(at)),
+                    Some(_) => None,
+                    None if *upto >= before => Some(None),
+                    None => {
+                        from = (*upto).max(start);
+                        None
+                    }
+                }
+            }
+            _ => None,
+        };
+        if let Some(at) = known {
+            return at;
+        }
+        // A search that gives up finds nothing, as in VS Code.
+        let f = regex
+            .search_at_most(line, from, cache, last_bytes, before)
+            .ok()
+            .flatten();
+        // Nothing in [start, from) either: what's found is the first from
+        // `start`.
+        let at = f.as_ref().map(|c| c.get(0).map_or(usize::MAX, |r| r.0));
+        let upto = if f.is_some() { usize::MAX } else { before };
+        remembered[i] = Some((epoch, start, upto, f));
+        at
+    }
+
+    /// [`Scanner::find`] with the patterns searched one by one.
+    fn find_one_by_one(
+        &self,
+        line: &str,
+        start: usize,
+        cache: &mut Cache,
+        memo: &mut ScanMemo,
+        epoch: u64,
+    ) -> Option<(RuleId, Captures)> {
+        if memo.last_epoch != epoch {
+            crate::regex::last_bytes(line, &mut memo.last_bytes);
+            memo.last_epoch = epoch;
+        }
         let n = self.patterns.len();
-        let remembered = memo.entries.entry(self.id).or_insert_with(|| vec![None; n]);
+        let ScanMemo {
+            entries,
+            last_bytes,
+            ..
+        } = memo;
+        let remembered = entries.entry(self.id).or_insert_with(|| vec![None; n]);
         let mut best: Option<(usize, usize)> = None;
-        for (i, (regex, _)) in self.patterns.iter().enumerate() {
-            let Some(regex) = regex else { continue };
+        for i in 0..n {
             // A later pattern wins only by matching before the best so far:
             // it's searched no further.
             let before = best.map_or(usize::MAX, |(b, _)| b);
-            // From where to search, if at all: what's remembered may say
-            // there's nothing to find before `before`, or what's first.
-            let mut from = start;
-            // Where its match starts: remembered, or searched for.
-            let remembered_at = match &remembered[i] {
-                Some((g, f, upto, found)) if *g == epoch && *f <= start && !self.anchored[i] => {
-                    match found.as_ref().map(|c| c.get(0).map_or(usize::MAX, |r| r.0)) {
-                        Some(at) if at >= start => Some(Some(at)),
-                        Some(_) => None,
-                        None if *upto >= before => Some(None),
-                        None => {
-                            from = (*upto).max(start);
-                            None
-                        }
-                    }
-                }
-                _ => None,
-            };
-            let at = match remembered_at {
-                Some(at) => at,
-                None => {
-                    // A search that gives up finds nothing, as in VS Code.
-                    let f = regex
-                        .search_at_most(line, from, cache, last_bytes, before)
-                        .ok()
-                        .flatten();
-                    // Nothing in [start, from) either: what's found is the
-                    // first from `start`.
-                    let at = f.as_ref().map(|c| c.get(0).map_or(usize::MAX, |r| r.0));
-                    let upto = if f.is_some() { usize::MAX } else { before };
-                    remembered[i] = Some((epoch, start, upto, f));
-                    at
-                }
-            };
+            let at = self.first_from(i, line, start, before, cache, remembered, epoch, last_bytes);
             let Some(at) = at else { continue };
             if best.is_none_or(|(b, _)| at < b) {
                 best = Some((at, i));

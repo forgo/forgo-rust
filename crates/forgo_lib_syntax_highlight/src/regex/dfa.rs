@@ -29,8 +29,8 @@ enum State {
     Split(u32, u32),
     /// Where this holds, `next`.
     Look(Look, u32),
-    /// A match could start here.
-    Match,
+    /// A match of the pattern with this tag could start here.
+    Match(u32),
 }
 
 /// The assertions an NFA keeps.
@@ -50,16 +50,19 @@ enum Look {
     TextEndNewline,
 }
 
-/// The `Match` state (each NFA's first).
+/// The `Match` state of an NFA of one pattern (its first).
 const MATCH: u32 = 0;
 
 /// NFAs past this many states aren't made: the VM alone does.
 const MAX_STATES: usize = 50_000;
+/// A pattern past this many states isn't in an NFA of several.
+const MAX_PATTERN_STATES: usize = 8_000;
 
 /// What an NFA too big to make gives.
 struct TooBig;
 
-/// A pattern as an NFA over bytes, matching at least what it matches.
+/// A pattern as an NFA over bytes, matching at least what it matches; or
+/// several, each with its tag (its place among them).
 pub(crate) struct Nfa {
     states: Vec<State>,
     start: u32,
@@ -67,6 +70,10 @@ pub(crate) struct Nfa {
     classes: [u8; 256],
     /// How many classes.
     count: usize,
+    /// Each state's pattern.
+    owner: Vec<u32>,
+    /// How many patterns (tags).
+    patterns: usize,
 }
 
 impl Nfa {
@@ -79,9 +86,61 @@ impl Nfa {
     /// The NFA of a pattern, if it's small enough.
     pub(crate) fn new(node: &Node) -> Option<Nfa> {
         let mut b = Builder {
-            states: vec![State::Match],
+            states: vec![State::Match(0)],
+            owner: vec![0],
+            pattern: 0,
+            matched: MATCH,
+            limit: MAX_STATES,
         };
         let start = b.node(node, MATCH).ok()?;
+        Some(Nfa::made(b, start, 1))
+    }
+
+    /// The NFA of several patterns, from each one's own (`None`: not in
+    /// it, as one too big for an NFA): their states copied in, tagged with
+    /// their places. Which went in, if any did.
+    pub(crate) fn union(parts: &[Option<&Nfa>]) -> Option<(Nfa, Vec<bool>)> {
+        let mut b = Builder {
+            states: Vec::new(),
+            owner: Vec::new(),
+            pattern: 0,
+            matched: 0,
+            limit: MAX_STATES * 4,
+        };
+        let mut starts = Vec::new();
+        let mut kept = vec![false; parts.len()];
+        for (i, part) in parts.iter().enumerate() {
+            let Some(part) = part.filter(|p| p.states.len() <= MAX_PATTERN_STATES) else {
+                continue;
+            };
+            if b.states.len() + part.states.len() > b.limit {
+                break;
+            }
+            let at = b.states.len() as u32;
+            let tag = i as u32;
+            b.states.extend(part.states.iter().map(|s| match *s {
+                State::Range { lo, hi, next } => State::Range {
+                    lo,
+                    hi,
+                    next: next + at,
+                },
+                State::Split(x, y) => State::Split(x + at, y + at),
+                State::Look(look, next) => State::Look(look, next + at),
+                State::Match(_) => State::Match(tag),
+            }));
+            b.owner.extend(std::iter::repeat_n(tag, part.states.len()));
+            starts.push(part.start + at);
+            kept[i] = true;
+        }
+        b.pattern = u32::MAX;
+        let mut start = *starts.last()?;
+        for &s in starts.iter().rev().skip(1) {
+            start = b.push(State::Split(s, start)).ok()?;
+        }
+        Some((Nfa::made(b, start, parts.len()), kept))
+    }
+
+    fn made(b: Builder, start: u32, patterns: usize) -> Nfa {
         let mut cuts = [false; 257];
         cuts[0] = true;
         cuts[256] = true;
@@ -102,25 +161,34 @@ impl Nfa {
             }
             *c = class as u8;
         }
-        Some(Nfa {
+        Nfa {
             states: b.states,
             start,
             classes,
             count: class + 1,
-        })
+            owner: b.owner,
+            patterns,
+        }
     }
 }
 
 struct Builder {
     states: Vec<State>,
+    owner: Vec<u32>,
+    /// The pattern being built, and its `Match` state.
+    pattern: u32,
+    matched: u32,
+    /// The states it may reach.
+    limit: usize,
 }
 
 impl Builder {
     fn push(&mut self, s: State) -> Result<u32, TooBig> {
-        if self.states.len() >= MAX_STATES {
+        if self.states.len() >= self.limit {
             return Err(TooBig);
         }
         self.states.push(s);
+        self.owner.push(self.pattern);
         Ok(self.states.len() as u32 - 1)
     }
 
@@ -159,7 +227,7 @@ impl Builder {
                 if always_empty(body) {
                     Ok(next)
                 } else {
-                    self.node(body, MATCH)
+                    self.node(body, self.matched)
                 }
             }
             Node::Look { .. } => Ok(next),
@@ -430,11 +498,16 @@ pub(crate) struct Dfa {
     known: HashMap<Box<[u32]>, u32>,
     /// By state and class: the next state.
     next: Vec<u32>,
-    /// Whether each state holds `Match`.
+    /// Whether each state holds a `Match`.
     accepts: Vec<bool>,
-    /// Whether each state would match at the text's end (worked out when
-    /// first asked).
+    /// Each state's patterns whose match could start (it holds their
+    /// `Match`), and those it still has states of, as sorted tags.
+    tags: Vec<Box<[u32]>>,
+    live: Vec<Box<[u32]>>,
+    /// Whether each state would match at the text's end, and which
+    /// patterns (worked out when first asked).
     at_end: Vec<Option<bool>>,
+    tags_at_end: Vec<Option<Box<[u32]>>>,
     /// The start state, by context.
     starts: [u32; 8],
     /// Too many states: it says maybe from now on.
@@ -454,7 +527,10 @@ impl Dfa {
             known: HashMap::new(),
             next: Vec::new(),
             accepts: Vec::new(),
+            tags: Vec::new(),
+            live: Vec::new(),
             at_end: Vec::new(),
+            tags_at_end: Vec::new(),
             starts: [UNKNOWN; 8],
             full: false,
             stack: Vec::new(),
@@ -493,7 +569,7 @@ impl Dfa {
                         self.stack.push(next);
                     }
                 }
-                State::Range { .. } | State::Match => out.push(s),
+                State::Range { .. } | State::Match(_) => out.push(s),
             }
         }
         for s in self.visited.drain(..) {
@@ -537,9 +613,16 @@ impl Dfa {
     fn add(&mut self, mut set: Vec<u32>, context: u32) -> u32 {
         set.sort_unstable();
         set.dedup();
-        let accepts = set
+        let mut tags: Vec<u32> = set
             .iter()
-            .any(|&s| matches!(self.nfa.states[s as usize], State::Match));
+            .filter_map(|&s| match self.nfa.states[s as usize] {
+                State::Match(t) => Some(t),
+                _ => None,
+            })
+            .collect();
+        tags.sort_unstable();
+        tags.dedup();
+        let accepts = !tags.is_empty();
         set.push(context);
         let set = set.into_boxed_slice();
         if let Some(&s) = self.known.get(&set) {
@@ -547,7 +630,16 @@ impl Dfa {
         }
         let id = self.sets.len() as u32;
         self.accepts.push(accepts);
+        let mut live: Vec<u32> = set[..set.len() - 1]
+            .iter()
+            .map(|&s| self.nfa.owner[s as usize])
+            .collect();
+        live.sort_unstable();
+        live.dedup();
+        self.live.push(live.into_boxed_slice());
+        self.tags.push(tags.into_boxed_slice());
         self.at_end.push(None);
+        self.tags_at_end.push(None);
         self.next.extend(std::iter::repeat_n(
             if id == DEAD { DEAD } else { UNKNOWN },
             self.nfa.count,
@@ -595,28 +687,27 @@ impl Dfa {
             self.ends(&set, false, context, &mut more);
             set.extend(more);
         }
-        let to = if set
+        // A `$` held here, before the newline: those patterns' matches can
+        // start (kept with what the others go on to).
+        let held: Vec<u32> = set
             .iter()
-            .any(|&s| matches!(self.nfa.states[s as usize], State::Match))
-        {
-            // A `$` held here, before the newline: a match can start.
-            self.add(vec![MATCH], 0)
+            .copied()
+            .filter(|&s| matches!(self.nfa.states[s as usize], State::Match(_)))
+            .collect();
+        let targets: Vec<u32> = set
+            .iter()
+            .filter_map(|&s| match self.nfa.states[s as usize] {
+                State::Range { lo, hi, next } if lo <= byte && byte <= hi => Some(next),
+                _ => None,
+            })
+            .collect();
+        let to = if targets.is_empty() && held.is_empty() {
+            DEAD
         } else {
-            let targets: Vec<u32> = set
-                .iter()
-                .filter_map(|&s| match self.nfa.states[s as usize] {
-                    State::Range { lo, hi, next } if lo <= byte && byte <= hi => Some(next),
-                    _ => None,
-                })
-                .collect();
-            if targets.is_empty() {
-                DEAD
-            } else {
-                let after = if byte == b'\n' { AFTER_LINE } else { 0 };
-                let mut set = Vec::new();
-                self.closure(&targets, after, &mut set);
-                self.add(set, after)
-            }
+            let after = if byte == b'\n' { AFTER_LINE } else { 0 };
+            let mut next = held;
+            self.closure(&targets, after, &mut next);
+            self.add(next, after)
         };
         self.next[i] = to;
         to
@@ -627,14 +718,93 @@ impl Dfa {
         if let Some(m) = self.at_end[s as usize] {
             return m;
         }
-        let (set, context) = self.parts(s);
-        let mut more = Vec::new();
-        self.ends(&set, true, context, &mut more);
-        let m = more
-            .iter()
-            .any(|&x| matches!(self.nfa.states[x as usize], State::Match));
+        let m = !self.tags_at_end(s).is_empty();
         self.at_end[s as usize] = Some(m);
         m
+    }
+
+    /// The patterns whose match state `s` could start at the text's end.
+    fn tags_at_end(&mut self, s: u32) -> &[u32] {
+        if self.tags_at_end[s as usize].is_none() {
+            let (set, context) = self.parts(s);
+            let mut more = Vec::new();
+            self.ends(&set, true, context, &mut more);
+            let tags: Vec<u32> = more
+                .iter()
+                .filter_map(|&x| match self.nfa.states[x as usize] {
+                    State::Match(t) => Some(t),
+                    _ => None,
+                })
+                .collect();
+            self.tags_at_end[s as usize] = Some(tags.into_boxed_slice());
+        }
+        self.tags_at_end[s as usize].as_deref().unwrap_or(&[])
+    }
+
+    /// For an NFA of several patterns: those that could match from `pos`
+    /// of `text` (searched from `start`), as bits by tag in `out`: each
+    /// whose match could start there, and, if it stops reading (after
+    /// `max` bytes), each it hasn't ruled out. How many bytes it read.
+    pub(crate) fn candidates(
+        &mut self,
+        text: &[u8],
+        pos: usize,
+        start: usize,
+        max: usize,
+        out: &mut [u64],
+    ) -> usize {
+        out.iter_mut().for_each(|w| *w = 0);
+        let all = |out: &mut [u64]| out.iter_mut().for_each(|w| *w = u64::MAX);
+        if self.full {
+            all(out);
+            return 0;
+        }
+        let mut context = 0;
+        if pos == 0 || text[pos - 1] == b'\n' {
+            context |= AFTER_LINE;
+        }
+        if pos == 0 {
+            context |= AT_TEXT_START;
+        }
+        if pos == start {
+            context |= AT_SEARCH_START;
+        }
+        let set = |out: &mut [u64], tags: &[u32]| {
+            for &t in tags {
+                out[t as usize / 64] |= 1 << (t % 64);
+            }
+        };
+        // Done once every pattern it still has states of could match.
+        let done = |out: &[u64], live: &[u32]| {
+            live.iter()
+                .all(|&t| out[t as usize / 64] >> (t % 64) & 1 != 0)
+        };
+        let mut s = self.start(context);
+        set(out, &self.tags[s as usize]);
+        if done(out, &self.live[s as usize]) {
+            return 0;
+        }
+        for (i, &b) in text[pos..].iter().enumerate() {
+            if i >= max {
+                set(out, &self.live[s as usize]);
+                return i;
+            }
+            s = self.step(s, b);
+            if s == UNKNOWN {
+                all(out);
+                return i + 1;
+            }
+            if s == DEAD {
+                return i + 1;
+            }
+            set(out, &self.tags[s as usize]);
+            if done(out, &self.live[s as usize]) {
+                return i + 1;
+            }
+        }
+        let end = self.tags_at_end(s);
+        set(out, end);
+        text.len() - pos
     }
 
     /// Whether a match can start at `pos` of `text` (searched from
@@ -741,6 +911,33 @@ mod tests {
         Dfa::new(Arc::new(nfa))
             .can_start(text.as_bytes(), pos, start)
             .0
+    }
+
+    /// The automaton of several patterns: which could match from a place.
+    #[test]
+    fn candidates_of_several() {
+        let flags = super::super::parse::Flags::default();
+        let nfas: Vec<Nfa> = ["foo", r"f\w+", "bar$", r"\d+"]
+            .iter()
+            .map(|p| Nfa::new(&super::super::parse::parse(p, flags, true).unwrap().node).unwrap())
+            .collect();
+        let parts: Vec<Option<&Nfa>> = nfas.iter().map(Some).collect();
+        let (nfa, kept) = Nfa::union(&parts).unwrap();
+        assert_eq!(kept, [true; 4]);
+        let mut dfa = Dfa::new(Arc::new(nfa));
+        let mut bits = [0u64];
+        let mut at = |text: &str, pos: usize, max: usize| {
+            dfa.candidates(text.as_bytes(), pos, 0, max, &mut bits);
+            bits[0]
+        };
+        assert_eq!(at("food", 0, 256), 0b0011);
+        assert_eq!(at("fx", 0, 256), 0b0010);
+        assert_eq!(at("bar\n", 0, 256), 0b0100);
+        assert_eq!(at("barn", 0, 256), 0);
+        assert_eq!(at("x12", 1, 256), 0b1000);
+        // Stopped early: what it hasn't ruled out.
+        assert_eq!(at("bar\n", 0, 1), 0b0100);
+        assert_eq!(at("fo", 0, 1), 0b0011);
     }
 
     #[test]
