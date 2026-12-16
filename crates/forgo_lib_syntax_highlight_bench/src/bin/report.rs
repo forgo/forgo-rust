@@ -130,22 +130,37 @@ const REASONS: &[Reason] = &[
     Reason {
         metric: "Highlight to HTML, MB/s",
         input: "",
-        why: "VS Code's TextMate grammars (where there's no fast lexer) are hundreds of regexes tried at each position, as VS Code tries them; tree-sitter runs one compiled parser per language, in C, and its own highlight queries, which mark less (no scopes for most punctuation or for meta regions), so it writes less HTML",
+        why: "VS Code's TextMate grammars (where there's no fast lexer) are hundreds of regexes, asked in VS Code's order at each place an automaton says one could match; tree-sitter runs one compiled parser per language, in C, and its own highlight queries, which mark less (no scopes for most punctuation or for meta regions), so it writes less HTML",
+    },
+    Reason {
+        metric: "First highlight in a new process, ms",
+        input: "twitter.json",
+        why: "JSON has a fast lexer, so no grammar is read: the time is the first lookup making the list of the 72 languages (0.1 ms) and the theme read from its JSON for the inline styles (0.08 ms); tree-sitter writes classes and has no theme",
     },
     Reason {
         metric: "First highlight in a new process, ms",
         input: "",
-        why: "a TextMate grammar is read from its JSON and its regexes compiled on first use (and the grammars it includes, such as JavaScript's regular expressions); tree-sitter's parsers are compiled C tables, ready at once",
+        why: "a TextMate grammar is read from its JSON and its rules built on first use (its patterns are stored compiled), with the grammars it includes; tree-sitter's parsers are compiled C tables, ready at once",
+    },
+    Reason {
+        metric: "Allocations, per highlight",
+        input: "vec.rs",
+        why: "Rust has a fast lexer: what's counted is the HTML, one string grown as it's written (by doubling), and the style of each scope met, made once",
+    },
+    Reason {
+        metric: "Allocations, per highlight",
+        input: "twitter.json",
+        why: "JSON has a fast lexer: what's counted is the HTML, one string grown as it's written (by doubling), and the style of each scope met, made once",
     },
     Reason {
         metric: "Allocations, per highlight",
         input: "",
-        why: "every token of a TextMate grammar carries a list of scopes, and each line a rule stack, allocated as the tokenizer goes (as vscode-textmate's are); syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes",
+        why: "a TextMate grammar's rule stack has a frame for each begin rule entered (as vscode-textmate's has), and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some; syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes",
     },
     Reason {
         metric: "Peak heap, per highlight",
         input: "",
-        why: "the HTML with inline styles (`style=\"color:#…\"` on every token, and every scope's span) is larger than tree-sitter's classes; the rest is a line's tokens at a time",
+        why: "the HTML with inline styles (`style=\"color:#…\"` on every token, and every scope's span) is larger than tree-sitter's classes, and grows by doubling; and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some (a third peaks at about half)",
     },
     Reason {
         metric: "Threads: MB/s in total",
@@ -155,12 +170,12 @@ const REASONS: &[Reason] = &[
     Reason {
         metric: "Clean release build, s",
         input: "",
-        why: "the crate holds VS Code's 72 grammars (4.9 MB of JSON) and a regex engine with Unicode's tables by default; a program that wants a few languages can turn the rest off",
+        why: "the crate holds VS Code's 72 grammars (4.9 MB of JSON, and their patterns compiled, 2 MB) and a regex engine with Unicode's tables by default; a program that wants a few languages can turn the rest off",
     },
     Reason {
         metric: "Binary size (fat LTO, stripped)",
         input: "",
-        why: "the default build embeds every grammar (4.9 MB of JSON) for 72 languages; the other probes have a few languages, or syntect's packed definitions; features keep only the languages a program wants",
+        why: "the default build embeds every grammar (4.9 MB of JSON, and their patterns compiled, 2 MB) for 72 languages; the other probes have a few languages, or syntect's packed definitions; features keep only the languages a program wants",
     },
 ];
 
@@ -529,7 +544,8 @@ fn crates(runs: &[Run], section: &str) -> Vec<String> {
 
 /// Whether any run has a section (builds can be measured on their own).
 fn has(runs: &[Run], section: &str) -> bool {
-    runs.iter().any(|r| r.sections.iter().any(|s| s.name == section))
+    runs.iter()
+        .any(|r| r.sections.iter().any(|s| s.name == section))
 }
 
 fn not_measured(title: &str) {
