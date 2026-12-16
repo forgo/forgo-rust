@@ -18,6 +18,7 @@ use super::ast::{Assert, Cond, INFINITE, Node};
 use super::charset::CharSet;
 use super::unicode;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 /// An NFA state.
@@ -57,6 +58,35 @@ const MATCH: u32 = 0;
 const MAX_STATES: usize = 50_000;
 /// A pattern past this many states isn't in an NFA of several.
 const MAX_PATTERN_STATES: usize = 8_000;
+
+/// Hashes a DFA state's set of NFA states (made here, so no one picks
+/// them to collide): eight bytes at a time.
+#[derive(Default)]
+struct SetHasher(u64);
+
+impl SetHasher {
+    fn mix(&mut self, x: u64) {
+        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl std::hash::Hasher for SetHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, rest) = bytes.as_chunks::<8>();
+        for w in words {
+            self.mix(u64::from_le_bytes(*w));
+        }
+        for &b in rest {
+            self.mix(u64::from(b));
+        }
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.mix(n as u64);
+    }
+}
 
 /// What an NFA too big to make gives.
 struct TooBig;
@@ -495,7 +525,7 @@ pub(crate) struct Dfa {
     nfa: Arc<Nfa>,
     /// Each state's NFA states, its context last.
     sets: Vec<Box<[u32]>>,
-    known: HashMap<Box<[u32]>, u32>,
+    known: HashMap<Box<[u32]>, u32, std::hash::BuildHasherDefault<SetHasher>>,
     /// By state and class: the next state.
     next: Vec<u32>,
     /// Whether each state holds a `Match`.
@@ -521,6 +551,8 @@ pub(crate) struct Dfa {
     stack: Vec<u32>,
     seen: Vec<bool>,
     visited: Vec<u32>,
+    /// A set's states, as bits by state, for putting them in order.
+    marks: Vec<u64>,
 }
 
 impl Dfa {
@@ -532,7 +564,7 @@ impl Dfa {
             count: nfa.count,
             nfa,
             sets: Vec::new(),
-            known: HashMap::new(),
+            known: HashMap::default(),
             next: Vec::new(),
             accepts: Vec::new(),
             tags: Vec::new(),
@@ -544,6 +576,7 @@ impl Dfa {
             stack: Vec::new(),
             seen: vec![false; n],
             visited: Vec::new(),
+            marks: vec![0; n.div_ceil(64)],
         };
         d.add(Vec::new(), 0);
         d
@@ -619,43 +652,52 @@ impl Dfa {
     }
 
     fn add(&mut self, mut set: Vec<u32>, context: u32) -> u32 {
-        set.sort_unstable();
-        set.dedup();
-        let mut tags: Vec<u32> = set
-            .iter()
-            .filter_map(|&s| match self.nfa.states[s as usize] {
-                State::Match(t) => Some(t),
-                _ => None,
-            })
-            .collect();
-        tags.sort_unstable();
-        tags.dedup();
-        let accepts = !tags.is_empty();
-        set.push(context);
-        let set = set.into_boxed_slice();
-        if let Some(&s) = self.known.get(&set) {
-            return s;
+        // In order, each once: marked, then read back from the words
+        // marked (no sorting).
+        let (mut lo, mut hi) = (usize::MAX, 0);
+        for &s in &set {
+            let w = s as usize / 64;
+            self.marks[w] |= 1 << (s % 64);
+            lo = lo.min(w);
+            hi = hi.max(w);
         }
+        set.clear();
+        for w in lo..=hi.min(self.marks.len().saturating_sub(1)) {
+            let mut bits = std::mem::take(&mut self.marks[w]);
+            while bits != 0 {
+                set.push((w * 64) as u32 + bits.trailing_zeros());
+                bits &= bits - 1;
+            }
+        }
+        set.push(context);
         let id = self.sets.len() as u32;
-        self.accepts.push(accepts);
+        match self.known.entry(set.into_boxed_slice()) {
+            Entry::Occupied(e) => return *e.get(),
+            Entry::Vacant(v) => {
+                self.sets.push(v.key().clone());
+                v.insert(id);
+            }
+        }
+        let set = &self.sets[id as usize];
         let words = self.tags.len();
         self.tags.resize(words + self.words, 0);
         self.live.resize(words + self.words, 0);
-        for t in tags {
-            self.tags[words + t as usize / 64] |= 1 << (t % 64);
-        }
+        let mut accepts = false;
         for &s in &set[..set.len() - 1] {
+            if let State::Match(t) = self.nfa.states[s as usize] {
+                self.tags[words + t as usize / 64] |= 1 << (t % 64);
+                accepts = true;
+            }
             let t = self.nfa.owner[s as usize];
             self.live[words + t as usize / 64] |= 1 << (t % 64);
         }
+        self.accepts.push(accepts);
         self.at_end.push(None);
         self.tags_at_end.push(None);
         self.next.extend(std::iter::repeat_n(
             if id == DEAD { DEAD } else { UNKNOWN },
             self.nfa.count,
         ));
-        self.known.insert(set.clone(), id);
-        self.sets.push(set);
         id
     }
 
