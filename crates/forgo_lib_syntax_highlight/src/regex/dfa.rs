@@ -18,6 +18,7 @@ use super::ast::{Assert, Cond, INFINITE, Node};
 use super::charset::CharSet;
 use super::unicode;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
 /// An NFA state.
@@ -58,6 +59,35 @@ const MAX_STATES: usize = 50_000;
 /// A pattern past this many states isn't in an NFA of several.
 const MAX_PATTERN_STATES: usize = 8_000;
 
+/// Hashes a DFA state's set of NFA states (made here, so no one picks
+/// them to collide): eight bytes at a time.
+#[derive(Default)]
+struct SetHasher(u64);
+
+impl SetHasher {
+    fn mix(&mut self, x: u64) {
+        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl std::hash::Hasher for SetHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        let (words, rest) = bytes.as_chunks::<8>();
+        for w in words {
+            self.mix(u64::from_le_bytes(*w));
+        }
+        for &b in rest {
+            self.mix(u64::from(b));
+        }
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.mix(n as u64);
+    }
+}
+
 /// What an NFA too big to make gives.
 struct TooBig;
 
@@ -74,6 +104,22 @@ pub(crate) struct Nfa {
     owner: Vec<u32>,
     /// How many patterns (tags).
     patterns: usize,
+    /// Of several: each one's tag, start state and how many states.
+    starts: Vec<(u32, u32, u32)>,
+    /// Of several, if their look-behinds say: which start after which byte.
+    gate: Option<Box<Gate>>,
+}
+
+/// Which patterns of an NFA of several can start after which byte, as
+/// their look-behinds (and `^`) say: the bytes in classes of those that
+/// let the same patterns start.
+struct Gate {
+    /// Each byte's class, as the one before a place.
+    class_of: [u8; 256],
+    /// The class of the text's start (nothing before).
+    at_start: u8,
+    /// For each class, the start states of the patterns it lets start.
+    starts: Vec<Vec<u32>>,
 }
 
 impl Nfa {
@@ -129,15 +175,96 @@ impl Nfa {
                 State::Match(_) => State::Match(tag),
             }));
             b.owner.extend(std::iter::repeat_n(tag, part.states.len()));
-            starts.push(part.start + at);
+            starts.push((tag, part.start + at, part.states.len() as u32));
             kept[i] = true;
         }
         b.pattern = u32::MAX;
-        let mut start = *starts.last()?;
-        for &s in starts.iter().rev().skip(1) {
+        let mut start = starts.last()?.1;
+        for &(_, s, _) in starts.iter().rev().skip(1) {
             start = b.push(State::Split(s, start)).ok()?;
         }
-        Some((Nfa::made(b, start, parts.len()), kept))
+        let mut nfa = Nfa::made(b, start, parts.len());
+        nfa.starts = starts;
+        Some((nfa, kept))
+    }
+
+    /// For an NFA of several patterns, what can come before each (by tag;
+    /// `None`: anything): the bytes, and whether nothing (the text's
+    /// start). Only those few bytes can come before count: the others
+    /// could start after almost anything, and so start always. Unless
+    /// those are small (they don't make the automaton read on much).
+    pub(crate) fn gate(&mut self, before: &[Option<([u64; 4], bool)>]) {
+        // The patterns that count, and what can come before each.
+        let narrow: Vec<(usize, &([u64; 4], bool))> = self
+            .starts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &(tag, _, _))| Some((i, before.get(tag as usize)?.as_ref()?)))
+            .filter(|(_, (bytes, _))| bytes.iter().map(|w| w.count_ones()).sum::<u32>() <= 64)
+            .collect();
+        let states: u32 = narrow.iter().map(|&(i, _)| self.starts[i].2).sum();
+        if states < 1000 {
+            return;
+        }
+        // Each byte (and none) by which of those it lets start: a class
+        // for each such set.
+        let words = narrow.len().div_ceil(64);
+        let mut keys: Vec<Vec<u64>> = Vec::new();
+        let mut key = vec![0u64; words];
+        let mut class = |b: Option<u8>, keys: &mut Vec<Vec<u64>>| {
+            key.iter_mut().for_each(|w| *w = 0);
+            for (k, (_, (bytes, at_start))) in narrow.iter().enumerate() {
+                let admits = match b {
+                    Some(b) => bytes[usize::from(b) / 64] >> (b % 64) & 1 != 0,
+                    None => *at_start,
+                };
+                if admits {
+                    key[k / 64] |= 1 << (k % 64);
+                }
+            }
+            match keys.iter().position(|k| *k == key) {
+                Some(i) => i,
+                None => {
+                    keys.push(key.clone());
+                    keys.len() - 1
+                }
+            }
+        };
+        let ids: Vec<usize> = (0..=255u8).map(|b| class(Some(b), &mut keys)).collect();
+        let at_start = class(None, &mut keys);
+        // Classes numbered by a byte: over 256, no gate.
+        let (Ok(at_start), Ok(ids)) = (
+            u8::try_from(at_start),
+            ids.iter()
+                .map(|&i| u8::try_from(i))
+                .collect::<Result<Vec<u8>, _>>(),
+        ) else {
+            return;
+        };
+        // Each class's patterns: all but the narrow ones it doesn't let.
+        let mut out = vec![true; self.starts.len()];
+        let starts = keys
+            .iter()
+            .map(|key| {
+                out.iter_mut().for_each(|o| *o = true);
+                for (k, &(i, _)) in narrow.iter().enumerate() {
+                    out[i] = key[k / 64] >> (k % 64) & 1 != 0;
+                }
+                self.starts
+                    .iter()
+                    .zip(&out)
+                    .filter(|(_, o)| **o)
+                    .map(|(&(_, s, _), _)| s)
+                    .collect()
+            })
+            .collect();
+        let mut class_of = [0u8; 256];
+        class_of.copy_from_slice(&ids);
+        self.gate = Some(Box::new(Gate {
+            class_of,
+            at_start,
+            starts,
+        }));
     }
 
     fn made(b: Builder, start: u32, patterns: usize) -> Nfa {
@@ -168,6 +295,8 @@ impl Nfa {
             count: class + 1,
             owner: b.owner,
             patterns,
+            starts: Vec::new(),
+            gate: None,
         }
     }
 }
@@ -495,7 +624,7 @@ pub(crate) struct Dfa {
     nfa: Arc<Nfa>,
     /// Each state's NFA states, its context last.
     sets: Vec<Box<[u32]>>,
-    known: HashMap<Box<[u32]>, u32>,
+    known: HashMap<Box<[u32]>, u32, std::hash::BuildHasherDefault<SetHasher>>,
     /// By state and class: the next state.
     next: Vec<u32>,
     /// Whether each state holds a `Match`.
@@ -513,26 +642,42 @@ pub(crate) struct Dfa {
     /// patterns (worked out when first asked).
     at_end: Vec<Option<bool>>,
     tags_at_end: Vec<Option<Box<[u32]>>>,
-    /// The start state, by context.
+    /// The start state, by context; and, with a [`Gate`], by the class of
+    /// what's before (the first's here) and context.
     starts: [u32; 8],
+    gated: Vec<u32>,
+    /// The gate's classes, here for [`Dfa::candidates`]: each byte's,
+    /// then nothing's.
+    gate: Option<Box<[u8; 257]>>,
     /// Too many states: it says maybe from now on.
     full: bool,
     /// Scratch.
     stack: Vec<u32>,
     seen: Vec<bool>,
     visited: Vec<u32>,
+    /// A set's states, as bits by state, for putting them in order.
+    marks: Vec<u64>,
+    /// Where a step's states go, for [`Dfa::make`].
+    targets: Vec<u32>,
 }
 
 impl Dfa {
     pub(crate) fn new(nfa: Arc<Nfa>) -> Dfa {
         let n = nfa.states.len();
+        let classes = nfa.gate.as_ref().map_or(1, |g| g.starts.len());
+        let gate = nfa.gate.as_ref().map(|g| {
+            let mut c = [0u8; 257];
+            c[..256].copy_from_slice(&g.class_of);
+            c[256] = g.at_start;
+            Box::new(c)
+        });
         let mut d = Dfa {
             words: nfa.patterns.max(1).div_ceil(64),
             classes: nfa.classes,
             count: nfa.count,
             nfa,
             sets: Vec::new(),
-            known: HashMap::new(),
+            known: HashMap::default(),
             next: Vec::new(),
             accepts: Vec::new(),
             tags: Vec::new(),
@@ -540,10 +685,14 @@ impl Dfa {
             at_end: Vec::new(),
             tags_at_end: Vec::new(),
             starts: [UNKNOWN; 8],
+            gated: vec![UNKNOWN; 8 * (classes - 1)],
+            gate,
             full: false,
             stack: Vec::new(),
             seen: vec![false; n],
             visited: Vec::new(),
+            marks: vec![0; n.div_ceil(64)],
+            targets: Vec::new(),
         };
         d.add(Vec::new(), 0);
         d
@@ -619,43 +768,52 @@ impl Dfa {
     }
 
     fn add(&mut self, mut set: Vec<u32>, context: u32) -> u32 {
-        set.sort_unstable();
-        set.dedup();
-        let mut tags: Vec<u32> = set
-            .iter()
-            .filter_map(|&s| match self.nfa.states[s as usize] {
-                State::Match(t) => Some(t),
-                _ => None,
-            })
-            .collect();
-        tags.sort_unstable();
-        tags.dedup();
-        let accepts = !tags.is_empty();
-        set.push(context);
-        let set = set.into_boxed_slice();
-        if let Some(&s) = self.known.get(&set) {
-            return s;
+        // In order, each once: marked, then read back from the words
+        // marked (no sorting).
+        let (mut lo, mut hi) = (usize::MAX, 0);
+        for &s in &set {
+            let w = s as usize / 64;
+            self.marks[w] |= 1 << (s % 64);
+            lo = lo.min(w);
+            hi = hi.max(w);
         }
+        set.clear();
+        for w in lo..=hi.min(self.marks.len().saturating_sub(1)) {
+            let mut bits = std::mem::take(&mut self.marks[w]);
+            while bits != 0 {
+                set.push((w * 64) as u32 + bits.trailing_zeros());
+                bits &= bits - 1;
+            }
+        }
+        set.push(context);
         let id = self.sets.len() as u32;
-        self.accepts.push(accepts);
+        match self.known.entry(set.into_boxed_slice()) {
+            Entry::Occupied(e) => return *e.get(),
+            Entry::Vacant(v) => {
+                self.sets.push(v.key().clone());
+                v.insert(id);
+            }
+        }
+        let set = &self.sets[id as usize];
         let words = self.tags.len();
         self.tags.resize(words + self.words, 0);
         self.live.resize(words + self.words, 0);
-        for t in tags {
-            self.tags[words + t as usize / 64] |= 1 << (t % 64);
-        }
+        let mut accepts = false;
         for &s in &set[..set.len() - 1] {
+            if let State::Match(t) = self.nfa.states[s as usize] {
+                self.tags[words + t as usize / 64] |= 1 << (t % 64);
+                accepts = true;
+            }
             let t = self.nfa.owner[s as usize];
             self.live[words + t as usize / 64] |= 1 << (t % 64);
         }
+        self.accepts.push(accepts);
         self.at_end.push(None);
         self.tags_at_end.push(None);
         self.next.extend(std::iter::repeat_n(
             if id == DEAD { DEAD } else { UNKNOWN },
             self.nfa.count,
         ));
-        self.known.insert(set.clone(), id);
-        self.sets.push(set);
         id
     }
 
@@ -666,17 +824,36 @@ impl Dfa {
         (states.to_vec(), context)
     }
 
-    /// The start state for a place with `context` before it.
-    fn start(&mut self, context: u32) -> u32 {
-        let s = self.starts[context as usize];
+    /// The start state for a place with `context` before it, and (with a
+    /// [`Gate`]) a byte of class `class` or nothing.
+    #[inline(always)]
+    fn start(&mut self, context: u32, class: usize) -> u32 {
+        let s = match class {
+            0 => self.starts[context as usize & 7],
+            _ => self.gated[(class - 1) * 8 + context as usize],
+        };
         if s != UNKNOWN {
             return s;
         }
+        self.make_start(context, class)
+    }
+
+    /// [`Dfa::start`] not yet known: `i` is where it goes.
+    #[cold]
+    #[inline(never)]
+    fn make_start(&mut self, context: u32, class: usize) -> u32 {
+        let nfa = self.nfa.clone();
+        let from: &[u32] = match &nfa.gate {
+            Some(g) => &g.starts[class],
+            None => std::slice::from_ref(&nfa.start),
+        };
         let mut set = Vec::new();
-        let start = self.nfa.start;
-        self.closure(&[start], context, &mut set);
+        self.closure(from, context, &mut set);
         let s = self.add(set, context);
-        self.starts[context as usize] = s;
+        match class {
+            0 => self.starts[context as usize & 7] = s,
+            _ => self.gated[(class - 1) * 8 + context as usize] = s,
+        }
         s
     }
 
@@ -699,34 +876,34 @@ impl Dfa {
             self.full = true;
             return UNKNOWN;
         }
-        let (mut set, context) = self.parts(from);
+        // The state's set, out for a moment (put back below).
+        let set = std::mem::take(&mut self.sets[from as usize]);
+        let (&context, states) = set.split_last().unwrap_or((&0, &[]));
+        let mut more = Vec::new();
         if byte == b'\n' {
-            let mut more = Vec::new();
-            self.ends(&set, false, context, &mut more);
-            set.extend(more);
+            self.ends(states, false, context, &mut more);
         }
         // A `$` held here, before the newline: those patterns' matches can
         // start (kept with what the others go on to).
-        let held: Vec<u32> = set
-            .iter()
-            .copied()
-            .filter(|&s| matches!(self.nfa.states[s as usize], State::Match(_)))
-            .collect();
-        let targets: Vec<u32> = set
-            .iter()
-            .filter_map(|&s| match self.nfa.states[s as usize] {
-                State::Range { lo, hi, next } if lo <= byte && byte <= hi => Some(next),
-                _ => None,
-            })
-            .collect();
-        let to = if targets.is_empty() && held.is_empty() {
+        let mut next = Vec::new();
+        let mut targets = std::mem::take(&mut self.targets);
+        targets.clear();
+        for &s in states.iter().chain(&more) {
+            match self.nfa.states[s as usize] {
+                State::Match(_) => next.push(s),
+                State::Range { lo, hi, next } if lo <= byte && byte <= hi => targets.push(next),
+                _ => {}
+            }
+        }
+        self.sets[from as usize] = set;
+        let to = if targets.is_empty() && next.is_empty() {
             DEAD
         } else {
             let after = if byte == b'\n' { AFTER_LINE } else { 0 };
-            let mut next = held;
             self.closure(&targets, after, &mut next);
             self.add(next, after)
         };
+        self.targets = targets;
         self.next[i] = to;
         to
     }
@@ -799,7 +976,12 @@ impl Dfa {
             }
             open == 0
         };
-        let mut s = self.start(context);
+        // What can start after the byte before (or nothing).
+        let class = match &self.gate {
+            Some(g) => usize::from(g[pos.checked_sub(1).map_or(256, |p| usize::from(text[p]))]),
+            None => 0,
+        };
+        let mut s = self.start(context, class);
         if add(out, &self.tags, &self.live, s) {
             return 0;
         }
@@ -845,7 +1027,7 @@ impl Dfa {
         if pos == start {
             context |= AT_SEARCH_START;
         }
-        let mut s = self.start(context);
+        let mut s = self.start(context, 0);
         if self.accepts[s as usize] {
             return (true, 0);
         }

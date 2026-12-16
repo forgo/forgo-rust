@@ -106,6 +106,11 @@ The first release (not yet published).
   scopes are made once: Markdown highlights 1.4 times as fast (12.8 to
   18.1 MB/s), Go and Python 1.2 (Python 15.4 to 18.3), TypeScript,
   JavaScript and CSS 1.13 to 1.16 (TypeScript 9.3 to 10.7).
+- An automaton starts only the patterns the byte before lets start, holds
+  a context's `end`, and makes its states faster: Go highlights 1.29
+  times as fast (14.8 to 19.0 MB/s) and renders a whole file the first
+  time 1.7 times as fast; TypeScript, JavaScript, CSS and Python 1.1 to
+  1.15 times (TypeScript 9.9 to 11.1 MB/s, Python 17.2 to 19.7).
 - Built-in grammars' patterns are compiled ahead (`grammars/programs/`,
   2.0 MB compressed): a program's first highlight reads them instead of
   compiling. First highlights of 2 KB: CSS 9.0 to 1.9 ms, TypeScript 9.9

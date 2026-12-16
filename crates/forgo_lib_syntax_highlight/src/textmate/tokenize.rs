@@ -246,6 +246,15 @@ fn push(
 }
 
 fn with_content(s: &Stack, content: Scopes) -> Stack {
+    // No content name: the same scopes, the same frame.
+    let same = match (&s.content_scopes, &content) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    };
+    if same {
+        return s.clone();
+    }
     Arc::new(Frame {
         parent: s.parent.clone(),
         rule: s.rule,
@@ -390,6 +399,8 @@ pub(crate) struct Tokenizer<'g> {
     /// The scopes of the stack last scanned with injections, and which
     /// injections' selectors match them.
     injected: Option<(Scopes, Vec<bool>)>,
+    /// Lists for [`Tokenizer::handle_captures`], kept for the next.
+    spare: Vec<Vec<(Scopes, usize)>>,
 }
 
 impl<'g> Tokenizer<'g> {
@@ -403,6 +414,7 @@ impl<'g> Tokenizer<'g> {
             next_epoch: 1,
             line: 0,
             injected: None,
+            spare: Vec::new(),
         }
     }
 
@@ -839,7 +851,7 @@ impl<'g> Tokenizer<'g> {
         }
         let g = self.g;
         let len = captures.len().min(caps.len());
-        let mut local: Vec<(Scopes, usize)> = Vec::new();
+        let mut local = self.spare.pop().unwrap_or_default();
         let max_end = caps.get(0).map_or(0, |r| r.1);
         for (i, capture) in captures.iter().enumerate().take(len) {
             let Some(capture) = *capture else { continue };
@@ -911,6 +923,7 @@ impl<'g> Tokenizer<'g> {
         while let Some((scopes, e)) = local.pop() {
             out.produce(&scopes, e);
         }
+        self.spare.push(local);
     }
 }
 

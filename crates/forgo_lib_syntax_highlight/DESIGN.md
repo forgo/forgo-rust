@@ -636,6 +636,46 @@ machine doesn't change as it does time. Against D1, fat LTO: TypeScript
 +14.5%, JavaScript +13.1%, CSS +16.6%, Python +18.9%, Go +19.4%, Markdown
 +38.4%; one cold render of each whole file 5-26% faster.
 
+### D3: the byte before, the `end`, and making states
+
+- **The byte before.** Go's automata hold patterns beginning with
+  look-behinds of a word, as `(?<=\bswitch\b)`, each with a long body. An
+  automaton took look-behinds to hold anywhere, so these started at every
+  place and read through every identifier, in DFA states of 150 to 400 NFA
+  states. Now an automaton of several patterns keeps a gate (`Gate`): the
+  bytes before a place in classes by which of those patterns they let
+  start (as `Prog::before` says; only patterns few bytes can come before,
+  and only when they're 1,000 NFA states in all), and a start state for
+  each class. Go reads 43% fewer bytes and runs the VM 61% fewer times.
+  TypeScript's patterns of that kind start with few bytes and end soon:
+  gated, they gained nothing and cost about 1%, so the size rule.
+- **The `end` in the automaton.** A scanner's `end` was searched on its
+  own first, to the end of the line once what it found before was passed
+  (40-65% of the time: 1.5 MB of searching for TypeScript's 219 KB). It's
+  now a pattern of the automaton like the others, unless its back
+  references were filled in from a match (compiled for one scanner).
+  Scanners share an automaton only with the same `end`, so more are made.
+  Searching the `end` after the automaton (up to what it found) gained
+  less, and a test of deep nesting took 27 s instead of 3.5: unbounded,
+  the automaton's scan reads on through a line of `]`.
+- **Making states.** Most of a first render of Go was making DFA states.
+  A new state's NFA states are put in order by marking them in a bitmap
+  (not sorted), hashed once and eight bytes at a time (not SipHash, twice),
+  and a transition reads its state's set where it is (not a copy).
+- **Frames and lists.** A begin rule without a content name keeps its
+  frame (it made a second, the same); the lists of capture scopes are
+  reused.
+
+Against D2, fat LTO, cycles: TypeScript +11.5%, JavaScript +9.2%, CSS
++13.7%, Python +15.1%, Go +28.5%, Markdown the same. Renders on a fresh
+thread (each thread's DFAs start empty): Go 2.4 times as fast, CSS and
+Python +14%, the others +3%; one cold render of each whole file: Go +71%,
+CSS +8%, Python +6%, the others within 1%.
+
+Still made at a fourth render of the same text: some transitions of
+automata (TypeScript 33, Python 240, Go 295; none of one pattern's), why
+not yet known: perhaps 3% of Go's render.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

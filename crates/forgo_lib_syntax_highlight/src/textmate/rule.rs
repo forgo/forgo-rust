@@ -362,7 +362,8 @@ pub(crate) struct Regexes {
     /// The stored files of the grammar's grammars (see `stored`).
     files: Box<[usize]>,
     /// The grammar's scanners' automata, by the patterns in them: scanners
-    /// that differ only in their `end` share one.
+    /// with the same patterns (as an `end` in rules of the same patterns)
+    /// share one.
     unions: Unions,
 }
 
@@ -417,19 +418,21 @@ pub(crate) struct Scanner {
     id: u64,
     /// How often it's been asked, until its automaton is made.
     calls: std::sync::atomic::AtomicU32,
-    /// Its patterns but its `end` and `while` (in the automaton, if an NFA
-    /// can be made of them), and where the grammar keeps automata.
+    /// Its patterns in the automaton (if an NFA can be made of them): all
+    /// but an `end` or `while` with a match's text filled in (compiled for
+    /// this scanner alone); and where the grammar keeps automata.
     members: Vec<usize>,
     unions: Unions,
     /// Its automaton, made once it's been asked [`HOT`] times, and the
-    /// patterns searched each on its own: its `end` and `while`, and those
-    /// too big for an NFA.
+    /// patterns searched each on its own: such an `end` or `while`, and
+    /// those too big for an NFA.
     union: OnceLock<Option<Made>>,
 }
 
 /// A scanner's automaton, and the patterns it searches each on its own, in
-/// order: its `end` and `while` (searched first, up to where they match),
-/// and those too big for an NFA (searched last, up to the best found).
+/// order: an `end` or `while` with a match's text filled in (searched
+/// first, up to where it matches), and those too big for an NFA (searched
+/// last, up to the best found).
 struct Made {
     union: Arc<Union>,
     ends: Vec<usize>,
@@ -664,7 +667,7 @@ impl Scanner {
             members: sources
                 .iter()
                 .enumerate()
-                .filter(|(_, (_, id))| *id != END_RULE && *id != WHILE_RULE)
+                .filter(|(_, (_, id))| !(resolved && (*id == END_RULE || *id == WHILE_RULE)))
                 .map(|(i, _)| i)
                 .collect(),
             unions: regexes.unions.clone(),
@@ -703,7 +706,14 @@ impl Scanner {
                             .iter()
                             .map(|r| r.and_then(|r| r.nfa()).map(|n| &**n))
                             .collect();
-                        let made = Nfa::union(&parts).map(|(nfa, kept)| {
+                        // What can come before each: its automaton starts only
+                        // where that can.
+                        let before: Vec<Option<([u64; 4], bool)>> = regexes
+                            .iter()
+                            .map(|r| r.and_then(|r| r.before_bits()))
+                            .collect();
+                        let made = Nfa::union(&parts).map(|(mut nfa, kept)| {
+                            nfa.gate(&before);
                             let patterns: Vec<&Regex> = regexes
                                 .iter()
                                 .zip(&kept)
@@ -739,11 +749,11 @@ impl Scanner {
             .as_ref()
     }
 
-    /// [`Scanner::find`] with its automaton: its `end` and `while` first
-    /// (remembered as by [`Scanner::find_one_by_one`]: an `end` often
-    /// matches far on); then from `start`, place by place up to the best of
-    /// those, the automaton's patterns that could match there tried in
-    /// order; then the patterns too big for it, up to the best found.
+    /// [`Scanner::find`] with its automaton: an `end` or `while` it doesn't
+    /// hold first (remembered as by [`Scanner::find_one_by_one`]: an `end`
+    /// often matches far on); then from `start`, place by place up to the
+    /// best of those, the automaton's patterns that could match there tried
+    /// in order; then the patterns too big for it, up to the best found.
     fn find_union(
         &self,
         made: &Made,

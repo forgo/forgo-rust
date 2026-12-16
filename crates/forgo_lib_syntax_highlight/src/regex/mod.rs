@@ -301,6 +301,18 @@ impl Captures {
     }
 }
 
+/// Which of the 256 bytes, as bits.
+fn bits(b: &[bool; 256]) -> [u64; 4] {
+    let mut out = [0u64; 4];
+    for (w, chunk) in out.iter_mut().zip(b.as_chunks::<64>().0) {
+        *w = chunk
+            .iter()
+            .enumerate()
+            .fold(0, |w, (i, &x)| w | u64::from(x) << i);
+    }
+    out
+}
+
 impl Regex {
     /// A pattern as TextMate grammars write it.
     pub(crate) fn new(pattern: &str) -> Result<Regex, Error> {
@@ -594,16 +606,6 @@ impl Regex {
     /// search's start nor the end: the bytes just before it can be, those
     /// at it, as bits, and whether a word boundary must be there.
     pub(crate) fn starts_between(&self) -> ([u64; 4], [u64; 4], bool) {
-        let bits = |b: &[bool; 256]| {
-            let mut out = [0u64; 4];
-            for (w, chunk) in out.iter_mut().zip(b.as_chunks::<64>().0) {
-                *w = chunk
-                    .iter()
-                    .enumerate()
-                    .fold(0, |w, (i, &x)| w | u64::from(x) << i);
-            }
-            out
-        };
         let prog = &self.prog;
         let all = [u64::MAX; 4];
         let before = prog.before.as_ref().map_or(all, |x| bits(&x.bytes));
@@ -618,6 +620,14 @@ impl Regex {
             at = [0; 4];
         }
         (before, at, prog.boundary.is_some())
+    }
+
+    /// What can come just before a match, if its checks say (see
+    /// [`Regex::try_at`]): the bytes, as bits, and whether nothing (the
+    /// text's start).
+    pub(crate) fn before_bits(&self) -> Option<([u64; 4], bool)> {
+        let b = self.prog.before.as_ref()?;
+        Some((bits(&b.bytes), b.at_start))
     }
 
     /// This pattern's NFA, made the first time it's wanted (from its
