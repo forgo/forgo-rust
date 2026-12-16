@@ -589,6 +589,37 @@ impl Regex {
         }
     }
 
+    /// Where a match can start, as [`Regex::try_at`]'s checks before
+    /// running say, at a place that isn't the text's, a line's or the
+    /// search's start nor the end: the bytes just before it can be, those
+    /// at it, as bits, and whether a word boundary must be there.
+    pub(crate) fn starts_between(&self) -> ([u64; 4], [u64; 4], bool) {
+        let bits = |b: &[bool; 256]| {
+            let mut out = [0u64; 4];
+            for (w, chunk) in out.iter_mut().zip(b.as_chunks::<64>().0) {
+                *w = chunk
+                    .iter()
+                    .enumerate()
+                    .fold(0, |w, (i, &x)| w | u64::from(x) << i);
+            }
+            out
+        };
+        let prog = &self.prog;
+        let all = [u64::MAX; 4];
+        let before = prog.before.as_ref().map_or(all, |x| bits(&x.bytes));
+        let mut at = prog.first.as_deref().map_or(all, bits);
+        if let Some(s) = &prog.starts {
+            let s = bits(&s.bytes);
+            for k in 0..4 {
+                at[k] &= s[k];
+            }
+        }
+        if prog.anchor != Anchor::None {
+            at = [0; 4];
+        }
+        (before, at, prog.boundary.is_some())
+    }
+
     /// This pattern's NFA, made the first time it's wanted (from its
     /// source, parsed again).
     pub(crate) fn nfa(&self) -> Option<&Arc<dfa::Nfa>> {
