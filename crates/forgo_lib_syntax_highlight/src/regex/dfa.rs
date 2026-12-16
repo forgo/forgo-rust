@@ -657,6 +657,8 @@ pub(crate) struct Dfa {
     visited: Vec<u32>,
     /// A set's states, as bits by state, for putting them in order.
     marks: Vec<u64>,
+    /// Where a step's states go, for [`Dfa::make`].
+    targets: Vec<u32>,
 }
 
 impl Dfa {
@@ -690,6 +692,7 @@ impl Dfa {
             seen: vec![false; n],
             visited: Vec::new(),
             marks: vec![0; n.div_ceil(64)],
+            targets: Vec::new(),
         };
         d.add(Vec::new(), 0);
         d
@@ -873,34 +876,34 @@ impl Dfa {
             self.full = true;
             return UNKNOWN;
         }
-        let (mut set, context) = self.parts(from);
+        // The state's set, out for a moment (put back below).
+        let set = std::mem::take(&mut self.sets[from as usize]);
+        let (&context, states) = set.split_last().unwrap_or((&0, &[]));
+        let mut more = Vec::new();
         if byte == b'\n' {
-            let mut more = Vec::new();
-            self.ends(&set, false, context, &mut more);
-            set.extend(more);
+            self.ends(states, false, context, &mut more);
         }
         // A `$` held here, before the newline: those patterns' matches can
         // start (kept with what the others go on to).
-        let held: Vec<u32> = set
-            .iter()
-            .copied()
-            .filter(|&s| matches!(self.nfa.states[s as usize], State::Match(_)))
-            .collect();
-        let targets: Vec<u32> = set
-            .iter()
-            .filter_map(|&s| match self.nfa.states[s as usize] {
-                State::Range { lo, hi, next } if lo <= byte && byte <= hi => Some(next),
-                _ => None,
-            })
-            .collect();
-        let to = if targets.is_empty() && held.is_empty() {
+        let mut next = Vec::new();
+        let mut targets = std::mem::take(&mut self.targets);
+        targets.clear();
+        for &s in states.iter().chain(&more) {
+            match self.nfa.states[s as usize] {
+                State::Match(_) => next.push(s),
+                State::Range { lo, hi, next } if lo <= byte && byte <= hi => targets.push(next),
+                _ => {}
+            }
+        }
+        self.sets[from as usize] = set;
+        let to = if targets.is_empty() && next.is_empty() {
             DEAD
         } else {
             let after = if byte == b'\n' { AFTER_LINE } else { 0 };
-            let mut next = held;
             self.closure(&targets, after, &mut next);
             self.add(next, after)
         };
+        self.targets = targets;
         self.next[i] = to;
         to
     }
