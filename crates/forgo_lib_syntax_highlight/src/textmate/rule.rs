@@ -4,6 +4,7 @@
 
 use crate::regex::dfa::{Dfa, Nfa};
 use crate::regex::{Cache, Captures, Regex};
+use crate::scope::Scope;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -22,6 +23,10 @@ pub(crate) struct Rule {
     pub(crate) content_name: Option<String>,
     pub(crate) content_has_captures: bool,
     pub(crate) kind: Kind,
+    /// The scopes of the name and the content name, made the first time
+    /// they're wanted (not for names with captures).
+    scopes: OnceLock<Box<[Scope]>>,
+    content_scopes: OnceLock<Box<[Scope]>>,
 }
 
 #[derive(Debug)]
@@ -66,7 +71,31 @@ impl Rule {
             name,
             content_name,
             kind,
+            scopes: OnceLock::new(),
+            content_scopes: OnceLock::new(),
         }
+    }
+
+    /// The scopes of its name, unless it has captures to fill in (or none).
+    pub(crate) fn scopes(&self) -> Option<&[Scope]> {
+        let name = self.name.as_deref().filter(|_| !self.name_has_captures)?;
+        Some(
+            self.scopes
+                .get_or_init(|| name.split(' ').map(Scope::new).collect()),
+        )
+    }
+
+    /// The scopes of its content name, unless it has captures to fill in
+    /// (or none).
+    pub(crate) fn content_scopes(&self) -> Option<&[Scope]> {
+        let name = self
+            .content_name
+            .as_deref()
+            .filter(|_| !self.content_has_captures)?;
+        Some(
+            self.content_scopes
+                .get_or_init(|| name.split(' ').map(Scope::new).collect()),
+        )
     }
 
     /// The rule's name, with `$1` and `${1:/downcase}` filled from the
