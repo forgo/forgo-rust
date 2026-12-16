@@ -168,6 +168,15 @@ impl Before {
         }
         self
     }
+
+    /// Both must hold.
+    fn meet(mut self, other: Before) -> Before {
+        self.at_start &= other.at_start;
+        for (b, o) in self.bytes.iter_mut().zip(other.bytes) {
+            *b &= o;
+        }
+        self
+    }
 }
 
 /// The places a match can start: see [`Prog::starts`].
@@ -1258,7 +1267,7 @@ fn anchor_of(node: &Node) -> Anchor {
 }
 
 /// What must come just before a match of `node`, if each way to start
-/// says: a look-behind it begins with, or `^`.
+/// says: the look-behinds it begins with, or `^`.
 fn before_of(node: &Node) -> Option<Before> {
     match node {
         Node::Assert(Assert::LineStart) => Some(Before::line()),
@@ -1267,11 +1276,72 @@ fn before_of(node: &Node) -> Option<Before> {
             behind: true,
             negative: false,
         } => ends_of(body),
+        Node::Look {
+            node: body,
+            behind: true,
+            negative: true,
+        } => not_after(body),
         Node::Alt(v) => v
             .iter()
             .try_fold(Before::new(), |all, n| Some(all.add(before_of(n)?))),
         Node::Group(_, n) | Node::Atomic(n) => before_of(n),
-        Node::Concat(v) => v.first().and_then(before_of),
+        // What each node it begins with that matches nothing says, and the
+        // first other: all hold at the same place.
+        Node::Concat(v) => {
+            let mut out: Option<Before> = None;
+            for n in v {
+                if let Some(b) = before_of(n) {
+                    out = Some(match out {
+                        Some(o) => o.meet(b),
+                        None => b,
+                    });
+                }
+                if !zero_width(n) {
+                    break;
+                }
+            }
+            out
+        }
+        _ => None,
+    }
+}
+
+/// Whether `node` always matches nothing (an assertion).
+fn zero_width(node: &Node) -> bool {
+    match node {
+        Node::Look { .. } | Node::Assert(_) => true,
+        Node::Group(_, n) | Node::Atomic(n) => zero_width(n),
+        Node::Alt(v) | Node::Concat(v) => v.iter().all(zero_width),
+        _ => false,
+    }
+}
+
+/// What a negative look-behind of `body` lets come just before, if
+/// `body` is one character: any byte but the ASCII characters it
+/// matches (the last byte of another character can't be one), and
+/// nothing.
+fn not_after(body: &Node) -> Option<Before> {
+    let mut b = Before::new();
+    b.at_start = true;
+    for (c, allowed) in b.bytes.iter_mut().enumerate() {
+        *allowed = c >= 0x80 || !matches_ascii(body, c as u8)?;
+    }
+    Some(b)
+}
+
+/// Whether `node`, if one character, matches ASCII character `c`.
+fn matches_ascii(node: &Node, c: u8) -> Option<bool> {
+    match node {
+        Node::Literal(s) if s.len() == 1 => Some(s[0] == c as char),
+        // Stored folded, as ASCII letters fold to their lower case.
+        Node::LiteralFold(s) if s.len() == 1 => Some(s[0] == (c as char).to_ascii_lowercase()),
+        Node::Set(set) => Some(set.contains(u32::from(c))),
+        Node::AnyButNewline => Some(c != b'\n'),
+        Node::Any => Some(true),
+        Node::Group(_, n) | Node::Atomic(n) => matches_ascii(n, c),
+        Node::Alt(v) => v
+            .iter()
+            .try_fold(false, |any, n| Some(matches_ascii(n, c)? || any)),
         _ => None,
     }
 }

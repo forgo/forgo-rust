@@ -3,7 +3,7 @@
 //! theme left out: styles are worked out when rendering).
 
 use super::grammar::Grammar;
-use super::rule::{END_RULE, Kind, RuleId, ScanMemo, Scanner, WHILE_RULE};
+use super::rule::{END_RULE, Kind, Rule, RuleId, ScanMemo, Scanner, WHILE_RULE};
 use crate::regex::{Cache, Captures};
 use crate::scope::Scope;
 use std::collections::HashMap;
@@ -60,6 +60,29 @@ pub(crate) fn push_scopes(list: &Scopes, path: Option<&str>) -> Scopes {
         out = Some(push_scope(out, Scope::new(name)));
     }
     out
+}
+
+/// `list` with `rule`'s name pushed, its captures filled from `captures`
+/// (its scopes made once if it has none to fill).
+fn push_name(list: &Scopes, rule: &Rule, line: &str, captures: Option<&Captures>) -> Scopes {
+    if !rule.name_has_captures {
+        let scopes = rule.scopes().unwrap_or(&[]);
+        return scopes
+            .iter()
+            .fold(list.clone(), |l, &s| Some(push_scope(l, s)));
+    }
+    push_scopes(list, rule.name(line, captures).as_deref())
+}
+
+/// `list` with `rule`'s content name pushed, as [`push_name`].
+fn push_content_name(list: &Scopes, rule: &Rule, line: &str, captures: &Captures) -> Scopes {
+    if !rule.content_has_captures {
+        let scopes = rule.content_scopes().unwrap_or(&[]);
+        return scopes
+            .iter()
+            .fold(list.clone(), |l, &s| Some(push_scope(l, s)));
+    }
+    push_scopes(list, rule.content_name(line, captures).as_deref())
 }
 
 /// `scope` on `parent`: the same node each time while it's remembered, as
@@ -484,8 +507,7 @@ impl<'g> Tokenizer<'g> {
                 let rule = g.rule(matched);
                 out.produce(&stack.content_scopes, start0);
                 let before = stack.clone();
-                let scope_name = rule.name(line, Some(&caps));
-                let names = push_scopes(&stack.content_scopes, scope_name.as_deref());
+                let names = push_name(&stack.content_scopes, rule, line, Some(&caps));
                 stack = push(
                     &stack,
                     matched,
@@ -514,8 +536,7 @@ impl<'g> Tokenizer<'g> {
                         );
                         out.produce(&stack.content_scopes, end0);
                         anchor = end0 as i64;
-                        let content_name = rule.content_name(line, &caps);
-                        let content = push_scopes(&names, content_name.as_deref());
+                        let content = push_content_name(&names, rule, line, &caps);
                         stack = with_content(&stack, content);
                         if end.has_back_references {
                             let resolved = end.resolve_back_references(line, &caps);
@@ -543,8 +564,7 @@ impl<'g> Tokenizer<'g> {
                         );
                         out.produce(&stack.content_scopes, end0);
                         anchor = end0 as i64;
-                        let content_name = rule.content_name(line, &caps);
-                        let content = push_scopes(&names, content_name.as_deref());
+                        let content = push_content_name(&names, rule, line, &caps);
                         stack = with_content(&stack, content);
                         if while_.has_back_references {
                             let resolved = while_.resolve_back_references(line, &caps);
@@ -852,10 +872,8 @@ impl<'g> Tokenizer<'g> {
                 if nesting >= MAX_NESTING {
                     continue;
                 }
-                let name = rule.name(line, Some(caps));
-                let names = push_scopes(&stack.content_scopes, name.as_deref());
-                let content_name = rule.content_name(line, caps);
-                let content = push_scopes(&names, content_name.as_deref());
+                let names = push_name(&stack.content_scopes, rule, line, Some(caps));
+                let content = push_content_name(&names, rule, line, caps);
                 let clone = push(
                     stack,
                     retokenize,
@@ -882,12 +900,12 @@ impl<'g> Tokenizer<'g> {
                 self.epoch = outer;
                 continue;
             }
-            if let Some(name) = rule.name(line, Some(caps)) {
+            if rule.name.is_some() {
                 let base = match local.last() {
                     Some((scopes, _)) => scopes.clone(),
                     None => stack.content_scopes.clone(),
                 };
-                local.push((push_scopes(&base, Some(&name)), end));
+                local.push((push_name(&base, rule, line, Some(caps)), end));
             }
         }
         while let Some((scopes, e)) = local.pop() {

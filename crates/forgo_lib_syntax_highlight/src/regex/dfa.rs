@@ -501,9 +501,14 @@ pub(crate) struct Dfa {
     /// Whether each state holds a `Match`.
     accepts: Vec<bool>,
     /// Each state's patterns whose match could start (it holds their
-    /// `Match`), and those it still has states of, as sorted tags.
-    tags: Vec<Box<[u32]>>,
-    live: Vec<Box<[u32]>>,
+    /// `Match`), and those it still has states of: bits by tag, `words`
+    /// for each state.
+    tags: Vec<u64>,
+    live: Vec<u64>,
+    words: usize,
+    /// The NFA's byte classes and their count, here for [`Dfa::step`].
+    classes: [u8; 256],
+    count: usize,
     /// Whether each state would match at the text's end, and which
     /// patterns (worked out when first asked).
     at_end: Vec<Option<bool>>,
@@ -522,6 +527,9 @@ impl Dfa {
     pub(crate) fn new(nfa: Arc<Nfa>) -> Dfa {
         let n = nfa.states.len();
         let mut d = Dfa {
+            words: nfa.patterns.max(1).div_ceil(64),
+            classes: nfa.classes,
+            count: nfa.count,
             nfa,
             sets: Vec::new(),
             known: HashMap::new(),
@@ -630,14 +638,16 @@ impl Dfa {
         }
         let id = self.sets.len() as u32;
         self.accepts.push(accepts);
-        let mut live: Vec<u32> = set[..set.len() - 1]
-            .iter()
-            .map(|&s| self.nfa.owner[s as usize])
-            .collect();
-        live.sort_unstable();
-        live.dedup();
-        self.live.push(live.into_boxed_slice());
-        self.tags.push(tags.into_boxed_slice());
+        let words = self.tags.len();
+        self.tags.resize(words + self.words, 0);
+        self.live.resize(words + self.words, 0);
+        for t in tags {
+            self.tags[words + t as usize / 64] |= 1 << (t % 64);
+        }
+        for &s in &set[..set.len() - 1] {
+            let t = self.nfa.owner[s as usize];
+            self.live[words + t as usize / 64] |= 1 << (t % 64);
+        }
         self.at_end.push(None);
         self.tags_at_end.push(None);
         self.next.extend(std::iter::repeat_n(
@@ -671,12 +681,20 @@ impl Dfa {
     }
 
     /// The state after `byte` from `from`, made if need be.
+    #[inline(always)]
     fn step(&mut self, from: u32, byte: u8) -> u32 {
-        let i = from as usize * self.nfa.count + self.nfa.classes[byte as usize] as usize;
+        let i = from as usize * self.count + self.classes[byte as usize] as usize;
         let known = self.next[i];
         if known != UNKNOWN {
             return known;
         }
+        self.make(from, byte, i)
+    }
+
+    /// [`Dfa::step`] to a state not yet known: `i` is where it goes.
+    #[cold]
+    #[inline(never)]
+    fn make(&mut self, from: u32, byte: u8, i: usize) -> u32 {
         if self.sets.len() >= MAX_DFA_STATES {
             self.full = true;
             return UNKNOWN;
@@ -769,24 +787,28 @@ impl Dfa {
         if pos == start {
             context |= AT_SEARCH_START;
         }
-        let set = |out: &mut [u64], tags: &[u32]| {
-            for &t in tags {
-                out[t as usize / 64] |= 1 << (t % 64);
+        let w = self.words;
+        // Adds state `s`'s patterns that could match; whether every
+        // pattern it still has states of could.
+        let add = |out: &mut [u64], tags: &[u64], live: &[u64], s: u32| {
+            let at = s as usize * w;
+            let mut open = 0;
+            for (k, o) in out.iter_mut().enumerate().take(w) {
+                *o |= tags[at + k];
+                open |= live[at + k] & !*o;
             }
-        };
-        // Done once every pattern it still has states of could match.
-        let done = |out: &[u64], live: &[u32]| {
-            live.iter()
-                .all(|&t| out[t as usize / 64] >> (t % 64) & 1 != 0)
+            open == 0
         };
         let mut s = self.start(context);
-        set(out, &self.tags[s as usize]);
-        if done(out, &self.live[s as usize]) {
+        if add(out, &self.tags, &self.live, s) {
             return 0;
         }
         for (i, &b) in text[pos..].iter().enumerate() {
             if i >= max {
-                set(out, &self.live[s as usize]);
+                let at = s as usize * w;
+                for (k, o) in out.iter_mut().enumerate().take(w) {
+                    *o |= self.live[at + k];
+                }
                 return i;
             }
             s = self.step(s, b);
@@ -797,13 +819,13 @@ impl Dfa {
             if s == DEAD {
                 return i + 1;
             }
-            set(out, &self.tags[s as usize]);
-            if done(out, &self.live[s as usize]) {
+            if add(out, &self.tags, &self.live, s) {
                 return i + 1;
             }
         }
-        let end = self.tags_at_end(s);
-        set(out, end);
+        for &t in self.tags_at_end(s) {
+            out[t as usize / 64] |= 1 << (t % 64);
+        }
         text.len() - pos
     }
 

@@ -4,6 +4,7 @@
 
 use crate::regex::dfa::{Dfa, Nfa};
 use crate::regex::{Cache, Captures, Regex};
+use crate::scope::Scope;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -22,6 +23,10 @@ pub(crate) struct Rule {
     pub(crate) content_name: Option<String>,
     pub(crate) content_has_captures: bool,
     pub(crate) kind: Kind,
+    /// The scopes of the name and the content name, made the first time
+    /// they're wanted (not for names with captures).
+    scopes: OnceLock<Box<[Scope]>>,
+    content_scopes: OnceLock<Box<[Scope]>>,
 }
 
 #[derive(Debug)]
@@ -66,7 +71,31 @@ impl Rule {
             name,
             content_name,
             kind,
+            scopes: OnceLock::new(),
+            content_scopes: OnceLock::new(),
         }
+    }
+
+    /// The scopes of its name, unless it has captures to fill in (or none).
+    pub(crate) fn scopes(&self) -> Option<&[Scope]> {
+        let name = self.name.as_deref().filter(|_| !self.name_has_captures)?;
+        Some(
+            self.scopes
+                .get_or_init(|| name.split(' ').map(Scope::new).collect()),
+        )
+    }
+
+    /// The scopes of its content name, unless it has captures to fill in
+    /// (or none).
+    pub(crate) fn content_scopes(&self) -> Option<&[Scope]> {
+        let name = self
+            .content_name
+            .as_deref()
+            .filter(|_| !self.content_has_captures)?;
+        Some(
+            self.content_scopes
+                .get_or_init(|| name.split(' ').map(Scope::new).collect()),
+        )
     }
 
     /// The rule's name, with `$1` and `${1:/downcase}` filled from the
@@ -414,6 +443,112 @@ struct Union {
     kept: Vec<bool>,
     /// Identifies it for its DFAs in [`UNIONS`].
     id: u64,
+    /// The places it's asked at, if not all.
+    places: Option<Places>,
+}
+
+/// Where the patterns of an automaton can start, as their checks before
+/// running say, at a place that isn't the text's, a line's or the
+/// search's start nor the end (where it's always asked): for each byte
+/// just before, its row of the bytes at the place, as bits.
+struct Places {
+    row_of: [u8; 256],
+    rows: Vec<[u64; 4]>,
+}
+
+impl Places {
+    /// For `patterns`, unless they can start almost anywhere.
+    fn new(patterns: &[&Regex]) -> Option<Places> {
+        let word =
+            |b: usize| b < 128 && ((b as u8).is_ascii_alphanumeric() || b == usize::from(b'_'));
+        let mask = |f: &dyn Fn(usize) -> bool| {
+            let mut out = [0u64; 4];
+            for b in (0..256).filter(|&b| f(b)) {
+                out[b / 64] |= 1 << (b % 64);
+            }
+            out
+        };
+        // Not knowing what a byte of several is a part of, a boundary can
+        // be there; a place is never inside a character.
+        let words = mask(&|b| word(b) || b >= 0xC0);
+        let others = mask(&|b| !word(b) && !(0x80..0xC0).contains(&b));
+        let lead = mask(&|b| !(0x80..0xC0).contains(&b));
+        // A word's byte, another, or one of several bytes.
+        let class = |b: usize| match b {
+            0x80.. => 2,
+            _ if word(b) => 1,
+            _ => 0,
+        };
+        let masks = [words, others, lead];
+        let add = |row: &mut [u64; 4], at: &[u64; 4], boundary: bool, class: usize| {
+            let m = if boundary { &masks[class] } else { &lead };
+            for k in 0..4 {
+                row[k] |= at[k] & m[k];
+            }
+        };
+        // The patterns any byte can come before make a row for each class;
+        // those with a look-behind are added by byte.
+        let mut base = [[0u64; 4]; 3];
+        let mut behind = Vec::new();
+        for r in patterns {
+            let (before, at, boundary) = r.starts_between();
+            if before == [u64::MAX; 4] {
+                for (c, row) in base.iter_mut().enumerate() {
+                    add(row, &at, boundary, c);
+                }
+            } else {
+                behind.push((before, at, boundary));
+            }
+        }
+        let count = |row: &[u64; 4]| row.iter().map(|w| w.count_ones()).sum::<u32>();
+        // Little to skip: not worth asking (192 bytes can start a
+        // character).
+        let enough = 192 * 3 / 4;
+        if base.iter().all(|row| count(row) >= enough) {
+            return None;
+        }
+        // The keys met (a few), and their rows.
+        let mut known: Vec<Vec<u64>> = Vec::new();
+        let mut rows: Vec<[u64; 4]> = Vec::new();
+        let mut row_of = [0u8; 256];
+        let mut allowed = 0;
+        let mut key = Vec::new();
+        for b in 0..256 {
+            let c = class(b);
+            key.clear();
+            key.push(c as u64);
+            key.resize(1 + behind.len().div_ceil(64), 0);
+            for (i, (before, _, _)) in behind.iter().enumerate() {
+                if before[b / 64] >> (b % 64) & 1 != 0 {
+                    key[1 + i / 64] |= 1 << (i % 64);
+                }
+            }
+            let i = match known.iter().position(|k| *k == key) {
+                Some(i) => i as u8,
+                None => {
+                    let mut row = base[c];
+                    for (before, at, boundary) in &behind {
+                        if before[b / 64] >> (b % 64) & 1 != 0 {
+                            add(&mut row, at, *boundary, c);
+                        }
+                    }
+                    let i = u8::try_from(rows.len()).ok()?;
+                    rows.push(row);
+                    known.push(key.clone());
+                    i
+                }
+            };
+            row_of[b] = i;
+            allowed += count(&rows[usize::from(i)]);
+        }
+        (allowed < 256 * enough).then_some(Places { row_of, rows })
+    }
+
+    #[inline]
+    fn allows(&self, before: u8, at: u8) -> bool {
+        let row = &self.rows[usize::from(self.row_of[usize::from(before)])];
+        row[usize::from(at) / 64] >> (at % 64) & 1 != 0
+    }
 }
 
 /// Calls before a scanner's automaton is made (in the tests, made at once,
@@ -569,10 +704,16 @@ impl Scanner {
                             .map(|r| r.and_then(|r| r.nfa()).map(|n| &**n))
                             .collect();
                         let made = Nfa::union(&parts).map(|(nfa, kept)| {
+                            let patterns: Vec<&Regex> = regexes
+                                .iter()
+                                .zip(&kept)
+                                .filter_map(|(r, &k)| r.filter(|_| k).map(|r| &**r))
+                                .collect();
                             Arc::new(Union {
                                 nfa: Arc::new(nfa),
                                 kept,
                                 id: next_scanner_id(),
+                                places: Places::new(&patterns),
                             })
                         });
                         self.unions
@@ -648,11 +789,31 @@ impl Scanner {
                 all.clear();
             }
             let dfa = all.entry(u.id).or_insert_with(|| Dfa::new(u.nfa.clone()));
-            let mut bits = vec![0u64; self.members.len().div_ceil(64)];
+            // Bits by pattern, on the stack for up to 512.
+            let words = self.members.len().div_ceil(64);
+            let mut inline = [0u64; 8];
+            let mut heap = Vec::new();
+            let bits: &mut [u64] = if words <= inline.len() {
+                &mut inline[..words]
+            } else {
+                heap.resize(words, 0);
+                &mut heap
+            };
             let last = best.map_or(bytes.len(), |(b, _)| b);
             let mut pos = start;
             'places: while pos <= last {
-                dfa.candidates(bytes, pos, start, READ, &mut bits);
+                // Past the start, the places no pattern can start at.
+                if let Some(places) = &u.places
+                    && pos > start
+                {
+                    while pos < last
+                        && bytes[pos - 1] != b'\n'
+                        && !places.allows(bytes[pos - 1], bytes[pos])
+                    {
+                        pos += 1;
+                    }
+                }
+                dfa.candidates(bytes, pos, start, READ, bits);
                 for (w, &word) in bits.iter().enumerate() {
                     let mut word = word;
                     while word != 0 {
