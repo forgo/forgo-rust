@@ -703,7 +703,14 @@ impl Scanner {
                             .iter()
                             .map(|r| r.and_then(|r| r.nfa()).map(|n| &**n))
                             .collect();
-                        let made = Nfa::union(&parts).map(|(nfa, kept)| {
+                        // What can come before each: its automaton starts only
+                        // where that can.
+                        let before: Vec<Option<([u64; 4], bool)>> = regexes
+                            .iter()
+                            .map(|r| r.and_then(|r| r.before_bits()))
+                            .collect();
+                        let made = Nfa::union(&parts).map(|(mut nfa, kept)| {
+                            nfa.gate(&before);
                             let patterns: Vec<&Regex> = regexes
                                 .iter()
                                 .zip(&kept)
