@@ -206,7 +206,7 @@ const REASONS: &[Reason] = &[
     Reason {
         metric: "Peak heap, per highlight",
         input: "jquery.min.js",
-        why: "a line of 87 KB: the regex VM's backtracking stack grows with the text a pattern loops over (19 MB at its height here, 32 bytes for each step it may undo)",
+        why: "a line of 87 KB: the regex VM's backtracking stack grows with the text a pattern loops over (15 MB at its height here, 32 bytes for each step it may undo; let go of after the line)",
     },
     Reason {
         metric: "Peak heap, per highlight",
@@ -247,16 +247,6 @@ const REASONS: &[Reason] = &[
         metric: "A file opened, its first 60 lines painted, ms",
         input: "bootstrap.min.css",
         why: "the first screen holds a line of 233 KB, highlighted whole before it's painted; tree-sitter parses the file once and queries what's on screen. Planned: a long line highlighted as far as the screen shows, the rest between frames",
-    },
-    Reason {
-        metric: "An open document's memory",
-        input: "jquery.min.js",
-        why: "a line of 87 KB: the regex VM's backtracking stack grows to 12.6 MB on it and is kept for the next search, as are the line's tokens (1.6 MB); to be trimmed after a long line",
-    },
-    Reason {
-        metric: "An open document's memory",
-        input: "server.go",
-        why: "of the document's memory, 1.7 MB is the tokenizer's own (the same for any highlight): mostly its memo of where each scanner's patterns last matched, with their captures, kept per scanner; each line's state and highlighting are the rest. tree-sitter's tree is compact",
     },
     Reason {
         metric: "Threads: MB/s in total",
