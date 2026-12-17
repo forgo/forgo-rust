@@ -600,10 +600,8 @@ fn limit() {
 /// limit.
 #[test]
 fn vscode_grammars() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("vscode-data");
-    let Ok(list) = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/vscode.sha256"),
-    ) else {
+    let dir = highlighter().join("vscode-data");
+    let Ok(list) = std::fs::read_to_string(highlighter().join("scripts/vscode.sha256")) else {
         panic!("scripts/vscode.sha256 is missing");
     };
     if !dir.join(".pinned-commit").exists() {
@@ -648,6 +646,51 @@ fn vscode_grammars() {
         failures.len()
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The highlighter's crate: VS Code's grammars, fetched (`vscode-data/`, by
+/// its `scripts/fetch-vscode.sh`) and built in (`grammars/`), are the corpus
+/// these tests search with.
+fn highlighter() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../forgo_lib_syntax_highlight")
+}
+
+/// Every `match`, `begin`, `end` and `while` pattern of the built-in
+/// grammars (committed, minified, in the highlighter's `grammars/`), as
+/// written.
+pub(crate) fn builtin_patterns() -> std::collections::BTreeSet<String> {
+    fn walk(v: forgo_lib_json::Value<'_>, out: &mut std::collections::BTreeSet<String>) {
+        use forgo_lib_json::Value;
+        match v {
+            Value::Object(o) => {
+                for (k, v) in o.iter() {
+                    match (k, v) {
+                        ("match" | "begin" | "end" | "while", Value::String(s)) => {
+                            out.insert(s.to_string());
+                        }
+                        (_, v) => walk(v, out),
+                    }
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|v| walk(v, out)),
+            _ => {}
+        }
+    }
+    let mut out = std::collections::BTreeSet::new();
+    let dir = highlighter().join("grammars");
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .expect("the highlighter's grammars/")
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "json") && !p.ends_with("languages.json"))
+        .collect();
+    files.sort();
+    for path in files {
+        let text = std::fs::read_to_string(&path).unwrap();
+        let doc = forgo_lib_json::Document::parse(&text).unwrap();
+        walk(doc.root(), &mut out);
+    }
+    assert!(out.len() > 5_000, "{} patterns", out.len());
+    out
 }
 
 /// The JSON grammars in `scripts/vscode.sha256` (each line a hash, two
@@ -804,7 +847,7 @@ const LINES: &[&str] = &[
 /// the same captures.
 #[test]
 fn same_as_oniguruma() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("vscode-data");
+    let dir = highlighter().join("vscode-data");
     let Some(mut oracle) = Oracle::start() else {
         assert!(
             std::env::var_os("ONIGURUMA_ORACLE_REQUIRED").is_none(),
@@ -821,10 +864,7 @@ fn same_as_oniguruma() {
         eprintln!("skipped: run scripts/fetch-vscode.sh to compare with Oniguruma");
         return;
     }
-    let list = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("scripts/vscode.sha256"),
-    )
-    .unwrap();
+    let list = std::fs::read_to_string(highlighter().join("scripts/vscode.sha256")).unwrap();
     let mut patterns = Vec::new();
     for path in grammar_paths(&list) {
         let text = std::fs::read_to_string(dir.join(path)).unwrap();
@@ -922,19 +962,11 @@ fn dfas_change_no_search() {
     ];
     let lines: Vec<&str> = LINES.iter().copied().chain(more).collect();
     let mut sources = std::collections::BTreeSet::new();
-    for g in crate::textmate::builtin_grammars() {
-        let raw = crate::textmate::RawGrammar::from_json(g.json).unwrap();
-        for r in &raw.rules {
-            for s in [&r.match_, &r.begin, &r.end, &r.while_]
-                .into_iter()
-                .flatten()
-            {
-                sources.insert(s.clone());
-                if s.contains("\\G") {
-                    sources.insert(s.replace("\\G", "\u{FFFF}"));
-                }
-            }
+    for s in builtin_patterns() {
+        if s.contains("\\G") {
+            sources.insert(s.replace("\\G", "\u{FFFF}"));
         }
+        sources.insert(s);
     }
     let mut cache = Cache::default();
     let (mut searched, mut differences) = (0usize, Vec::new());

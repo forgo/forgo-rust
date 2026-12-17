@@ -11,6 +11,7 @@ readme = "README.md"
 
 [dependencies]
 forgo_lib_json = { path = "../forgo_lib_json" }
+forgo_lib_regex = { path = "../forgo_lib_regex" }
 forgo_lib_markdown = { path = "../forgo_lib_markdown", optional = true }
 
 [features]

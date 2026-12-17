@@ -3,8 +3,11 @@
 
 use super::unicode;
 
+/// A set of characters: sorted ranges of code points, and a bitmap for
+/// ASCII. Opaque outside the engine; stored programs share them by index
+/// ([`crate::store`]).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
-pub(crate) struct CharSet {
+pub struct CharSet {
     /// Sorted, disjoint, not adjacent; inclusive (once settled).
     ranges: Vec<(u32, u32)>,
     ascii: [u64; 2],
@@ -39,12 +42,6 @@ impl CharSet {
         s
     }
 
-    /// The property named `name`, as `\p{...}` names it (case, spaces,
-    /// `-` and `_` ignored).
-    pub(crate) fn named(name: &str) -> Option<CharSet> {
-        CharSet::named_index(name).map(CharSet::property)
-    }
-
     /// The index in `unicode::PROPERTIES` of the property named `name`.
     pub(crate) fn named_index(name: &str) -> Option<usize> {
         let key: String = name
@@ -58,13 +55,18 @@ impl CharSet {
         Some(unicode::NAMES[i].1 as usize)
     }
 
-    pub(crate) fn ranges(&self) -> &[(u32, u32)] {
-        debug_assert!(!self.dirty);
-        &self.ranges
+    /// The property named `name`, as `\p{...}` names it (case, spaces,
+    /// `-` and `_` ignored).
+    #[cfg(test)]
+    pub(crate) fn named(name: &str) -> Option<CharSet> {
+        CharSet::named_index(name).map(CharSet::property)
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
-        self.ranges.is_empty()
+    /// Its code points, as sorted, disjoint, inclusive ranges: also a key
+    /// to share equal sets by.
+    pub fn ranges(&self) -> &[(u32, u32)] {
+        debug_assert!(!self.dirty);
+        &self.ranges
     }
 
     /// Adds a range; sorted when the set is next settled.
@@ -134,12 +136,6 @@ impl CharSet {
         }
         self.ranges = out;
         self.fill_ascii();
-    }
-
-    pub(crate) fn negated(&self) -> CharSet {
-        let mut s = self.clone();
-        s.negate();
-        s
     }
 
     pub(crate) fn intersect(&mut self, other: &CharSet) {
@@ -254,14 +250,6 @@ impl CharSet {
     pub(crate) fn is_full(&self) -> bool {
         debug_assert!(!self.dirty);
         self.ranges == [(0, 0x10FFFF)]
-    }
-
-    /// The only character in the set, if it has one.
-    pub(crate) fn single(&self) -> Option<u32> {
-        match self.ranges.as_slice() {
-            [(a, b)] if a == b => Some(*a),
-            _ => None,
-        }
     }
 
     /// The bytes a character in the set can start with (its UTF-8 lead

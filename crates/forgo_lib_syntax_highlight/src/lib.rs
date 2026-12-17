@@ -84,8 +84,8 @@ mod language;
 mod markdown;
 mod outline;
 mod paint;
-#[allow(dead_code)]
-mod regex;
+/// The regex engine the tokenizer runs (its own crate).
+use forgo_lib_regex as regex;
 mod render;
 mod scope;
 mod style;
