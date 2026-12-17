@@ -1,0 +1,90 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>forgo_lib_syntax_highlight_wasm's editor in a browser</title>
+<!-- Opened by scripts/test-browser.sh in a headless browser, which reads
+     the result back from #result. -->
+<div id="editor" style="width: 640px; height: 320px"></div>
+<pre id="result">running</pre>
+<script type="module">
+  import * as hl from "../../pkg/index.js";
+  import { Editor } from "../../pkg/editor.js";
+  const failures = [];
+  const check = (name, ok) => { if (!ok) failures.push(name); };
+  try {
+    await hl.load();
+    // 2,000 lines of Rust, a comment of three lines near the top.
+    const lines = ["/* a comment", "   over three lines", "*/"];
+    for (let i = 0; i < 1997; i++) lines.push(`fn f${i}(x: u32) -> u32 { x + ${i} } // é😀`);
+    const text = lines.join("\n");
+    const editor = new Editor(document.getElementById("editor"), { text, language: "rust" });
+    const root = editor.element;
+    const lh = editor.lineHeight;
+    const shown = () => root.querySelectorAll(".hl-editor-line");
+
+    check("a line height", lh > 5 && lh < 60);
+    check("only the lines on screen are in the page", shown().length > 5 && shown().length < 60);
+    check("the scroll height is every line's", Math.abs(root.querySelector(".hl-editor-sizer").offsetHeight - 2000 * lh) < 2);
+    check("lines show their text", shown()[3].textContent === lines[3]);
+    check("lines are highlighted", shown()[3].querySelector('[class^="hl-keyword"], [class^="hl-storage"]') !== null);
+    check("the comment spans its lines", shown()[1].querySelector('[class^="hl-comment.block"]') !== null);
+    check("line numbers", root.querySelector(".hl-editor-number").textContent === "1");
+
+    editor.scrollToLine(1000);
+    const { first, last } = editor.rendered;
+    check("scrolled, the lines there are rendered", first <= 1000 && last > 1010 && last - first < 80);
+    const at1000 = [...shown()].find((e) => e.textContent === lines[1000]);
+    check("line 1000 is there", at1000 !== undefined);
+
+    // The caret, set and moved by keys.
+    const input = root.querySelector("textarea");
+    editor.focus();
+    editor.setSelection({ line: 1001, column: 3 });
+    const key = (k, extra = {}) => input.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...extra }));
+    key("ArrowDown");
+    check("down", JSON.stringify(editor.selection.head) === '{"line":1002,"column":3}');
+    key("ArrowRight");
+    key("ArrowRight", { shiftKey: true });
+    key("ArrowRight", { shiftKey: true });
+    const s = editor.selection;
+    check("shift extends", s.anchor.column === 4 && s.head.column === 6 && s.head.line === 1002);
+    check("the selected text", editor.selectedText === lines[1002].slice(4, 6));
+    check("the textarea holds it, selected", input.value === editor.selectedText && input.selectionEnd - input.selectionStart === 2);
+    check("a selection is drawn", root.querySelectorAll(".hl-editor-selection > div").length === 1);
+    key("End");
+    check("end", editor.selection.head.column === lines[1002].length);
+    key("ArrowLeft");
+    check("left over a surrogate pair", editor.selection.head.column === lines[1002].length - 2);
+    key("Home");
+    check("home", editor.selection.head.column === 0);
+    const caret = root.querySelector(".hl-editor-caret");
+    check("the caret is on its line", Math.abs(parseFloat(caret.style.top) - 1002 * lh) < 1);
+
+    // A click on a character puts the caret before it.
+    const target = [...shown()].find((e) => e.textContent === lines[1005]);
+    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    let seen = 0;
+    while (seen + node.data.length <= 6) { seen += node.data.length; node = walker.nextNode(); }
+    const range = document.createRange();
+    range.setStart(node, 6 - seen);
+    range.setEnd(node, 7 - seen);
+    const r = range.getBoundingClientRect();
+    target.dispatchEvent(new MouseEvent("mousedown", { clientX: r.left + 1, clientY: r.top + r.height / 2, button: 0, detail: 1, bubbles: true, cancelable: true }));
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    check("a click places the caret", JSON.stringify(editor.selection.head) === '{"line":1005,"column":6}');
+    target.dispatchEvent(new MouseEvent("mousedown", { clientX: r.left + 1, clientY: r.top + r.height / 2, button: 0, detail: 2, bubbles: true, cancelable: true }));
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    check(`a double click selects a word (${JSON.stringify(editor.selection)} ${JSON.stringify(editor.selectedText)})`, editor.selectedText === "f1002");
+
+    // Everything, for copy.
+    key("a", { metaKey: true, ctrlKey: true });
+    check("select all", editor.selectedText === text && input.value === text);
+    editor.destroy();
+    check("destroyed", !document.getElementById("editor").firstChild);
+  } catch (e) {
+    failures.push(`threw: ${e}\n${e.stack}`);
+  }
+  const result = failures.length === 0 ? "ALL PASSED" : `FAILED: ${failures.join("; ")}`;
+  document.getElementById("result").textContent = result;
+  if (location.search.includes("post")) fetch("/result", { method: "POST", body: result });
+</script>

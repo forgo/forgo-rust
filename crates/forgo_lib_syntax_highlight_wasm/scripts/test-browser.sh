@@ -1,7 +1,7 @@
 #!/bin/sh
-# Runs tests/browser/index.html in a headless Chrome (or Chromium) against
-# the built package (scripts/build.sh), served over HTTP, and checks the
-# result it writes. Skipped without a browser, unless BROWSER_REQUIRED=1.
+# Runs tests/browser/index.html and editor.html in a headless Chrome (or
+# Chromium) against the built package (scripts/build.sh), served over HTTP,
+# and checks the result each writes. Skipped without a browser, unless BROWSER_REQUIRED=1.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 chrome="${CHROME:-}"
@@ -19,8 +19,12 @@ python3 -m http.server "$port" --bind 127.0.0.1 --directory "$here" >/dev/null 2
 server=$!
 trap 'kill $server' EXIT
 sleep 1
-dom=$("$chrome" --headless=new --disable-gpu --no-sandbox --virtual-time-budget=10000 \
-    --dump-dom "http://127.0.0.1:$port/tests/browser/index.html" 2>/dev/null)
-result=$(printf '%s' "$dom" | sed -n 's/.*<pre id="result">\([^<]*\)<.*/\1/p')
-echo "browser: $result"
-[ "$result" = "ALL PASSED" ]
+failed=0
+for page in index.html editor.html; do
+    dom=$("$chrome" --headless=new --disable-gpu --no-sandbox --virtual-time-budget=10000 \
+        --window-size=1000,800 --dump-dom "http://127.0.0.1:$port/tests/browser/$page" 2>/dev/null)
+    result=$(printf '%s' "$dom" | sed -n 's/.*<pre id="result">\([^<]*\)<.*/\1/p')
+    echo "browser, $page: $result"
+    [ "$result" = "ALL PASSED" ] || failed=1
+done
+[ "$failed" = 0 ]

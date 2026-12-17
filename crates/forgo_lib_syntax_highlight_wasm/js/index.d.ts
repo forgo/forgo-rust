@@ -26,6 +26,7 @@ export function stylesheet(
 
 export function languages(): string[];
 export function themes(): string[];
+export function colors(theme?: string): [string, string];
 export function addGrammar(grammar: string | object, names?: string[]): string;
 
 export interface LoadOptions {

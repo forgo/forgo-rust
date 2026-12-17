@@ -3,7 +3,7 @@
 //! code units).
 
 use crate::{RangeRender, Ranges, static_language, theme};
-use forgo_lib_syntax_highlight::{Position, html};
+use forgo_lib_syntax_highlight::{Position, Render, Scope, html};
 
 /// A text being edited, highlighted as it changes: forgo_lib_syntax_highlight's
 /// `Document` with columns in UTF-16 code units (as the DOM and
@@ -89,9 +89,9 @@ impl Document {
     }
 
     /// Line `i` as HTML (highlighting the lines before it first, if they
-    /// aren't), with its line break: `format` is `classes` (scope classes,
-    /// for `stylesheet`), `short` (Pygments' classes) or `inline` (styles
-    /// from `theme`).
+    /// aren't), without its line break (an editor puts each line in its own
+    /// element): `format` is `classes` (scope classes, for `stylesheet`),
+    /// `short` (Pygments' classes) or `inline` (styles from `theme`).
     pub fn line_html(
         &mut self,
         i: usize,
@@ -106,16 +106,17 @@ impl Document {
             other => return Err(format!("no format {other:?}: classes, short or inline")),
         };
         let mut w = html::Writer::new(&options.with_pre(false));
-        self.doc.render_line(i, &mut w);
+        self.doc.render_line(i, &mut NoBreak(&mut w));
         Ok(w.finish())
     }
 
     /// Line `i` as ranges for the CSS Custom Highlight API, from the line's
-    /// start (as [`crate::ranges`] gives them for a whole text).
+    /// start (as [`crate::ranges`] gives them for a whole text), its line
+    /// break left out.
     pub fn line_ranges(&mut self, i: usize, theme_name: &str) -> Result<Ranges, String> {
         self.check(i)?;
         let mut r = RangeRender::new(theme(theme_name)?);
-        self.doc.render_line(i, &mut r);
+        self.doc.render_line(i, &mut NoBreak(&mut r));
         Ok(r.out)
     }
 
@@ -156,6 +157,30 @@ impl Document {
     }
 }
 
+/// A line's scopes and text, its line break left out (it's the end of the
+/// line's last text).
+struct NoBreak<'a, R>(&'a mut R);
+
+impl<R: Render> Render for NoBreak<'_, R> {
+    fn push(&mut self, scope: Scope) {
+        self.0.push(scope);
+    }
+
+    fn pop(&mut self) {
+        self.0.pop();
+    }
+
+    fn text(&mut self, text: &str) {
+        let text = text
+            .strip_suffix("\r\n")
+            .or_else(|| text.strip_suffix('\n'))
+            .unwrap_or(text);
+        if !text.is_empty() {
+            self.0.text(text);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -183,6 +208,8 @@ mod tests {
             html.contains("<span class=\"hl-constant.language.json\">true</span>"),
             "{html}"
         );
+        let first = doc.line_html(0, "classes", "").unwrap();
+        assert!(!first.contains('\n'), "{first}");
         assert!(
             doc.line_html(1, "inline", "")
                 .unwrap()

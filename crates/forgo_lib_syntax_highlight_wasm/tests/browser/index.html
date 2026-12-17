@@ -58,6 +58,8 @@
   } catch (e) {
     failures.push(`threw: ${e}`);
   }
-  document.getElementById("result").textContent =
-    failures.length === 0 ? "ALL PASSED" : `FAILED: ${failures.join("; ")}`;
+  const result = failures.length === 0 ? "ALL PASSED" : `FAILED: ${failures.join("; ")}`;
+  document.getElementById("result").textContent = result;
+  // `?post`: the result sent back too (for browsers without --dump-dom).
+  if (location.search.includes("post")) fetch("/result", { method: "POST", body: result });
 </script>
