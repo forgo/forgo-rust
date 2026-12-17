@@ -37,6 +37,7 @@ const BASE_CSS = `
   animation: hl-editor-blink 1.1s steps(1) infinite; }
 .hl-editor:not(:focus-within) .hl-editor-caret { visibility: hidden; }
 @keyframes hl-editor-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .hl-editor-caret { animation: none; } }
 .hl-editor-input { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; margin: 0;
   opacity: 0; resize: none; overflow: hidden; white-space: pre; z-index: -1; }
 .hl-editor-input.hl-composing { opacity: 1; z-index: 3; width: auto; min-width: 2em;
@@ -120,26 +121,23 @@ export class Editor {
   #done = [];
   #undone = [];
   #composing = false;
+  #language;
 
   constructor(
     parent,
     { text = "", language = "plaintext", theme = "github-dark-default", readOnly = false, indent = "    " } = {},
   ) {
     this.#doc = new Document(text.replace(/\r\n?/g, "\n"), language);
-    this.#theme = theme;
+    this.#language = language;
     this.#readOnly = readOnly;
     this.#indent = indent;
     insertCss("base", BASE_CSS);
-    const themeClass = `hl-theme-${theme}`;
-    insertCss(themeClass, stylesheet(theme, { selector: `.${themeClass}` }));
 
-    const root = element("div", `hl-editor ${themeClass}`, parent);
-    const [color, background] = colors(theme);
-    root.style.color = color;
-    root.style.backgroundColor = background;
+    const root = element("div", "hl-editor", parent);
+    this.#root = root;
+    this.theme = theme;
     root.style.width = "100%";
     root.style.height = "100%";
-    this.#root = root;
     this.#scroller = element("div", "hl-editor-scroller", root);
     this.#sizer = element("div", "hl-editor-sizer", this.#scroller);
     this.#gutter = element("div", "hl-editor-gutter", this.#sizer);
@@ -190,6 +188,41 @@ export class Editor {
   /** The Document shown. */
   get document() {
     return this.#doc;
+  }
+
+  /** The theme: a built-in theme's name. */
+  get theme() {
+    return this.#theme;
+  }
+
+  /** Colours the editor with another built-in theme (its lines' classes stay as they are). */
+  set theme(name) {
+    const root = this.#root;
+    if (this.#theme) root.classList.remove(`hl-theme-${this.#theme}`);
+    const themeClass = `hl-theme-${name}`;
+    insertCss(themeClass, stylesheet(name, { selector: `.${themeClass}` }));
+    const [color, background] = colors(name);
+    root.classList.add(themeClass);
+    root.style.color = color;
+    root.style.backgroundColor = background;
+    this.#theme = name;
+  }
+
+  /** The language the text is highlighted as. */
+  get language() {
+    return this.#language;
+  }
+
+  /** Highlights the text as another language (its grammar added already). The text, selection and history stay. */
+  set language(name) {
+    const doc = new Document(this.#doc.text, name);
+    this.#doc.free();
+    this.#doc = doc;
+    this.#language = name;
+    this.#html.clear();
+    this.#elements.clear();
+    this.#render();
+    this.#highlightIdle();
   }
 
   /** The whole text. */

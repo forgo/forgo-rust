@@ -47,5 +47,13 @@ The first release (not yet published).
   `redo`, and a `change` event. An edit moves the lines' HTML after it and
   makes only what changed again: a keystroke in 2,000 lines takes about
   2 ms in Firefox.
+- `Editor.theme` and `Editor.language` can be set: another theme is a
+  class and colours swapped (lines keep their HTML), another language a
+  new document over the same text (the selection and history stay). The
+  caret doesn't blink when reduced motion is asked for.
+- `demo/`: a page with the editor, the languages (fetched when picked),
+  themes (the page takes the theme's colours), samples, a 20,000-line
+  file, a file of your own, the caret's place and what each edit costs.
+  CI opens it in headless Chrome too.
 - Features: `fast-languages` (default: JSON and Rust compiled in),
   `languages` (every grammar compiled in).
