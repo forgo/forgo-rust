@@ -11,6 +11,9 @@
 //! assert!(html.contains("<span class=\"hl-constant.language.json\">true</span>"));
 //! ```
 //!
+//! [`Document`] keeps a text being edited highlighted as it changes, for an
+//! editor in the page.
+//!
 //! Grammars beyond those compiled in are added at runtime with
 //! [`add_grammar`] (the wrapper fetches them, and what they include, from
 //! the minified `grammars/` of forgo_lib_syntax_highlight).
@@ -25,8 +28,11 @@
 #[doc = include_str!("../README.md")]
 pub struct ReadmeDoctests;
 
+mod document;
 #[cfg(feature = "wasm")]
 mod js;
+
+pub use document::Document;
 
 use forgo_lib_syntax_highlight::{
     CssOptions, FontStyle, Grammars, Highlighter, Language, Render, Scope, Style, Theme, ansi, html,
@@ -38,7 +44,9 @@ use std::collections::HashMap;
 struct Added {
     grammars: Grammars,
     names: HashMap<String, String>,
-    languages: HashMap<String, Language>,
+    /// Each added grammar's language, made for the grammars as they were
+    /// and kept for the program's life (documents hold them).
+    languages: HashMap<String, &'static Language>,
 }
 
 thread_local! {
@@ -49,28 +57,32 @@ thread_local! {
     });
 }
 
-/// Runs `f` with the language `name` names: a grammar added under that
-/// name or scope, else a built-in language by name, alias or extension.
-fn with_language<R>(name: &str, f: impl FnOnce(&Language) -> R) -> Result<R, String> {
-    let mut f = Some(f);
+/// The language `name` names: a grammar added under that name or scope,
+/// else a built-in language by name, alias or extension. An added
+/// grammar's language is made once for the grammars added so far, and kept
+/// for the program's life (adding a grammar makes it again; the one made
+/// before stays, for the documents that hold it).
+fn static_language(name: &str) -> Result<&'static Language, String> {
     let added = ADDED.with(|a| {
         let mut a = a.borrow_mut();
         let scope = a.names.get(name).cloned()?;
-        if !a.languages.contains_key(&scope) {
-            let language = a.grammars.language(&scope)?;
-            a.languages.insert(scope.clone(), language);
+        if let Some(&language) = a.languages.get(&scope) {
+            return Some(language);
         }
-        // Highlighting doesn't come back here: holding the grammars is fine.
-        let language = a.languages.get(&scope)?;
-        f.take().map(|f| f(language))
+        let language: &'static Language = Box::leak(Box::new(a.grammars.language(&scope)?));
+        a.languages.insert(scope, language);
+        Some(language)
     });
-    if let Some(r) = added {
-        return Ok(r);
+    match added {
+        Some(language) => Ok(language),
+        None => Language::find(name)
+            .ok_or_else(|| format!("no language named {name:?}: add its grammar first")),
     }
-    match (Language::find(name), f) {
-        (Some(language), Some(f)) => Ok(f(language)),
-        _ => Err(format!("no language named {name:?}: add its grammar first")),
-    }
+}
+
+/// Runs `f` with the language `name` names (see [`static_language`]).
+fn with_language<R>(name: &str, f: impl FnOnce(&Language) -> R) -> Result<R, String> {
+    Ok(f(static_language(name)?))
 }
 
 fn theme(name: &str) -> Result<&'static Theme, String> {
@@ -204,19 +216,7 @@ pub struct Ranges {
 /// Custom Highlight API. Text in the theme's default colours has no range.
 /// The API styles colours and decorations, not italic or bold.
 pub fn ranges(code: &str, language: &str, theme_name: &str) -> Result<Ranges, String> {
-    let theme = theme(theme_name)?;
-    let mut r = RangeRender {
-        theme,
-        default: theme.default_style(),
-        open: Vec::new(),
-        at: 0,
-        styles: HashMap::new(),
-        out: Ranges {
-            offsets: Vec::new(),
-            names: Vec::new(),
-            css: String::new(),
-        },
-    };
+    let mut r = RangeRender::new(theme(theme_name)?);
     with_language(language, |l| Highlighter::new(l).render(code, &mut r))?;
     Ok(r.out)
 }
@@ -229,6 +229,23 @@ struct RangeRender {
     at: u32,
     styles: HashMap<Style, u32>,
     out: Ranges,
+}
+
+impl RangeRender {
+    fn new(theme: &'static Theme) -> RangeRender {
+        RangeRender {
+            theme,
+            default: theme.default_style(),
+            open: Vec::new(),
+            at: 0,
+            styles: HashMap::new(),
+            out: Ranges {
+                offsets: Vec::new(),
+                names: Vec::new(),
+                css: String::new(),
+            },
+        }
+    }
 }
 
 impl Render for RangeRender {

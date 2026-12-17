@@ -152,6 +152,75 @@ export function highlightElement(element, options = {}) {
   });
 }
 
+/**
+ * A text being edited, kept highlighted as it changes: for an editor in
+ * the page. Places are `{ line, column }`, from 0, columns in UTF-16 code
+ * units (as JavaScript strings count). An edit highlights its lines again,
+ * and the lines after it only as far as their highlighting changes; lines
+ * are highlighted when asked for (`lineHtml`), or a few at a time between
+ * frames (`highlight`), and `changed()` says which to paint again. Call
+ * `free()` when done with it.
+ */
+export class Document {
+  #doc;
+
+  constructor(code, language) {
+    this.#doc = new wasm.Document(code, language);
+  }
+
+  /** How many lines it has (an empty text has one). */
+  get lineCount() {
+    return this.#doc.lineCount;
+  }
+
+  /** Line `i`, without its line break. */
+  line(i) {
+    return this.#doc.line(i);
+  }
+
+  /** The whole text. */
+  get text() {
+    return this.#doc.text();
+  }
+
+  /** Replaces the text from `from` to `to` with `text`. */
+  edit(from, to, text) {
+    this.#doc.edit(from.line, from.column, to.line, to.column, text);
+  }
+
+  /** Highlights up to `lines` more lines (all by default): whether all are. */
+  highlight(lines = Infinity) {
+    return this.#doc.highlight(Math.min(lines, 0xffffffff));
+  }
+
+  /** The lines whose highlighting changed since last asked, `{ start, end }` (end not included), or null. */
+  changed() {
+    const r = this.#doc.takeChanged();
+    return r.length === 2 ? { start: r[0], end: r[1] } : null;
+  }
+
+  /**
+   * Line `i` as HTML, with its line break: scope classes by default (with
+   * `stylesheet`), or `format: "inline"` styles from `theme`, or "short".
+   */
+  lineHtml(i, { format = "classes", theme = DEFAULTS.theme } = {}) {
+    return this.#doc.lineHtml(i, format, theme);
+  }
+
+  /** Line `i` as ranges for the CSS Custom Highlight API, from the line's start. */
+  lineRanges(i, theme = DEFAULTS.theme) {
+    const r = this.#doc.lineRanges(i, theme);
+    const out = { offsets: r.offsets, names: r.names, css: r.css };
+    r.free();
+    return out;
+  }
+
+  /** Lets go of the document's memory in the WebAssembly. */
+  free() {
+    this.#doc.free();
+  }
+}
+
 /** Highlights every element `selector` finds (code blocks of Markdown's HTML, by default). */
 export function highlightAll(selector = 'pre code[class*="language-"]', options = {}) {
   for (const element of document.querySelectorAll(selector)) {

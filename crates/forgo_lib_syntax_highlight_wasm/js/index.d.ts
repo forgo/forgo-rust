@@ -46,3 +46,33 @@ export interface ElementOptions extends HighlightOptions {
 
 export function highlightElement(element: Element, options?: ElementOptions): void;
 export function highlightAll(selector?: string, options?: ElementOptions): void;
+
+/** A place in a document: a line and a column, from 0, the column in UTF-16 code units. */
+export interface Place {
+  line: number;
+  column: number;
+}
+
+/** Ranges for the CSS Custom Highlight API. */
+export interface Ranges {
+  /** Each range as its start, end (UTF-16 code units) and style's index in `names`. */
+  offsets: Uint32Array;
+  /** The highlight names, one per style. */
+  names: string[];
+  /** A `::highlight()` rule for each name. */
+  css: string;
+}
+
+/** A text being edited, kept highlighted as it changes. */
+export class Document {
+  constructor(code: string, language: string);
+  readonly lineCount: number;
+  readonly text: string;
+  line(i: number): string;
+  edit(from: Place, to: Place, text: string): void;
+  highlight(lines?: number): boolean;
+  changed(): { start: number; end: number } | null;
+  lineHtml(i: number, options?: { format?: "classes" | "short" | "inline"; theme?: string }): string;
+  lineRanges(i: number, theme?: string): Ranges;
+  free(): void;
+}
