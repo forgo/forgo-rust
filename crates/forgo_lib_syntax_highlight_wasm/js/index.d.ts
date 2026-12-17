@@ -88,6 +88,7 @@ export class Document {
   highlight(lines?: number): boolean;
   changed(): { start: number; end: number } | null;
   lineHtml(i: number, options?: { format?: "classes" | "short" | "inline"; theme?: string; brackets?: boolean }): string;
+  foldingRanges(tabSize?: number): { start: number; end: number }[];
   matchingBracket(place: Place): [{ line: number; column: number; length: number }, { line: number; column: number; length: number }] | null;
   lineRanges(i: number, theme?: string): Ranges;
   typing(anchor: Place, head: Place, text: string, closed?: Place[]): Keystroke;

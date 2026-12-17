@@ -1001,6 +1001,28 @@ So the editor draws its caret, selection, current line, line numbers,
 bracket colours and the boxes around the pair at the caret as VS Code
 draws them in that theme.
 
+### C3b: folding
+
+`Document::folding_ranges` ports VS Code's `computeRanges`
+(`indentRangeProvider.ts`), which VS Code uses when no language server
+gives ranges, as on the web. It's one pass from the last line up, keeping
+a stack of open regions:
+- **Indentation:** a line starts a range over the lines after it that are
+  indented more, blank lines within. For an off-side language (Python,
+  YAML), blank lines after a block go with the next.
+- **Markers:** the configuration's folding markers make ranges that
+  include their end line.
+
+Indentation is counted in columns, a tab to its next stop. Ranges come
+outermost first.
+
+**In the editor.** Folding makes rows differ from lines. When something
+is folded, the editor keeps the lines shown in order, and each line's row,
+and places everything by row: lines, caret, selection, brackets, clicks.
+With nothing folded, a row is its line. Ranges are found again when
+there's time after an edit, as VS Code debounces them; at once when
+something is folded, so the folds can move with their lines.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

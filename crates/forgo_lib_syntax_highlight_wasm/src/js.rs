@@ -248,6 +248,13 @@ impl Document {
         js(self.0.line_html_with(i, format, theme, brackets))
     }
 
+    /// The ranges of lines that fold: see
+    /// [`crate::Document::folding_ranges`].
+    #[wasm_bindgen(js_name = foldingRanges)]
+    pub fn folding_ranges(&mut self, tab_size: usize) -> Vec<usize> {
+        self.0.folding_ranges(tab_size)
+    }
+
     /// The bracket at a place and its pair: see
     /// [`crate::Document::matching_bracket`].
     #[wasm_bindgen(js_name = matchingBracket)]

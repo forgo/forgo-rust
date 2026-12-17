@@ -726,6 +726,98 @@ impl<'l> Document<'l> {
     }
 }
 
+impl Document<'_> {
+    /// The ranges of lines that fold, as VS Code finds them without a
+    /// language server (`indentRangeProvider.ts`): a line folds the lines
+    /// after it that are indented more (blank ones within; for an
+    /// off-side language, as Python, blank lines after a block belong to
+    /// the next); and the language's folding markers (`#region` and
+    /// `#endregion`) fold the lines between them. Each range is its first
+    /// line (which stays shown) and its last, from the outermost and first;
+    /// tabs are `tab_size` columns.
+    ///
+    /// ```
+    /// use forgo_lib_syntax_highlight::{Document, Language};
+    ///
+    /// let mut doc = Document::new(Language::find("python").unwrap(), "def f():\n    x = 1\n\n    return x\n\ny = 2\n");
+    /// assert_eq!(doc.folding_ranges(4), [(0, 3)]);
+    /// ```
+    pub fn folding_ranges(&mut self, tab_size: usize) -> Vec<(usize, usize)> {
+        let configuration = self.language().configuration();
+        let off_side = configuration.is_some_and(|c| c.off_side());
+        let markers = configuration.and_then(|c| c.folding_markers());
+        let tab = tab_size.max(1);
+        // (indent, the line a region ending above starts at, its line);
+        // indent -1 is the sentinel, -2 an end marker.
+        let n = self.line_count();
+        let mut previous: Vec<(isize, usize, usize)> = vec![(-1, n, n)];
+        let mut out: Vec<(usize, usize, isize)> = Vec::new();
+        for line in (0..n).rev() {
+            let text = self.line(line);
+            let indent = indent_level(text, tab);
+            if indent == -1 {
+                if off_side {
+                    previous.last_mut().expect("the sentinel").1 = line;
+                }
+                continue;
+            }
+            let (start, end) = match markers {
+                Some((s, e)) => {
+                    let start = s.is_match(text);
+                    (start, !start && e.is_match(text))
+                }
+                None => (false, false),
+            };
+            if start {
+                // The regions back to the end marker are discarded.
+                if let Some(i) = previous.iter().rposition(|r| r.0 == -2).filter(|&i| i > 0) {
+                    previous.truncate(i + 1);
+                    let p = &mut previous[i];
+                    out.push((line, p.2, indent));
+                    *p = (indent, line, line);
+                    continue;
+                }
+            } else if end {
+                previous.push((-2, line, line));
+                continue;
+            }
+            let mut p = *previous.last().expect("the sentinel");
+            if p.0 > indent {
+                while p.0 > indent {
+                    previous.pop();
+                    p = *previous.last().expect("the sentinel");
+                }
+                let end = p.1.saturating_sub(1);
+                if end > line {
+                    out.push((line, end, indent));
+                }
+            }
+            if p.0 == indent {
+                previous.last_mut().expect("the sentinel").1 = line;
+            } else {
+                previous.push((indent, line, line));
+            }
+        }
+        // Found from the last line up: the first, outermost first.
+        out.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+        out.into_iter().map(|(s, e, _)| (s, e)).collect()
+    }
+}
+
+/// VS Code's `computeIndentLevel`: the columns of a line's indentation
+/// (a tab to the next stop), or -1 for a line of only whitespace.
+fn indent_level(line: &str, tab: usize) -> isize {
+    let mut indent = 0usize;
+    for b in line.bytes() {
+        match b {
+            b' ' => indent += 1,
+            b'\t' => indent = indent - indent % tab + tab,
+            _ => return indent as isize,
+        }
+    }
+    -1
+}
+
 /// `text` in lines, each with its line break (an empty last line after a
 /// final break, as an editor shows it).
 fn split(text: &str) -> Vec<Line> {
@@ -967,6 +1059,24 @@ mod tests {
         // An unexpected closing.
         doc.edit(p(3, 0), p(3, 0), "]");
         assert_eq!(doc.brackets(3)[0].depth, None);
+    }
+
+    #[test]
+    fn folding_by_indentation_and_markers() {
+        let Some(ts) = Language::find("typescript") else {
+            return;
+        };
+        let text = "function f() {\n  if (x) {\n    y();\n  }\n\n  z();\n}\n// #region things\nconst a = 1;\nconst b = 2;\n// #endregion\n";
+        let mut doc = Document::new(ts, text);
+        assert_eq!(doc.folding_ranges(4), [(0, 5), (1, 2), (7, 10)]);
+        // Tabs to the next stop.
+        let mut doc = Document::new(ts, "a {\n\tb\n\t\tc\n}");
+        assert_eq!(doc.folding_ranges(4), [(0, 2), (1, 2)]);
+        if let Some(py) = Language::find("python") {
+            // Off-side: the blank line before `y` isn't in `f`'s range.
+            let mut doc = Document::new(py, "def f():\n    if x:\n        y\n\nz\n");
+            assert_eq!(doc.folding_ranges(4), [(0, 2), (1, 2)]);
+        }
     }
 
     /// Typing inside a line of a long text highlights only that line

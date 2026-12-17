@@ -145,6 +145,16 @@ impl Document {
         Ok(w.finish())
     }
 
+    /// The ranges of lines that fold (VS Code's indentation and folding
+    /// markers), flat: `[first, last, first, last, …]`, outermost first.
+    pub fn folding_ranges(&mut self, tab_size: usize) -> Vec<usize> {
+        self.doc
+            .folding_ranges(tab_size)
+            .into_iter()
+            .flat_map(|(a, b)| [a, b])
+            .collect()
+    }
+
     /// The bracket touching `[line, column]` (UTF-16) and its pair, each
     /// `[line, column, length]` in UTF-16, flat; empty if there's none.
     pub fn matching_bracket(&mut self, line: usize, column: usize) -> Result<Vec<usize>, String> {

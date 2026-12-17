@@ -42,6 +42,16 @@ export class Editor {
   /** The language; set it (its grammar added) to highlight the text as another. */
   language: string;
   readOnly: boolean;
+  /** The ranges of lines that fold (VS Code's indentation and markers), the start shown. */
+  readonly foldingRanges: { start: number; end: number }[];
+  /** The first lines of the ranges folded. */
+  readonly folded: number[];
+  /** Folds the range starting at `line` (or the innermost around it); the caret's line by default. */
+  fold(line?: number): boolean;
+  /** Unfolds the range starting at `line`, and those around it. */
+  unfold(line?: number): boolean;
+  foldAll(): void;
+  unfoldAll(): void;
   /** Replaces the selection with `text`. */
   replaceSelection(text: string): void;
   /** Replaces the whole text (a step to undo). */
