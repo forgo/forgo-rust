@@ -25,6 +25,16 @@ pub(crate) enum Inst {
         max: u32,
         possessive: bool,
     },
+    /// `.*` or `[\s\S]*` with no bound (`newline`: `.`, which stops at a
+    /// newline): past its least, to the line's end (or the text's) at once;
+    /// given back a character at a time, or, if what follows must start
+    /// with byte `then`, to each place before with it (on a long line it
+    /// runs and gives back far).
+    Rest {
+        newline: bool,
+        min: u32,
+        then: Option<u8>,
+    },
     /// One character in a set.
     Set(u32),
     AnyButNewline,
@@ -562,6 +572,22 @@ impl Compiler<'_> {
             Node::Any => (RUN_ANY, None),
             _ => return false,
         };
+        if starts.is_none() && max == INFINITE {
+            // What follows, if it must start with one byte.
+            let mut then = None;
+            if let Some(follow) = &self.follow {
+                let mut bytes = (0..=255u8).filter(|&b| follow[usize::from(b)]);
+                if let (Some(b), None) = (bytes.next(), bytes.next()) {
+                    then = Some(b);
+                }
+            }
+            self.emit(Inst::Rest {
+                newline: set == RUN_ANY_BUT_NEWLINE,
+                min,
+                then,
+            });
+            return true;
+        }
         let possessive = match (starts, &self.follow) {
             (Some(starts), Some(follow)) => {
                 !starts.iter().zip(follow.iter()).any(|(a, b)| *a && *b)

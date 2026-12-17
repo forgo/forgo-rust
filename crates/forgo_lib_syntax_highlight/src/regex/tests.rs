@@ -528,6 +528,39 @@ fn tried_after_what_look_behinds_end_with() {
     }
 }
 
+/// `.*` and `[\s\S]*` with no bound run to the line's end (or the
+/// text's) at once and give back to where what follows can start: the same
+/// matches as a character at a time.
+#[test]
+fn runs_to_the_end_and_back() {
+    let cases: &[(&str, &str, Option<(usize, usize)>)] = &[
+        // Given back to the last `=` before `b` (what follows starts with
+        // `=`).
+        ("a.*=b", "a1=b2=b3", Some((0, 7))),
+        ("a.*?=b", "a1=b2=b3", Some((0, 4))),
+        // A character of several bytes after it.
+        ("x.*é", "xéaéb", Some((0, 6))),
+        ("x.*é", "xab", None),
+        // `.+` takes no newline, `[\s\S]*` does.
+        ("a.+$", "a\nb", None),
+        ("a.+b", "ab\nab", None),
+        ("a[\\s\\S]*z", "ab\ncz", Some((0, 5))),
+        ("a.*", "abc\ndef", Some((0, 3))),
+        // What follows can start several ways: a character at a time.
+        ("a.*[=:]b", "a=b:b=c", Some((0, 5))),
+        // As JavaScript's grammar asks whether an arrow ends the line.
+        ("=(?!\\s*.*=>\\s*$)", "a = b => ", Some((6, 7))),
+        ("=(?!\\s*.*=>\\s*$)", "a = b", Some((2, 3))),
+        ("(?=.*=>\\s*$)x", "x => ", Some((0, 1))),
+        ("(?=.*=>\\s*$)x", "x =>y", None),
+    ];
+    for &(pattern, text, found) in cases {
+        let re = Regex::new(pattern).unwrap();
+        let c = re.search(text, 0, &mut Cache::default()).unwrap();
+        assert_eq!(c.and_then(|c| c.get(0)), found, "{pattern} on {text:?}");
+    }
+}
+
 #[test]
 fn captures_with_unnamed_groups() {
     // TextMate's option: named and unnamed groups both capture.

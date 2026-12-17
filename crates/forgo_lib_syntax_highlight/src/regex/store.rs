@@ -326,6 +326,12 @@ pub(crate) fn encode(
                 w.0.push(6);
                 n(&mut w, *i);
             }
+            Inst::Rest { newline, min, then } => {
+                w.0.push(34);
+                w.0.push(u8::from(*newline) | u8::from(then.is_some()) << 1);
+                w.0.push(then.unwrap_or(0));
+                n(&mut w, *min);
+            }
             Inst::AnyButNewline => w.0.push(7),
             Inst::Any => w.0.push(8),
             Inst::Assert(a) => {
@@ -538,6 +544,15 @@ pub(crate) fn decode(bytes: &[u8], table: &[CharSet]) -> Option<Stored> {
                 possessive: code == 5,
             },
             6 => Inst::Set(r.u32()?),
+            34 => {
+                let flags = r.byte()?;
+                let then = r.byte()?;
+                Inst::Rest {
+                    newline: flags & 1 != 0,
+                    then: (flags & 2 != 0).then_some(then),
+                    min: r.u32()?,
+                }
+            }
             7 => Inst::AnyButNewline,
             8 => Inst::Any,
             9 => Inst::Assert(assert_of(r.byte()?)?),
