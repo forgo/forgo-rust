@@ -220,10 +220,60 @@ export class Document {
     return out;
   }
 
+  /**
+   * Types `text` with the selection from `anchor` to `head`, as VS Code
+   * types in the language: pairs closed (`(` gives `()`), closings typed
+   * over (those at `closed`, put in by the editor), selections wrapped. The
+   * edit is made: `{ from, to, text, removed, anchor, head, closed }`.
+   */
+  typing(anchor, head, text, closed = []) {
+    return keystroke(
+      this.#doc.typing(anchor.line, anchor.column, head.line, head.column, text, flat(closed)),
+    );
+  }
+
+  /** Enter, by the language's on-enter rules and brackets (`indent`: one level). The edit is made. */
+  enter(anchor, head, indent = "    ") {
+    return keystroke(this.#doc.enter(anchor.line, anchor.column, head.line, head.column, indent));
+  }
+
+  /** Backspace: a pair the editor closed deleted whole; indentation back to the last stop. The edit is made. */
+  backspace(anchor, head, closed = [], indent = 4) {
+    return keystroke(
+      this.#doc.backspace(anchor.line, anchor.column, head.line, head.column, flat(closed), indent),
+    );
+  }
+
+  /** The selected lines commented, or uncommented (null if the language has no line comment). The edit is made. */
+  toggleLineComment(anchor, head) {
+    return keystroke(this.#doc.toggleLineComment(anchor.line, anchor.column, head.line, head.column));
+  }
+
   /** Lets go of the document's memory in the WebAssembly. */
   free() {
     this.#doc.free();
   }
+}
+
+function flat(places) {
+  return places.flatMap((p) => [p.line, p.column]);
+}
+
+/** A keystroke's result from the WebAssembly, as an object. */
+function keystroke(k) {
+  if (!k) return null;
+  const p = k.places();
+  const out = {
+    from: { line: p[0], column: p[1] },
+    to: { line: p[2], column: p[3] },
+    text: k.text,
+    removed: k.removed,
+    anchor: { line: p[4], column: p[5] },
+    head: { line: p[6], column: p[7] },
+    closed: p[8] < 0 ? null : { line: p[8], column: p[9] },
+  };
+  k.free();
+  return out;
 }
 
 /** Highlights every element `selector` finds (code blocks of Markdown's HTML, by default). */

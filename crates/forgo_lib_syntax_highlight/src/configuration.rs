@@ -41,9 +41,121 @@ pub struct Configuration {
 pub struct Pattern {
     source: String,
     flags: String,
+    compiled: Compiled,
+}
+
+/// A JavaScript pattern as Oniguruma reads it the same way. Inside a
+/// character class, JavaScript (without the `u` flag) takes a `-` next to a
+/// class escape (`[\w-.]`) and a `[` as themselves, where Oniguruma reads a
+/// range and a nested class; `[^]` is any character, `[]` none.
+fn from_javascript(source: &str) -> String {
+    let mut out = String::with_capacity(source.len() + 8);
+    let mut chars = source.chars().peekable();
+    let mut in_class = false;
+    // Whether the last thing in the class was a class escape (`\w`).
+    let mut after_escape = false;
+    let mut first = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => {
+                let next = chars.next();
+                out.push('\\');
+                out.extend(next);
+                after_escape = in_class && matches!(next, Some('w' | 'W' | 'd' | 'D' | 's' | 'S'));
+                first = false;
+                continue;
+            }
+            '[' if !in_class => {
+                let rest: String = chars.clone().take(2).collect();
+                if rest == "^]" {
+                    chars.next();
+                    chars.next();
+                    out.push_str("[\\s\\S]");
+                    continue;
+                }
+                if rest.starts_with(']') {
+                    chars.next();
+                    out.push_str("(?!)");
+                    continue;
+                }
+                in_class = true;
+                first = true;
+                out.push('[');
+                if chars.peek() == Some(&'^') {
+                    out.push('^');
+                    chars.next();
+                }
+                after_escape = false;
+                continue;
+            }
+            '[' => out.push_str("\\["),
+            ']' if in_class && !first => {
+                in_class = false;
+                out.push(']');
+            }
+            '-' if in_class
+                && (after_escape
+                    || (chars.peek() == Some(&'\\')
+                        && chars
+                            .clone()
+                            .nth(1)
+                            .is_some_and(|n| matches!(n, 'w' | 'W' | 'd' | 'D' | 's' | 'S')))) =>
+            {
+                out.push_str("\\-");
+            }
+            c => out.push(c),
+        }
+        after_escape = false;
+        first = false;
+    }
+    out
+}
+
+/// A pattern compiled by the crate's engine, once, when first used.
+#[derive(Clone, Default)]
+struct Compiled(std::sync::Arc<std::sync::OnceLock<Option<crate::regex::Regex>>>);
+
+impl PartialEq for Compiled {
+    fn eq(&self, _: &Compiled) -> bool {
+        true
+    }
+}
+
+impl Eq for Compiled {}
+
+impl std::fmt::Debug for Compiled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Compiled")
+    }
 }
 
 impl Pattern {
+    /// The pattern compiled (JavaScript's syntax, as these patterns use
+    /// it, is Oniguruma's), or `None` if it doesn't compile.
+    pub(crate) fn regex(&self) -> Option<&crate::regex::Regex> {
+        self.compiled
+            .0
+            .get_or_init(|| {
+                let options = crate::regex::Options {
+                    capture_group: true,
+                    ignore_case: self.flags.contains('i'),
+                };
+                crate::regex::Regex::with_options(&from_javascript(&self.source), options).ok()
+            })
+            .as_ref()
+    }
+
+    /// Whether the pattern matches somewhere in `text` (as JavaScript's
+    /// `test` does); not if it doesn't compile.
+    pub(crate) fn is_match(&self, text: &str) -> bool {
+        self.regex().is_some_and(|r| {
+            matches!(
+                r.search(text, 0, &mut crate::regex::Cache::default()),
+                Ok(Some(_))
+            )
+        })
+    }
+
     /// The expression.
     pub fn source(&self) -> &str {
         &self.source
@@ -367,6 +479,7 @@ fn pattern(v: &Value<'_>) -> Option<Pattern> {
         return Some(Pattern {
             source: s.to_string(),
             flags: String::new(),
+            compiled: Compiled::default(),
         });
     }
     let o = v.as_object()?;
@@ -376,6 +489,7 @@ fn pattern(v: &Value<'_>) -> Option<Pattern> {
             .get("flags")
             .and_then(|f| f.as_str().map(str::to_string))
             .unwrap_or_default(),
+        compiled: Compiled::default(),
     })
 }
 
@@ -435,6 +549,51 @@ mod tests {
 
     /// Every built-in language's configuration reads, and the common
     /// languages' say what VS Code's do.
+    #[test]
+    fn javascript_classes() {
+        assert_eq!(from_javascript(r"[\w-?]+"), r"[\w\-?]+");
+        assert_eq!(from_javascript(r"[_:\w-.\d]"), r"[_:\w\-.\d]");
+        assert_eq!(from_javascript(r"[a-z]"), r"[a-z]");
+        assert_eq!(from_javascript(r"[a-\d]"), r"[a\-\d]");
+        assert_eq!(from_javascript(r"[[(]"), r"[\[(]");
+        assert_eq!(from_javascript(r"[^]x[]"), r"[\s\S]x(?!)");
+        assert_eq!(from_javascript(r"[]]"), r"(?!)]");
+        assert_eq!(from_javascript(r"\[\]"), r"\[\]");
+    }
+
+    #[test]
+    fn built_in_patterns_compile() {
+        let mut failed = Vec::new();
+        for l in crate::Language::all() {
+            let Some(c) = l.configuration() else {
+                continue;
+            };
+            let mut patterns: Vec<&Pattern> = Vec::new();
+            patterns.extend(c.word_pattern());
+            if let Some(r) = c.indentation_rules() {
+                patterns.extend(r.increase());
+                patterns.extend(r.decrease());
+                patterns.extend(r.indent_next_line());
+                patterns.extend(r.unindented_line());
+            }
+            for r in c.on_enter_rules() {
+                patterns.push(r.before_text());
+                patterns.extend(r.after_text());
+                patterns.extend(r.previous_line_text());
+            }
+            if let Some((start, end)) = c.folding_markers() {
+                patterns.push(start);
+                patterns.push(end);
+            }
+            for p in patterns {
+                if p.regex().is_none() {
+                    failed.push(format!("{}: {}", l.name(), p.source()));
+                }
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
     #[test]
     fn built_in_configurations() {
         let mut n = 0;

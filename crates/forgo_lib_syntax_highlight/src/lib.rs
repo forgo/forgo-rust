@@ -27,6 +27,7 @@
 //! | the style of some scopes | [`Theme::style`], [`Style`] |
 //! | draw your own scopes, or take them | [`Render`], [`Scope`] |
 //! | keep an edited text highlighted, for a live editor | [`Document`], [`Position`] |
+//! | edit as VS Code does in the language: pairs closed, Enter indented, comments toggled | [`Document::typing`], [`Document::enter`], [`Document::backspace`], [`Document::toggle_line_comment`] |
 //! | highlight line by line yourself | [`Highlighter::render_line`], [`State`] |
 //! | how VS Code edits a language: comments, brackets, indentation | [`Language::configuration`], [`Configuration`] |
 //! | handle errors loading a theme or grammar | [`Error`], [`ErrorKind`] |
@@ -58,6 +59,7 @@ pub struct ReadmeDoctests;
 pub mod ansi;
 mod configuration;
 mod document;
+mod editing;
 mod error;
 mod escape;
 #[cfg(feature = "fast")]
@@ -92,6 +94,7 @@ pub use configuration::{
     AutoClosingPair, Configuration, Indent, IndentationRules, OnEnterRule, Pattern,
 };
 pub use document::{Document, Position};
+pub use editing::{Edit, Typing};
 pub use error::{Error, ErrorKind, Result};
 pub use highlight::Highlighter;
 pub use language::{Grammars, Language, State};
@@ -104,6 +107,8 @@ pub use theme::{CssOptions, Theme, ThemeKind};
 const _: () = {
     const fn shareable<T: Send + Sync>() {}
     shareable::<Document<'static>>();
+    shareable::<Edit>();
+    shareable::<Typing>();
     shareable::<Error>();
     shareable::<Highlighter<'static>>();
     shareable::<Language>();

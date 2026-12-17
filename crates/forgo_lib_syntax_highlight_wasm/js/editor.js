@@ -122,6 +122,8 @@ export class Editor {
   #undone = [];
   #composing = false;
   #language;
+  /** Closing characters the editor put in, to type over or delete with their opening. */
+  #closed = [];
 
   constructor(
     parent,
@@ -493,7 +495,8 @@ export class Editor {
 
   // The selection ---------------------------------------------------------
 
-  #select(anchor, head, keepGoal = false) {
+  #select(anchor, head, keepGoal = false, keystroke = false) {
+    if (!keystroke) this.#closed = this.#closed.filter((c) => c.line === head.line && c.column >= head.column);
     this.#anchor = anchor;
     this.#head = head;
     if (!keepGoal) this.#goal = null;
@@ -584,6 +587,22 @@ export class Editor {
   /** The document edited, and shown again: no history. */
   #change(from, to, text) {
     this.#doc.edit(from, to, text);
+    this.#shown(from, to, text);
+  }
+
+  /** An edit made to the document, shown: lines moved, made again, highlighted. */
+  #shown(from, to, text) {
+    // Closings put in by the editor move with the text on their line.
+    const oneLine = from.line === to.line && !text.includes("\n");
+    this.#closed = oneLine
+      ? this.#closed
+          .filter((c) => c.line !== from.line || c.column < from.column || c.column >= to.column)
+          .map((c) =>
+            c.line === from.line && c.column >= to.column
+              ? { line: c.line, column: c.column + text.length - (to.column - from.column) }
+              : c,
+          )
+      : [];
     // Lines after the edit move; the edited ones are made again. (Lines
     // whose highlighting the edit changes are found when rendering.)
     const delta = (text.match(/\n/g)?.length ?? 0) - (to.line - from.line);
@@ -634,6 +653,42 @@ export class Editor {
     this.#reveal();
   }
 
+  /** A keystroke the document made (`typing`, `enter`, …): shown, a step to undo, the selection after it. */
+  #keystroke(k, kind) {
+    if (!k) return;
+    const before = this.selection;
+    const { from, to, text, removed } = k;
+    this.#shown(from, to, text);
+    if (k.closed) this.#closed.push(k.closed);
+    this.#undone = [];
+    const last = this.#done[this.#done.length - 1];
+    const now = Date.now();
+    const after = { anchor: k.anchor, head: k.head };
+    if (
+      kind === "type" &&
+      last?.kind === "type" &&
+      removed === "" &&
+      !k.closed &&
+      text.length === 1 &&
+      now - last.time < GROUP &&
+      compare(advance(last.from, last.inserted), from) === 0
+    ) {
+      last.inserted += text;
+      last.after = after;
+      last.time = now;
+    } else {
+      this.#done.push({ from, removed, inserted: text, before, after, kind, time: now });
+    }
+    this.#select(k.anchor, k.head, false, true);
+    this.#reveal();
+  }
+
+  /** Typed text: as the language types it (pairs closed, closings typed over, selections wrapped). */
+  #type(text) {
+    if (this.#readOnly) return;
+    this.#keystroke(this.#doc.typing(this.#anchor, this.#head, text, this.#closed), "type");
+  }
+
   /** Replaces the selection with `text`. */
   #insert(text, kind) {
     const [from, to] = this.#ordered();
@@ -672,12 +727,23 @@ export class Editor {
     return p.line + 1 < this.#doc.lineCount ? { line: p.line + 1, column: 0 } : p;
   }
 
-  /** A line break, the line's indentation kept. */
+  /** A line break, indented as the language's on-enter rules and brackets say. */
   #newline() {
-    const [from] = this.#ordered();
-    const text = this.#doc.line(from.line);
-    const indent = text.slice(0, Math.min(from.column, text.length - text.trimStart().length));
-    this.#insert(`\n${indent}`, "newline");
+    if (this.#readOnly) return;
+    this.#keystroke(this.#doc.enter(this.#anchor, this.#head, this.#indent), "newline");
+  }
+
+  /** Backspace: a pair the editor closed deleted whole, indentation back to the last stop. */
+  #backspace() {
+    if (this.#readOnly) return;
+    const size = this.#indent.startsWith("\t") ? 1 : this.#indent.length;
+    this.#keystroke(this.#doc.backspace(this.#anchor, this.#head, this.#closed, size), "delete");
+  }
+
+  /** The selected lines commented, or uncommented. */
+  #toggleComment() {
+    if (this.#readOnly) return;
+    this.#keystroke(this.#doc.toggleLineComment(this.#anchor, this.#head), "comment");
   }
 
   /** Tab: the selected lines indented, or indentation to the next stop. */
@@ -723,6 +789,8 @@ export class Editor {
     if (this.#readOnly) return;
     switch (e.inputType) {
       case "insertText":
+        if (e.data) this.#type(e.data);
+        break;
       case "insertReplacementText":
         if (e.data) this.#insert(e.data, "type");
         break;
@@ -731,7 +799,7 @@ export class Editor {
         this.#newline();
         break;
       case "deleteContentBackward":
-        this.#delete(this.#before(this.#head));
+        this.#backspace();
         break;
       case "deleteContentForward":
         this.#delete(this.#after(this.#head));
@@ -804,7 +872,7 @@ export class Editor {
     this.#composing = false;
     input.classList.remove("hl-composing");
     input.value = "";
-    if (data) this.#insert(data, "type");
+    if (data) this.#type(data);
   }
 
   // Keys and the mouse ----------------------------------------------------
@@ -905,6 +973,10 @@ export class Editor {
       this.redo();
       return true;
     }
+    if (mod && key === "/") {
+      this.#toggleComment();
+      return true;
+    }
     if (this.#readOnly) return false;
     switch (key) {
       case "Enter":
@@ -918,7 +990,7 @@ export class Editor {
       case "Backspace":
         if (mod && isMac) this.#delete({ line: this.#head.line, column: 0 });
         else if (word) this.#delete(this.#wordLeft(this.#head));
-        else this.#delete(this.#before(this.#head));
+        else this.#backspace();
         return true;
       case "Delete":
         if (word) this.#delete(this.#wordRight(this.#head));
