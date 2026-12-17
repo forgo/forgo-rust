@@ -54,6 +54,7 @@
 pub struct ReadmeDoctests;
 
 pub mod ansi;
+mod configuration;
 mod error;
 mod escape;
 #[cfg(feature = "fast")]
@@ -84,6 +85,9 @@ mod swar;
 mod textmate;
 mod theme;
 
+pub use configuration::{
+    AutoClosingPair, Configuration, Indent, IndentationRules, OnEnterRule, Pattern,
+};
 pub use error::{Error, ErrorKind, Result};
 pub use highlight::Highlighter;
 pub use language::{Grammars, Language, State};

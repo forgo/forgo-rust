@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Fetch what the tests take from VS Code: its built-in TextMate grammars
 # and the extensions' package.json files that contribute them (languages,
-# injections), its colorize tests (fixtures, and the tokens and colours VS
-# Code gives them), and its default themes.
+# injections), the languages' configurations (language-configuration.json:
+# comments, brackets, indentation and folding rules), its colorize tests
+# (fixtures, and the tokens and colours VS Code gives them), and its default
+# themes.
 #
 # Usage: scripts/fetch-vscode.sh [DEST]
 #   DEST defaults to vscode-data/ next to this crate (not committed).
