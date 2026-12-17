@@ -15,6 +15,7 @@ alternatives. [ARCHITECTURE.md](ARCHITECTURE.md) maps how they fit.
 | [forgo_lib_json](crates/forgo_lib_json) | JSON, JSONC and JSON Lines: read, edit keeping layout and comments, parallel JSON Lines, serde | JSONTestSuite: every must-accept and must-reject case | [its benchmarks](crates/forgo_lib_json_bench) |
 | [forgo_lib_markdown](crates/forgo_lib_markdown) | CommonMark and GFM: a tree that knows where everything is written, and HTML | all 652 CommonMark examples and all of GFM's, byte for byte | HTML 9–34% faster than pulldown-cmark on real documents |
 | [forgo_lib_semver](crates/forgo_lib_semver) | Semantic Versioning 2.0.0: any size, bumping, Cargo and npm requirements | the BNF on 80,000 inputs; node-semver's tests; Cargo's | the fastest version parsing measured |
+| [forgo_lib_regex](crates/forgo_lib_regex) | Regular expressions with Oniguruma's syntax and meaning: lookaround, back references, Unicode; lazy DFAs and pattern sets | the real Oniguruma on every pattern of VS Code's grammars (161,672 searches, identical); Oniguruma's own tests | what lets the highlighter tokenize ahead of tree-sitter |
 | [forgo_lib_syntax_highlight](crates/forgo_lib_syntax_highlight) | Code coloured exactly as VS Code colours it: 72 languages, HTML or ANSI; a live document, editing as VS Code edits, brackets, folding, outlines | VS Code's colorize tests: every token and scope, and 196,910 colours | a keystroke repainted in a median of 15–31 µs; tree-sitter takes 0.2–6.5 ms ([benchmarks](crates/forgo_lib_syntax_highlight_bench/RESULTS.md)) |
 | [forgo_lib_syntax_highlight_wasm](crates/forgo_lib_syntax_highlight_wasm) | The highlighter, and an editor, in the browser | the same, in headless Chrome | |
 
@@ -78,6 +79,7 @@ forgo-rust/
     ├── forgo_lib_json/
     ├── forgo_lib_markdown/
     ├── forgo_lib_semver/
+    ├── forgo_lib_regex/
     ├── forgo_lib_syntax_highlight/
     ├── forgo_lib_syntax_highlight_wasm/    # and its JS, editor and demo
     ├── forgo_bench_harness/                # how the benchmark crates measure
@@ -114,6 +116,8 @@ crates/forgo_lib_json/scripts/fetch-json-test-suite.sh
 crates/forgo_lib_markdown/scripts/fetch-commonmark-spec.sh
 crates/forgo_lib_markdown/scripts/fetch-gfm-spec.sh
 crates/forgo_lib_syntax_highlight/scripts/fetch-vscode.sh
+crates/forgo_lib_regex/scripts/fetch-oniguruma-tests.sh
+crates/forgo_lib_regex/scripts/build-oniguruma.sh       # the oracle
 ```
 
 CI runs each crate's checks with cargo-make: `cargo make test-project
