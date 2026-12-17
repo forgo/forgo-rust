@@ -72,5 +72,13 @@ The first release (not yet published).
   its pair boxed. `editorColors(theme)`; `Document.lineHtml` with
   `brackets: true` marks brackets as `hl-editor.bracket.N`;
   `Document.matchingBracket(place)`.
+- The editor folds: VS Code's ranges (`Document.foldingRanges`), found
+  again when there's time after an edit; a chevron in the gutter for each
+  (shown on hover, or folded), a `⋯` after a folded line that unfolds it,
+  Cmd+Alt+[ and ] (Ctrl+Shift+[ and ] elsewhere) on the innermost range
+  at the caret; `fold`, `unfold`, `foldAll`, `unfoldAll`, `folded`,
+  `foldingRanges`. Lines folded away aren't rendered; up and down skip
+  them; a caret put inside a fold unfolds it; folds move with their lines
+  as the text is edited.
 - Features: `fast-languages` (default: JSON and Rust compiled in),
   `languages` (every grammar compiled in).

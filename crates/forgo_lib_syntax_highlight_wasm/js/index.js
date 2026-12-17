@@ -235,6 +235,14 @@ export class Document {
     return brackets ? this.#doc.lineHtmlWith(i, format, theme, true) : this.#doc.lineHtml(i, format, theme);
   }
 
+  /** The ranges of lines that fold, as VS Code finds them: `[{ start, end }]` (the start line stays shown), outermost first. */
+  foldingRanges(tabSize = 4) {
+    const v = this.#doc.foldingRanges(tabSize);
+    const out = [];
+    for (let i = 0; i + 1 < v.length; i += 2) out.push({ start: v[i], end: v[i + 1] });
+    return out;
+  }
+
   /** The bracket touching `place` and its pair: `[{ line, column, length }, …]`, or null. */
   matchingBracket(place) {
     const v = this.#doc.matchingBracket(place.line, place.column);

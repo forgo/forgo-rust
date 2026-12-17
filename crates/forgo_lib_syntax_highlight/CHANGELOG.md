@@ -170,6 +170,11 @@ The first release (not yet published).
   bracket touching a place and its pair. The brackets open at each line's
   start are kept, and found again from the first line edited or
   highlighted again.
+- `Document::folding_ranges`: the ranges of lines that fold, as VS Code
+  finds them without a language server (`indentRangeProvider.ts`): by
+  indentation (blank lines within; after a block, in an off-side language
+  as Python, with the next) and by the language's folding markers
+  (`#region`, `#endregion`).
 - `Language::with_configuration`: a language made from grammars added at
   runtime, with its configuration. `grammars/languages.json` names each
   language's configuration file (68 of 72 have one).

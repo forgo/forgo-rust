@@ -199,6 +199,28 @@
     check("coloured by the theme", getComputedStyle(brackets[0]).color !== getComputedStyle(brackets[1]).color);
     check("the pair at the caret boxed", rs.element.querySelectorAll(".hl-bracket-match").length === 2);
     check("the caret's line", rs.element.querySelectorAll(".hl-current-line").length === 1);
+    // Folding: VS Code's ranges, lines hidden and shown again, the caret kept out.
+    rs.setText("fn a() {\n    if x {\n        y();\n    }\n}\nfn b() {}\n");
+    rs.setSelection({ line: 0, column: 0 });
+    check("folding ranges", JSON.stringify(rs.foldingRanges) === '[{"start":0,"end":3},{"start":1,"end":2}]');
+    const shownCount = () => rs.element.querySelectorAll(".hl-editor-line").length;
+    const before = shownCount();
+    rs.fold(1);
+    check("a fold hides its lines", shownCount() === before - 1 && rs.folded.join() === "1");
+    check("a folded line is marked", rs.element.querySelector(".hl-editor-folded-marker") !== null);
+    rs.setSelection({ line: 1, column: 0 });
+    rpress("ArrowDown");
+    check("down skips folded lines", rs.selection.head.line === 3);
+    rs.fold(0);
+    check("an outer fold (its closing line stays shown)", shownCount() === before - 3 && rs.selection.head.line === 0);
+    rs.setSelection({ line: 2, column: 0 });
+    check("a caret into a fold unfolds it", rs.folded.length === 0 && shownCount() === before);
+    rpress("[", { metaKey: true, altKey: true, ctrlKey: true, shiftKey: true, code: "BracketLeft" });
+    check("fold by key", rs.folded.join() === "1");
+    rs.setSelection({ line: 0, column: 0 });
+    rpress("Enter");
+    check("folds move with their lines", rs.folded.join() === "2" && rs.document.line(2) === "    if x {");
+    rs.unfoldAll();
     rs.destroy();
 
     ed.readOnly = true;

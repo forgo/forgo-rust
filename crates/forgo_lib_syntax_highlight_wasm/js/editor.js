@@ -26,6 +26,12 @@ const BASE_CSS = `
 .hl-editor-number { height: var(--hl-line-height); padding: 0 12px 0 8px; text-align: right;
   white-space: pre; color: var(--hl-line-number, color-mix(in srgb, currentColor 45%, transparent)); }
 .hl-editor-number.hl-current { color: var(--hl-line-number-active, currentColor); }
+.hl-editor-number { position: relative; }
+.hl-editor-fold { position: absolute; right: 0; width: 12px; text-align: center; cursor: pointer;
+  opacity: 0; transition: opacity 0.1s; }
+.hl-editor-gutter:hover .hl-editor-fold, .hl-editor-fold.hl-folded { opacity: 0.8; }
+.hl-editor-folded-marker { margin-left: 6px; padding: 0 4px; border-radius: 3px; cursor: pointer;
+  background-color: color-mix(in srgb, currentColor 14%, transparent); }
 .hl-editor-content { position: relative; flex: auto; }
 .hl-editor-lines { position: absolute; left: 0; top: 0; min-width: 100%; }
 .hl-editor-line { height: var(--hl-line-height); padding: 0 16px 0 4px; white-space: pre; }
@@ -153,6 +159,14 @@ export class Editor {
   #language;
   /** Closing characters the editor put in, to type over or delete with their opening. */
   #closed = [];
+  /** The first lines of the ranges folded. */
+  #folded = new Set();
+  /** The ranges that fold (`{ start, end }`), or null to find again. */
+  #ranges = null;
+  /** The lines shown, in order, when some are folded (else every line). */
+  #rows = null;
+  /** Each line's row (-1: folded away), when some are folded. */
+  #rowOf = null;
 
   constructor(
     parent,
@@ -344,7 +358,7 @@ export class Editor {
 
   /** Scrolls so that `line` is the first on screen. */
   scrollToLine(line) {
-    this.#scroller.scrollTop = line * this.#lineHeight;
+    this.#scroller.scrollTop = Math.max(0, this.#row(line)) * this.#lineHeight;
     this.#render();
   }
 
@@ -354,6 +368,109 @@ export class Editor {
     this.#resize?.disconnect();
     this.#root.remove();
     this.#doc.free();
+  }
+
+  /** The ranges of lines that fold: `{ start, end }`, the start shown. */
+  get foldingRanges() {
+    return this.#foldingRanges();
+  }
+
+  /** The first lines of the ranges folded. */
+  get folded() {
+    return [...this.#folded].sort((a, b) => a - b);
+  }
+
+  /** Folds the range starting at `line` (or the innermost containing it). */
+  fold(line = this.#head.line) {
+    const range =
+      this.#foldingRanges().find((r) => r.start === line) ??
+      this.#foldingRanges()
+        .filter((r) => r.start < line && line <= r.end && !this.#folded.has(r.start))
+        .at(-1);
+    if (!range) return false;
+    this.#folded.add(range.start);
+    this.#foldsChanged();
+    // The caret out of what's hidden.
+    if (this.#head.line > range.start && this.#head.line <= range.end) {
+      const p = { line: range.start, column: this.#doc.line(range.start).length };
+      this.#select(p, p);
+    }
+    return true;
+  }
+
+  /** Unfolds the range starting at `line` (or every one folded around it). */
+  unfold(line = this.#head.line) {
+    let changed = this.#folded.delete(line);
+    for (const r of this.#foldingRanges()) {
+      if (r.start < line && line <= r.end && this.#folded.delete(r.start)) changed = true;
+    }
+    if (changed) this.#foldsChanged();
+    return changed;
+  }
+
+  /** Folds every range. */
+  foldAll() {
+    for (const r of this.#foldingRanges()) this.#folded.add(r.start);
+    this.#foldsChanged();
+    const p = this.#clamp({ line: this.#lineAt(this.#row(this.#head.line)), column: 0 });
+    this.#select(p, p);
+  }
+
+  /** Unfolds every range. */
+  unfoldAll() {
+    this.#folded.clear();
+    this.#foldsChanged();
+  }
+
+  #foldingRanges() {
+    this.#ranges ??= this.#doc.foldingRanges(this.#indent.startsWith("\t") ? 4 : this.#indent.length);
+    return this.#ranges;
+  }
+
+  /** The rows again after folding or unfolding, and the lines rendered again. */
+  #foldsChanged() {
+    const n = this.#doc.lineCount;
+    if (this.#folded.size === 0) {
+      this.#rows = null;
+      this.#rowOf = null;
+    } else {
+      const ends = new Map(this.#foldingRanges().map((r) => [r.start, r.end]));
+      for (const start of [...this.#folded]) if (!ends.has(start)) this.#folded.delete(start);
+      const rows = [];
+      const rowOf = new Int32Array(n).fill(-1);
+      let hiddenTo = -1;
+      for (let i = 0; i < n; i++) {
+        if (i <= hiddenTo) continue;
+        rowOf[i] = rows.length;
+        rows.push(i);
+        if (this.#folded.has(i)) hiddenTo = Math.max(hiddenTo, ends.get(i));
+      }
+      this.#rows = this.#folded.size ? rows : null;
+      this.#rowOf = this.#folded.size ? rowOf : null;
+    }
+    this.#elements.clear();
+    this.#render();
+  }
+
+  /** A line's row on screen (-1 if folded away). */
+  #row(line) {
+    return this.#rowOf ? this.#rowOf[line] : line;
+  }
+
+  /** The line on a row. */
+  #lineAt(row) {
+    if (!this.#rows) return Math.max(0, Math.min(this.#doc.lineCount - 1, row));
+    return this.#rows[Math.max(0, Math.min(this.#rows.length - 1, row))];
+  }
+
+  #rowCount() {
+    return this.#rows ? this.#rows.length : this.#doc.lineCount;
+  }
+
+  /** A line's top, in pixels (null if folded away). */
+  #top(line) {
+    const row = this.#row(line);
+    return row < 0 ? null : row * this.#lineHeight;
   }
 
   // Rendering -------------------------------------------------------------
@@ -371,9 +488,12 @@ export class Editor {
     const n = this.#doc.lineCount;
     const top = this.#scroller.scrollTop;
     const height = this.#scroller.clientHeight || lh * 30;
-    const first = Math.max(0, Math.floor(top / lh) - OVERSCAN);
-    const last = Math.min(n, Math.ceil((top + height) / lh) + OVERSCAN);
-    this.#sizer.style.height = `${n * lh}px`;
+    const rowCount = this.#rowCount();
+    const firstRow = Math.max(0, Math.floor(top / lh) - OVERSCAN);
+    const lastRow = Math.min(rowCount, Math.ceil((top + height) / lh) + OVERSCAN);
+    const first = this.#lineAt(firstRow);
+    const last = lastRow >= rowCount ? n : this.#lineAt(lastRow);
+    this.#sizer.style.height = `${rowCount * lh}px`;
     this.#gutter.style.width = `${String(n).length + 3}ch`;
     // The lines on screen highlighted as their text now is (an edit may
     // change lines after it), and those whose highlighting changed since
@@ -383,27 +503,51 @@ export class Editor {
     const elements = new Map();
     const lines = [];
     const numbers = [];
-    for (let i = first; i < last; i++) {
+    const starts = this.#ranges ? new Set(this.#ranges.map((r) => r.start)) : null;
+    for (let row = firstRow; row < lastRow; row++) {
+      const i = this.#lineAt(row);
       let e = this.#elements.get(i);
       if (!e || !this.#html.has(i)) {
         e = document.createElement("div");
         e.className = "hl-editor-line";
         e.innerHTML = this.#lineHtml(i);
+        if (this.#folded.has(i)) {
+          const marker = element("span", "hl-editor-folded-marker", e);
+          marker.textContent = "⋯";
+          marker.addEventListener("mousedown", (m) => {
+            m.stopPropagation();
+            m.preventDefault();
+            this.unfold(i);
+          });
+        }
       }
       elements.set(i, e);
       lines.push(e);
       const number = document.createElement("div");
       number.className = i === this.#head.line ? "hl-editor-number hl-current" : "hl-editor-number";
       number.textContent = String(i + 1);
+      if (starts?.has(i)) {
+        const folded = this.#folded.has(i);
+        const chevron = element("span", folded ? "hl-editor-fold hl-folded" : "hl-editor-fold", number);
+        chevron.textContent = folded ? "›" : "⌄";
+        chevron.title = folded ? "Unfold" : "Fold";
+        chevron.addEventListener("mousedown", (m) => {
+          m.preventDefault();
+          if (this.#folded.has(i)) this.unfold(i);
+          else this.fold(i);
+        });
+      }
       numbers.push(number);
     }
     this.#elements = elements;
     this.#first = first;
     this.#last = last;
     this.#lines.replaceChildren(...lines);
-    this.#lines.style.top = `${first * lh}px`;
+    this.#lines.style.top = `${firstRow * lh}px`;
     this.#numbers.replaceChildren(...numbers);
-    this.#numbers.style.top = `${first * lh}px`;
+    this.#numbers.style.top = `${firstRow * lh}px`;
+    // Folding ranges found when there's time (as VS Code does), for the gutter.
+    if (!this.#ranges) this.#findRangesIdle();
     // As wide as the widest line seen.
     for (const e of lines) this.#width = Math.max(this.#width, e.scrollWidth);
     this.#content.style.minWidth = `${this.#width}px`;
@@ -443,6 +587,21 @@ export class Editor {
       const changed = this.#takeChanged(true);
       if (changed && changed.start < this.#last && changed.end > this.#first) this.#schedule();
       if (!done) this.#highlightIdle();
+    });
+  }
+
+  #rangesPending = false;
+
+  #findRangesIdle() {
+    if (this.#rangesPending) return;
+    this.#rangesPending = true;
+    const later = globalThis.requestIdleCallback ?? ((f) => setTimeout(f, 50));
+    later(() => {
+      this.#rangesPending = false;
+      if (!this.#root.isConnected || this.#ranges) return;
+      this.#foldingRanges();
+      this.#elements.clear();
+      this.#schedule();
     });
   }
 
@@ -497,10 +656,12 @@ export class Editor {
     const lh = this.#lineHeight;
     const box = this.#content.getBoundingClientRect();
     const n = this.#doc.lineCount;
-    const line = Math.max(0, Math.min(n - 1, Math.floor((y - box.top) / lh)));
+    const row = Math.max(0, Math.min(this.#rowCount() - 1, Math.floor((y - box.top) / lh)));
+    const line = this.#lineAt(row);
+    void n;
     const e = this.#elements.get(line);
     if (!e) return { line, column: 0 };
-    const midY = box.top + line * lh + lh / 2;
+    const midY = box.top + row * lh + lh / 2;
     let node = null;
     let offset = 0;
     if (document.caretPositionFromPoint) {
@@ -525,6 +686,8 @@ export class Editor {
   // The selection ---------------------------------------------------------
 
   #select(anchor, head, keepGoal = false, keystroke = false) {
+    // A caret folded away: what hides it unfolded (as VS Code reveals it).
+    if (this.#rowOf && this.#rowOf[head.line] < 0) this.unfold(head.line);
     if (!keystroke) this.#closed = this.#closed.filter((c) => c.line === head.line && c.column >= head.column);
     this.#anchor = anchor;
     this.#head = head;
@@ -551,7 +714,7 @@ export class Editor {
       // The caret's line, behind the text.
       const line = document.createElement("div");
       line.className = "hl-current-line";
-      line.style.top = `${from.line * lh}px`;
+      line.style.top = `${this.#top(from.line)}px`;
       line.style.height = `${lh}px`;
       rects.push(line);
     }
@@ -560,10 +723,10 @@ export class Editor {
     for (const b of this.#doc.matchingBracket(this.#clamp(this.#head)) ?? []) {
       const x1 = this.#x(b.line, b.column);
       const x2 = this.#x(b.line, b.column + b.length);
-      if (x1 === null || x2 === null) continue;
+      if (x1 === null || x2 === null || this.#top(b.line) === null) continue;
       const box = document.createElement("div");
       box.className = "hl-bracket-match";
-      box.style.top = `${b.line * lh}px`;
+      box.style.top = `${this.#top(b.line)}px`;
       box.style.left = `${x1}px`;
       box.style.width = `${x2 - x1}px`;
       box.style.height = `${lh}px`;
@@ -577,9 +740,9 @@ export class Editor {
         // A line's break shows selected as a bit more width.
         const x2 =
           i === to.line ? this.#x(i, to.column) : this.#x(i, this.#doc.line(i).length) + lh / 2;
-        if (x1 === null || x2 === null) continue;
+        if (x1 === null || x2 === null || this.#top(i) === null) continue;
         const r = document.createElement("div");
-        r.style.top = `${i * lh}px`;
+        r.style.top = `${this.#top(i)}px`;
         r.style.left = `${x1}px`;
         r.style.width = `${Math.max(0, x2 - x1)}px`;
         r.style.height = `${lh}px`;
@@ -593,11 +756,11 @@ export class Editor {
       caret.style.display = "none";
     } else {
       caret.style.display = "";
-      caret.style.top = `${this.#head.line * lh}px`;
+      caret.style.top = `${this.#top(this.#head.line)}px`;
       caret.style.left = `${x - 1}px`;
       caret.style.height = `${lh}px`;
       // The input follows the caret (for IME windows, later).
-      this.#input.style.top = `${this.#head.line * lh}px`;
+      this.#input.style.top = `${this.#top(this.#head.line)}px`;
       this.#input.style.left = `${x}px`;
       // Restart the blink.
       caret.style.animation = "none";
@@ -610,7 +773,7 @@ export class Editor {
   #reveal() {
     const lh = this.#lineHeight;
     const s = this.#scroller;
-    const top = this.#head.line * lh;
+    const top = Math.max(0, this.#row(this.#head.line)) * lh;
     const before = s.scrollTop;
     if (top < s.scrollTop) s.scrollTop = top;
     else if (top + lh > s.scrollTop + s.clientHeight) s.scrollTop = top + lh - s.clientHeight;
@@ -667,7 +830,20 @@ export class Editor {
     };
     this.#html = shift(this.#html);
     this.#elements = shift(this.#elements);
-    this.#render();
+    // Folds move with their lines; ranges are found again (at once if any are folded).
+    if (this.#folded.size) {
+      const moved = new Set();
+      for (const f of this.#folded) {
+        if (f < from.line) moved.add(f);
+        else if (f > to.line) moved.add(f + delta);
+      }
+      this.#folded = moved;
+      this.#ranges = null;
+      this.#foldsChanged();
+    } else {
+      this.#ranges = null;
+      this.#render();
+    }
     this.#highlightIdle();
     this.#root.dispatchEvent(new CustomEvent("change", { detail: { from, to, text } }));
   }
@@ -973,7 +1149,8 @@ export class Editor {
         const page = Math.max(1, Math.floor(this.#scroller.clientHeight / this.#lineHeight) - 1);
         const delta = { ArrowUp: -1, ArrowDown: 1, PageUp: -page, PageDown: page }[e.key];
         this.#goal ??= h.column;
-        const line = h.line + delta;
+        const row = this.#row(h.line) + delta;
+        const line = row < 0 ? -1 : row >= this.#rowCount() ? n : this.#lineAt(row);
         if (line < 0) head = { line: 0, column: 0 };
         else if (line >= n) head = this.#end();
         else {
@@ -1022,6 +1199,15 @@ export class Editor {
     }
     if (mod && !isMac && (key === "y" || key === "Y")) {
       this.redo();
+      return true;
+    }
+    const foldKey = isMac ? e.metaKey && e.altKey : e.ctrlKey && e.shiftKey;
+    if (foldKey && (e.code === "BracketLeft" || key === "[" || key === "{")) {
+      this.fold();
+      return true;
+    }
+    if (foldKey && (e.code === "BracketRight" || key === "]" || key === "}")) {
+      this.unfold();
       return true;
     }
     if (mod && key === "/") {
