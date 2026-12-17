@@ -80,5 +80,10 @@ The first release (not yet published).
   `foldingRanges`. Lines folded away aren't rendered; up and down skip
   them; a caret put inside a fold unfolds it; folds move with their lines
   as the text is edited.
+- Sticky scroll, as VS Code's from folding ranges: the first lines of
+  the blocks around the top line (up to five, outermost first, each while
+  its block goes on below the lines pinned above it) stay pinned at the
+  top with their numbers, following the horizontal scroll; a click goes
+  to one. Option `stickyScroll` (on by default), `stickyLines`.
 - Features: `fast-languages` (default: JSON and Rust compiled in),
   `languages` (every grammar compiled in).
