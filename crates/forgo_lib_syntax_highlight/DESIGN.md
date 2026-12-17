@@ -798,6 +798,56 @@ patterns as strings or `{ "pattern", "flags" }`. What isn't understood is
 left out, as VS Code does. Using them (auto-closing, indentation on
 Enter, folding) is for the editor (track C2).
 
+### B1: the live document
+
+`Document` is layer 2 of `EDITOR.md`: a text being edited, with each
+line's text, the state at its end, and its highlighting recorded as
+events (a scope opens, scopes close, text by its length), replayed to any
+`Render`. An edit replaces its lines; the last new line keeps the old end
+state of the last line replaced, to compare with. Highlighting goes on
+from the first line out of date until a line ends in the state it ended in
+before, as VS Code's tokenizer does, so typing inside a line highlights
+that line.
+
+Which lines a converged line vouches for takes care. A line that ends as
+before vouches for the lines after it only if they were highlighted after
+it, in that state, and not edited since. Highlighting can stop anywhere
+(`highlight(n)` and `render_line` stop early), so the document keeps two
+marks: `stale`, the last line that may not match the line before it (an
+edited line, or the line after one whose end changed when highlighting
+stopped), and `reached`, the first line not highlighted since an edit
+before it. A line from `stale` on that ends as before makes everything up
+to `reached` current. Random edits in eight languages, highlighted in
+slices, line by line and whole, check every line against highlighting the
+whole new text, and an editor painting only the lines `take_changed`
+names; breaking either mark, or the jump, fails them.
+
+Memory, measured on the bench inputs: events as 16-byte enums in growing
+`Vec`s, and each line's end state cloned, held 15 to 32 times the text
+(scanner.ts 5.35 MB for 219 KB). Events are now `u32`s (a kind in the low
+bits; scopes by their interned number, kept in one table per document; a
+run of closing scopes as one), in a boxed slice of the exact length; a
+line's end state is an `Arc`, shared with the line before when they're
+equal (lines inside one construct mostly end alike); and the state is
+carried from line to line instead of cloned from the line before. A
+document now holds 5 to 12 times its text (twitter.json 12.2 to 3.4 MB,
+jquery.js 9.1 to 3.4, scanner.ts 5.4 to 2.7, of which 1.2 MB is the
+tokenizer's scan memo, the same for any highlight). Highlighting a whole
+document takes as long as `Highlighter::to_html` or less (it writes no
+HTML): twitter.json 4.0 ms, jquery.js 24, scanner.ts 16.
+
+A keystroke (an edit and 60 lines around it painted again as HTML)
+takes a median of 26 to 50 µs and a 99th percentile of 40 to 230 µs on
+the bench's files (2,700 to 16,600 lines; a quick run on a busy
+machine), mostly writing the HTML. Opening or closing a block comment
+mid-file and painting the view takes 30 to 150 µs; the rest of the file
+follows in the background (`highlight(n)`), up to 17 ms (jquery.js).
+
+Left for later: highlighting the visible lines of a file opened in the
+middle before the lines above them (VS Code guesses their state); a long
+line in pieces under a time budget; UTF-16 positions (the wasm API, B2);
+comparisons with other editors' engines (B0).
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

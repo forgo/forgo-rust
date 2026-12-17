@@ -1,0 +1,600 @@
+//! [`Document`]: a text being edited, its highlighting kept up to date
+//! line by line (the live document of `EDITOR.md`, layer 2).
+
+use crate::highlight::Highlighter;
+use crate::language::{Language, State};
+use crate::render::Render;
+use crate::scope::Scope;
+use std::ops::Range;
+use std::sync::Arc;
+
+/// A place in a [`Document`]: a line (from 0) and a byte in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Position {
+    /// The line, from 0.
+    pub line: usize,
+    /// The byte in the line, from 0 (at a character's start).
+    pub column: usize,
+}
+
+impl Position {
+    /// Line `line`, byte `column`.
+    pub fn new(line: usize, column: usize) -> Position {
+        Position { line, column }
+    }
+}
+
+/// A text being edited, its highlighting kept up to date line by line, as
+/// an editor needs it.
+///
+/// An edit highlights its lines again, and the lines after it only until
+/// one ends as it did before (as VS Code does: typing inside a line rarely
+/// changes what follows). Lines are highlighted when they're asked for
+/// ([`render_line`](Document::render_line)), or a few at a time in the
+/// background ([`highlight`](Document::highlight)); which lines' highlighting
+/// changed, to paint again, [`take_changed`](Document::take_changed) says.
+///
+/// ```
+/// use forgo_lib_syntax_highlight::{Document, Language, Position, html};
+///
+/// fn html(doc: &mut Document, i: usize) -> String {
+///     let mut w = html::Writer::new(&html::Options::scopes().with_pre(false));
+///     doc.render_line(i, &mut w);
+///     w.finish()
+/// }
+///
+/// let c = Language::find("c").unwrap();
+/// let mut doc = Document::new(c, "int x;\n/* a */\nint y;");
+/// assert!(html(&mut doc, 2).contains("hl-storage.type"));
+/// assert_eq!(doc.take_changed(), Some(0..3));
+///
+/// // Typing inside the comment: only its line changes.
+/// doc.edit(Position::new(1, 4), Position::new(1, 4), "b ");
+/// assert_eq!(doc.line(1), "/* ab  */");
+/// assert!(doc.highlight(usize::MAX));
+/// assert_eq!(doc.take_changed(), Some(1..2));
+///
+/// // Taking the comment's end away: the line after it changes too.
+/// doc.edit(Position::new(1, 7), Position::new(1, 9), "");
+/// assert!(doc.highlight(usize::MAX));
+/// assert_eq!(doc.take_changed(), Some(1..3));
+/// assert!(html(&mut doc, 2).contains("hl-comment.block"));
+/// ```
+pub struct Document<'l> {
+    highlighter: Highlighter<'l>,
+    lines: Vec<Line>,
+    /// The lines before this are highlighted as their text now is.
+    valid: usize,
+    /// The lines from `valid` to this one (this one too) may not be
+    /// highlighted as their text, after the line before them, now is: they
+    /// were edited, or the state they start in changed. Those after it, up
+    /// to `reached`, are. So once a line from here on ends as it did
+    /// before, the lines up to `reached` are up to date.
+    stale: usize,
+    /// The lines from this on haven't been highlighted (since an edit
+    /// before them).
+    reached: usize,
+    /// The lines whose highlighting changed since [`Document::take_changed`].
+    changed: Option<Range<usize>>,
+    /// The state line `valid` starts in, if it's at hand (carried from the
+    /// line before).
+    next: Option<State>,
+    /// The scopes the lines' events name, by [`Scope::id`].
+    scopes: Vec<Option<Scope>>,
+    /// A line's events as they're recorded.
+    scratch: Vec<u32>,
+}
+
+struct Line {
+    /// The line with its line break (the last has none).
+    text: String,
+    /// The state at its end, once highlighted (beyond `valid`, from before
+    /// an edit); the line before's, when it's the same.
+    end: Option<Arc<State>>,
+    /// How it's highlighted, inside the scopes it starts in: events, each
+    /// a kind (the low 2 bits) and a number.
+    events: Box<[u32]>,
+}
+
+/// An event's kinds: text (its length in bytes), scopes closing (how
+/// many), a scope opening (its [`Scope::id`]).
+const TEXT: u32 = 0;
+const POP: u32 = 1;
+const PUSH: u32 = 2;
+/// The largest number an event holds.
+const MAX: u32 = u32::MAX >> 2;
+
+/// A [`Render`] that keeps a line's events.
+struct Recorder<'a> {
+    events: &'a mut Vec<u32>,
+    scopes: &'a mut Vec<Option<Scope>>,
+}
+
+impl Render for Recorder<'_> {
+    fn push(&mut self, scope: Scope) {
+        let id = scope.id();
+        let i = id as usize;
+        if i >= self.scopes.len() {
+            self.scopes.resize(i + 1, None);
+        }
+        self.scopes[i] = Some(scope);
+        self.events.push(id << 2 | PUSH);
+    }
+
+    fn pop(&mut self) {
+        match self.events.last_mut() {
+            Some(e) if *e & 3 == POP && *e >> 2 < MAX => *e += 1 << 2,
+            _ => self.events.push(1 << 2 | POP),
+        }
+    }
+
+    fn text(&mut self, mut text: &str) {
+        // Each piece at most `MAX` bytes, cut between characters.
+        while !text.is_empty() {
+            let mut cut = text.len().min(MAX as usize);
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            self.events.push((cut as u32) << 2 | TEXT);
+            text = &text[cut..];
+        }
+    }
+}
+
+impl<'l> Document<'l> {
+    /// A document of `text` in `language`, not yet highlighted.
+    pub fn new(language: &'l Language, text: &str) -> Document<'l> {
+        Document {
+            highlighter: Highlighter::new(language),
+            lines: split(text),
+            valid: 0,
+            stale: 0,
+            reached: 0,
+            changed: None,
+            next: None,
+            scopes: Vec::new(),
+            scratch: Vec::new(),
+        }
+    }
+
+    /// The language it's highlighted as.
+    pub fn language(&self) -> &'l Language {
+        self.highlighter.language()
+    }
+
+    /// How many lines it has (an empty text has one, empty).
+    pub fn line_count(&self) -> usize {
+        self.lines.len()
+    }
+
+    /// Line `i` (from 0), without its line break.
+    pub fn line(&self, i: usize) -> &str {
+        let t = &self.lines[i].text;
+        t.strip_suffix("\r\n")
+            .or_else(|| t.strip_suffix('\n'))
+            .unwrap_or(t)
+    }
+
+    /// The whole text.
+    pub fn text(&self) -> String {
+        self.lines.iter().map(|l| l.text.as_str()).collect()
+    }
+
+    /// Replaces the text from `from` to `to` (not after it) with `text`.
+    /// The lines it touches are highlighted again when they're next asked
+    /// for, and those after only as far as their highlighting changes.
+    ///
+    /// # Panics
+    ///
+    /// If a line is past the last, a column past its line's end (its line
+    /// break not counted) or not at a character's start, or `to` is before
+    /// `from`.
+    pub fn edit(&mut self, from: Position, to: Position, text: &str) {
+        assert!(from <= to, "an edit from {from:?} to {to:?}");
+        for p in [from, to] {
+            let line = self.line(p.line);
+            assert!(
+                line.is_char_boundary(p.column),
+                "{p:?} is past its line's end or inside a character",
+            );
+        }
+        let (a, b) = (from.line, to.line);
+        let last = &self.lines[b].text;
+        let mut joined = String::with_capacity(from.column + text.len() + last.len() - to.column);
+        joined.push_str(&self.lines[a].text[..from.column]);
+        joined.push_str(text);
+        joined.push_str(&last[to.column..]);
+        let mut new = split(&joined);
+        if b + 1 < self.lines.len() {
+            // `joined` ends with the last replaced line's break: the line
+            // after it is the next one, not a new empty one.
+            new.pop();
+        }
+        // The last new line ends where the last replaced line ended: its
+        // state from before is what to compare the new one with.
+        if let Some(l) = new.last_mut() {
+            l.end = self.lines[b].end.take();
+        }
+        let (m, removed) = (new.len(), b - a + 1);
+        self.lines.splice(a..=b, new);
+        self.next = None;
+        // Where a line from before is now: one after the edit moves, a
+        // replaced one is the first new one.
+        let moved = |x: usize| {
+            if x > b { x + m - removed } else { x.min(a) }
+        };
+        if a < self.reached {
+            self.valid = self.valid.min(a);
+            self.stale = if self.stale > b {
+                moved(self.stale)
+            } else {
+                a + m - 1
+            };
+            self.reached = moved(self.reached);
+        }
+        // The lines whose highlighting changed, where they are now (the
+        // edit's own are added when they're highlighted again).
+        if let Some(r) = self.changed.take() {
+            let end = if r.end > a {
+                moved(r.end - 1).max(a + m - 1) + 1
+            } else {
+                r.end
+            };
+            self.changed = Some(moved(r.start)..end);
+        }
+    }
+
+    /// Highlights up to `lines` more lines (from the first not up to date);
+    /// whether every line is now highlighted. For highlighting in slices
+    /// of time, between frames: `highlight(100)`.
+    pub fn highlight(&mut self, lines: usize) -> bool {
+        let mut n = 0;
+        while self.valid < self.lines.len() && n < lines {
+            self.highlight_next();
+            n += 1;
+        }
+        self.valid == self.lines.len()
+    }
+
+    /// The lines whose highlighting changed since this was last asked, to
+    /// paint again (an edit's own lines are among them once highlighted).
+    /// Some of them may not be highlighted yet (they changed, and then an
+    /// edit before them made them out of date):
+    /// [`render_line`](Document::render_line) highlights them.
+    pub fn take_changed(&mut self) -> Option<Range<usize>> {
+        self.changed.take()
+    }
+
+    /// Line `i` highlighted into `out` (the lines before it highlighted
+    /// first, if they aren't): the language's scope, the scopes the line
+    /// starts inside, its text and scopes, and all of them closed.
+    ///
+    /// # Panics
+    ///
+    /// If there's no line `i`.
+    pub fn render_line(&mut self, i: usize, out: &mut impl Render) {
+        while self.valid <= i {
+            self.highlight_next();
+        }
+        let language = self.highlighter.language();
+        out.push(language.scope());
+        let start: &[Scope] = match i {
+            0 => &[],
+            _ => self.lines[i - 1]
+                .end
+                .as_ref()
+                .map_or(&[], |s| s.scopes.as_slice()),
+        };
+        for &s in start {
+            out.push(s);
+        }
+        let line = &self.lines[i];
+        let mut at = 0;
+        for &e in &line.events {
+            let n = (e >> 2) as usize;
+            match e & 3 {
+                TEXT => {
+                    out.text(&line.text[at..at + n]);
+                    at += n;
+                }
+                POP => (0..n).for_each(|_| out.pop()),
+                _ => out.push(self.scopes[n].expect("a scope recorded")),
+            }
+        }
+        // The scopes the line ends inside are open.
+        for _ in line.end.as_ref().map_or(&[][..], |s| s.scopes.as_slice()) {
+            out.pop();
+        }
+        out.pop();
+    }
+
+    /// Highlights the first line not up to date; if it ends as it did
+    /// before, and the lines after it are as they were, they're up to date
+    /// too.
+    fn highlight_next(&mut self) {
+        let i = self.valid;
+        let mut state = match self.next.take() {
+            Some(s) => s,
+            None if i == 0 => self.highlighter.language().start(),
+            None => self.lines[i - 1]
+                .end
+                .as_deref()
+                .cloned()
+                .unwrap_or_default(),
+        };
+        self.scratch.clear();
+        self.highlighter.line(
+            &mut state,
+            &self.lines[i].text,
+            &mut Recorder {
+                events: &mut self.scratch,
+                scopes: &mut self.scopes,
+            },
+        );
+        let (before, rest) = self.lines.split_at_mut(i);
+        let line = &mut rest[0];
+        if line.events.len() == self.scratch.len() {
+            line.events.copy_from_slice(&self.scratch);
+        } else {
+            line.events = self.scratch.as_slice().into();
+        }
+        let same = line.end.as_deref() == Some(&state);
+        if !same {
+            // The line before's end, if it's the same: lines inside one
+            // construct mostly end alike.
+            line.end = Some(match before.last().and_then(|l| l.end.as_ref()) {
+                Some(e) if **e == state => e.clone(),
+                _ => Arc::new(state.clone()),
+            });
+        }
+        self.changed = Some(match self.changed.take() {
+            Some(r) => r.start.min(i)..r.end.max(i + 1),
+            None => i..i + 1,
+        });
+        self.valid = i + 1;
+        if same && i >= self.stale {
+            // The lines after start as they did, and are as they were.
+            self.valid = self.valid.max(self.reached);
+        } else if !same && i + 1 < self.reached {
+            // The next line starts in another state.
+            self.stale = self.stale.max(i + 1);
+        }
+        self.reached = self.reached.max(self.valid);
+        if self.valid == self.lines.len() {
+            self.stale = 0;
+        } else if self.valid == i + 1 {
+            self.next = Some(state);
+        }
+    }
+}
+
+/// `text` in lines, each with its line break (an empty last line after a
+/// final break, as an editor shows it).
+fn split(text: &str) -> Vec<Line> {
+    let mut lines: Vec<Line> = text
+        .split_inclusive('\n')
+        .map(|t| Line {
+            text: t.to_string(),
+            end: None,
+            events: Box::default(),
+        })
+        .collect();
+    if text.is_empty() || text.ends_with('\n') {
+        lines.push(Line {
+            text: String::new(),
+            end: None,
+            events: Box::default(),
+        });
+    }
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::html;
+
+    /// Each line as a document renders it, and as highlighting the whole
+    /// text line by line does.
+    fn lines_of(doc: &mut Document) -> Vec<String> {
+        (0..doc.line_count())
+            .map(|i| {
+                let mut w = html::Writer::new(&html::Options::scopes().with_pre(false));
+                doc.render_line(i, &mut w);
+                w.finish()
+            })
+            .collect()
+    }
+
+    fn fresh(language: &Language, text: &str) -> Vec<String> {
+        let mut h = Highlighter::new(language);
+        let mut state = language.start();
+        split(text)
+            .iter()
+            .map(|l| {
+                let mut w = html::Writer::new(&html::Options::scopes().with_pre(false));
+                h.render_line(&mut state, &l.text, &mut w);
+                w.finish()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn lines_and_text() {
+        let c = Language::plain_text();
+        for text in ["", "a", "a\n", "a\nb", "a\r\nb\n\n"] {
+            let doc = Document::new(c, text);
+            assert_eq!(doc.text(), text);
+            assert_eq!(doc.line_count(), text.split('\n').count(), "{text:?}");
+        }
+        let mut doc = Document::new(c, "ab\ncd\nef");
+        doc.edit(Position::new(0, 1), Position::new(2, 1), "X\nY");
+        assert_eq!(doc.text(), "aX\nYf");
+        doc.edit(Position::new(1, 2), Position::new(1, 2), "\n");
+        assert_eq!(doc.text(), "aX\nYf\n");
+        assert_eq!(doc.line_count(), 3);
+        doc.edit(Position::new(0, 0), Position::new(2, 0), "");
+        assert_eq!(doc.text(), "");
+        assert_eq!(doc.line_count(), 1);
+    }
+
+    /// Random edits, with lines highlighted in between as an editor asks
+    /// for them (some in slices, some one by one, some all): every line as
+    /// highlighting the whole new text gives it.
+    #[test]
+    fn edits_as_whole_texts() {
+        let texts = [
+            (
+                "rust",
+                "fn main() {\n    let s = \"a\";\n    /* c */ x(s);\n}\n",
+            ),
+            (
+                "typescript",
+                "const a = `x ${b}`;\n/** doc */\nfunction f(a: number) { return a => a; }\n",
+            ),
+            (
+                "python",
+                "def f(x):\n    \"\"\"doc\n    \"\"\"\n    return x  # c\n",
+            ),
+            (
+                "css",
+                ".a { color: red; }\n/* c */\n@media (x) { .b { margin: 0 } }\n",
+            ),
+            ("markdown", "# T\n\n```js\nlet a = 1;\n```\n\n- *a* `b`\n"),
+            (
+                "html",
+                "<p>a</p>\n<script>\nlet a = 1;\n</script>\n<!-- c -->\n",
+            ),
+            ("json", "{\n  \"a\": [1, \"b\"],\n  \"c\": {}\n}\n"),
+            ("shellscript", "cat <<EOF\n$a\nEOF\necho \"$(x)\" # c\n"),
+        ];
+        let pieces = [
+            "\n", "\"", "'", "/*", "*/", "`", "{", "}", "#", " ", "x", "ab", "\"\"\"", "```",
+            "<!--", "-->", "<script>", "EOF", "\n\n",
+        ];
+        for seed in 0..12u64 {
+            // Small and deterministic: a linear congruential generator.
+            let mut seed = seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1;
+            let mut rand = move |n: usize| {
+                seed = seed
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1_442_695_040_888_963_407);
+                (seed >> 33) as usize % n.max(1)
+            };
+            for (name, text) in texts {
+                let Some(language) = Language::find(name) else {
+                    continue;
+                };
+                // Longer texts: the same lines a few times over.
+                let text = text.repeat(1 + rand(4));
+                let mut doc = Document::new(language, &text);
+                let mut now = text.clone();
+                // What an editor shows, painted again only where
+                // `take_changed` says (or where it was edited).
+                let mut shown: Vec<Option<String>> = vec![None; doc.line_count()];
+                for step in 0..40 {
+                    let (from, to, piece) = random_edit(&doc, &mut rand, &pieces);
+                    let before = doc.line_count();
+                    doc.edit(from, to, piece);
+                    let new = doc.line_count() + to.line + 1 - before - from.line;
+                    shown.splice(from.line..=to.line, std::iter::repeat_n(None, new));
+                    // The same edit on the text as a whole.
+                    let offset = |p: Position| -> usize {
+                        let before: usize =
+                            now.split_inclusive('\n').take(p.line).map(str::len).sum();
+                        before + p.column
+                    };
+                    let (s, e) = (offset(from), offset(to));
+                    now.replace_range(s..e, piece);
+                    assert_eq!(doc.text(), now, "{name}, step {step}");
+                    match rand(6) {
+                        0 => {
+                            doc.highlight(rand(5));
+                        }
+                        1 => {
+                            let i = rand(doc.line_count());
+                            doc.render_line(i, &mut html::Writer::new(&html::Options::scopes()));
+                        }
+                        2 => repaint(&mut doc, &mut shown, &now, &format!("{name}, step {step}")),
+                        _ => {}
+                    }
+                }
+                repaint(&mut doc, &mut shown, &now, name);
+            }
+        }
+    }
+
+    /// Highlights all of `doc`, paints again the lines it says changed, and
+    /// checks every line is as highlighting `text` whole makes it.
+    fn repaint(doc: &mut Document, shown: &mut [Option<String>], text: &str, what: &str) {
+        doc.highlight(usize::MAX);
+        if let Some(r) = doc.take_changed() {
+            let lines = lines_of(doc);
+            for i in r {
+                shown[i] = Some(lines[i].clone());
+            }
+        }
+        let fresh: Vec<_> = fresh(doc.language(), text).into_iter().map(Some).collect();
+        assert_eq!(shown, fresh, "{what}: {text:?}");
+    }
+
+    /// An edit somewhere: from a place, to the same line or the next,
+    /// replaced with one of `pieces` (or nothing).
+    fn random_edit<'p>(
+        doc: &Document,
+        rand: &mut impl FnMut(usize) -> usize,
+        pieces: &[&'p str],
+    ) -> (Position, Position, &'p str) {
+        let line = rand(doc.line_count());
+        let len = doc.line(line).len();
+        let col = rand(len + 1);
+        let to_line = (line + rand(4) / 3).min(doc.line_count() - 1);
+        let to_col = if to_line == line {
+            (col + rand(3)).min(len)
+        } else {
+            rand(doc.line(to_line).len() + 1)
+        };
+        let piece = match rand(pieces.len() + 2) {
+            k if k < pieces.len() => pieces[k],
+            _ => "",
+        };
+        (
+            Position::new(line, col),
+            Position::new(to_line, to_col),
+            piece,
+        )
+    }
+
+    /// Typing inside a line of a long text highlights only that line
+    /// again; opening a comment highlights the rest.
+    #[test]
+    fn edits_highlight_what_changed() {
+        let Some(c) = Language::find("c") else {
+            return;
+        };
+        let text = "int x = 1; // a\n".repeat(1000);
+        let mut doc = Document::new(c, &text);
+        assert!(!doc.highlight(10));
+        assert_eq!(doc.take_changed(), Some(0..10));
+        assert!(doc.highlight(usize::MAX));
+        assert_eq!(doc.take_changed(), Some(10..1001));
+        doc.edit(Position::new(500, 4), Position::new(500, 5), "yz");
+        assert!(doc.highlight(1));
+        assert_eq!(doc.take_changed(), Some(500..501));
+        // A comment that doesn't end: every line after is in it.
+        doc.edit(Position::new(500, 0), Position::new(500, 0), "/*");
+        assert!(!doc.highlight(100));
+        assert_eq!(doc.take_changed(), Some(500..600));
+        assert!(doc.highlight(usize::MAX));
+        assert_eq!(doc.take_changed(), Some(600..1001));
+        // An edit in lines not highlighted yet, and one before them that
+        // doesn't change what follows: neither stops the lines between
+        // being highlighted.
+        doc.edit(Position::new(0, 0), Position::new(0, 0), "/*");
+        assert!(!doc.highlight(3));
+        doc.edit(Position::new(900, 0), Position::new(900, 2), "");
+        doc.edit(Position::new(1, 4), Position::new(1, 4), "w");
+        assert!(doc.highlight(usize::MAX));
+        assert_eq!(lines_of(&mut doc), fresh(c, &doc.text()));
+    }
+}

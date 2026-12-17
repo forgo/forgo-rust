@@ -26,7 +26,9 @@
 //! | a stylesheet for HTML with classes | [`Theme::css`], [`CssOptions`] |
 //! | the style of some scopes | [`Theme::style`], [`Style`] |
 //! | draw your own scopes, or take them | [`Render`], [`Scope`] |
-//! | highlight line by line, as an editor does | [`Highlighter::render_line`], [`State`] |
+//! | keep an edited text highlighted, for a live editor | [`Document`], [`Position`] |
+//! | highlight line by line yourself | [`Highlighter::render_line`], [`State`] |
+//! | how VS Code edits a language: comments, brackets, indentation | [`Language::configuration`], [`Configuration`] |
 //! | handle errors loading a theme or grammar | [`Error`], [`ErrorKind`] |
 //!
 //! # Features
@@ -55,6 +57,7 @@ pub struct ReadmeDoctests;
 
 pub mod ansi;
 mod configuration;
+mod document;
 mod error;
 mod escape;
 #[cfg(feature = "fast")]
@@ -88,6 +91,7 @@ mod theme;
 pub use configuration::{
     AutoClosingPair, Configuration, Indent, IndentationRules, OnEnterRule, Pattern,
 };
+pub use document::{Document, Position};
 pub use error::{Error, ErrorKind, Result};
 pub use highlight::Highlighter;
 pub use language::{Grammars, Language, State};
@@ -99,6 +103,7 @@ pub use theme::{CssOptions, Theme, ThemeKind};
 // Every public type can be shared and sent between threads.
 const _: () = {
     const fn shareable<T: Send + Sync>() {}
+    shareable::<Document<'static>>();
     shareable::<Error>();
     shareable::<Highlighter<'static>>();
     shareable::<Language>();
