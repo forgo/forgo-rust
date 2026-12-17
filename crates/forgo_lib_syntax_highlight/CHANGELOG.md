@@ -134,6 +134,15 @@ The first release (not yet published).
   they're typed, indentation, on-enter and folding rules, the word
   pattern), for 68 built-in languages: `Configuration`, `Pattern`,
   `AutoClosingPair`, `IndentationRules`, `OnEnterRule`, `Indent`.
+- `Document`: a text being edited, its highlighting kept up to date line
+  by line, for a live editor. `edit` replaces text between two
+  `Position`s; the lines it touches are highlighted again, and the lines
+  after only until one ends as it did before. `render_line` gives a line
+  (highlighting the lines before it first, if they aren't), `highlight(n)`
+  highlights n more lines between frames, and `take_changed` says which
+  lines to paint again. A keystroke and 60 lines painted again take 26 to
+  50 µs (median) in files of 2,700 to 16,600 lines; a document holds 5 to
+  12 times its text.
 - Built-in grammars' patterns are compiled ahead (`grammars/programs/`,
   2.0 MB compressed): a program's first highlight reads them instead of
   compiling. First highlights of 2 KB: CSS 9.0 to 1.9 ms, TypeScript 9.9

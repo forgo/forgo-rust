@@ -113,7 +113,7 @@ impl<'l> Highlighter<'l> {
 
     /// One line, inside the scopes `state` has open; leaves open the
     /// scopes the line ends inside, and records them in `state`.
-    fn line(&mut self, state: &mut State, line: &str, out: &mut impl Render) {
+    pub(crate) fn line(&mut self, state: &mut State, line: &str, out: &mut impl Render) {
         #[cfg(feature = "fast")]
         if let Some(lexer) = self.language.fast() {
             let (content, ending) = split_ending(line);
