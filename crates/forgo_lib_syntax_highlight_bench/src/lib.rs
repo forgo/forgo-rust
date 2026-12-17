@@ -24,6 +24,16 @@ pub const INPUTS: &[(&str, &str, &str)] = &[
     ("bootstrap.css", "css", "Bootstrap 5.3.3's stylesheet"),
     ("twitter.json", "json", "the standard JSON benchmark file"),
     ("RELEASES.md", "markdown", "Rust's release notes"),
+    (
+        "jquery.min.js",
+        "javascript",
+        "jQuery 3.7.1, minified: a line of 87 KB",
+    ),
+    (
+        "bootstrap.min.css",
+        "css",
+        "Bootstrap 5.3.3's stylesheet, minified: a line of 233 KB",
+    ),
 ];
 
 /// The 1 KB input of the latency section.
