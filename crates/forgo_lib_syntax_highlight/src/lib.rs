@@ -27,6 +27,7 @@
 //! | the style of some scopes | [`Theme::style`], [`Style`] |
 //! | draw your own scopes, or take them | [`Render`], [`Scope`] |
 //! | keep an edited text highlighted, for a live editor | [`Document`], [`Position`] |
+//! | an outline: functions, classes, types, headings, with the lines each spans | [`Document::symbols`] |
 //! | brackets as VS Code colours and matches them | [`Document::brackets`], [`Document::matching_bracket`] |
 //! | edit as VS Code does in the language: pairs closed, Enter indented, comments toggled | [`Document::typing`], [`Document::enter`], [`Document::backspace`], [`Document::toggle_line_comment`] |
 //! | highlight line by line yourself | [`Highlighter::render_line`], [`State`] |
@@ -81,6 +82,7 @@ pub mod html;
 mod language;
 #[cfg(feature = "markdown")]
 mod markdown;
+mod outline;
 mod paint;
 #[allow(dead_code)]
 mod regex;
@@ -99,6 +101,7 @@ pub use editing::{Edit, Typing};
 pub use error::{Error, ErrorKind, Result};
 pub use highlight::Highlighter;
 pub use language::{Grammars, Language, State};
+pub use outline::{Symbol, SymbolKind};
 pub use render::Render;
 pub use scope::Scope;
 pub use style::{Color, FontStyle, Style};
@@ -109,6 +112,7 @@ const _: () = {
     const fn shareable<T: Send + Sync>() {}
     shareable::<Document<'static>>();
     shareable::<Edit>();
+    shareable::<Symbol>();
     shareable::<Typing>();
     shareable::<Error>();
     shareable::<Highlighter<'static>>();

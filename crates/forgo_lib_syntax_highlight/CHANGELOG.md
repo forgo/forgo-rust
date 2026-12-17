@@ -170,6 +170,11 @@ The first release (not yet published).
   bracket touching a place and its pair. The brackets open at each line's
   start are kept, and found again from the first line edited or
   highlighted again.
+- `Document::symbols`: an outline, from the names a grammar marks as
+  defined (`entity.name.function`, `entity.name.type.class`, `.interface`,
+  `.struct`, `.enum`, `.trait`, modules, Markdown's headings), not names
+  in calls, uses and imports, or macros called; each a `Symbol` with its
+  `SymbolKind`, place, the lines it spans (its folding range) and depth.
 - `Document::folding_ranges`: the ranges of lines that fold, as VS Code
   finds them without a language server (`indentRangeProvider.ts`): by
   indentation (blank lines within; after a block, in an off-side language

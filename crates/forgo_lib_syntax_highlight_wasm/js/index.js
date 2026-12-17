@@ -235,6 +235,25 @@ export class Document {
     return brackets ? this.#doc.lineHtmlWith(i, format, theme, true) : this.#doc.lineHtml(i, format, theme);
   }
 
+  /**
+   * The document's outline: each function, class, type and heading its
+   * grammar marks as defined, `{ name, kind, line, column, end, depth }`
+   * (`end` the last line it spans), in order.
+   */
+  symbols(tabSize = 4) {
+    const o = this.#doc.symbols(tabSize);
+    const { names, kinds, places } = o;
+    o.free();
+    return names.map((name, i) => ({
+      name,
+      kind: kinds[i],
+      line: places[4 * i],
+      column: places[4 * i + 1],
+      end: places[4 * i + 2],
+      depth: places[4 * i + 3],
+    }));
+  }
+
   /** The ranges of lines that fold, as VS Code finds them: `[{ start, end }]` (the start line stays shown), outermost first. */
   foldingRanges(tabSize = 4) {
     const v = this.#doc.foldingRanges(tabSize);

@@ -85,5 +85,9 @@ The first release (not yet published).
   its block goes on below the lines pinned above it) stay pinned at the
   top with their numbers, following the horizontal scroll; a click goes
   to one. Option `stickyScroll` (on by default), `stickyLines`.
+- Outlines: `Document.symbols()` (`{ name, kind, line, column, end,
+  depth }`), `Editor.symbols`; sticky scroll pins symbols when there are
+  any (a function's own line), else folding ranges; the demo shows the
+  outline beside the editor, a click going to a symbol.
 - Features: `fast-languages` (default: JSON and Rust compiled in),
   `languages` (every grammar compiled in).

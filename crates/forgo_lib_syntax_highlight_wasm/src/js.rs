@@ -248,6 +248,16 @@ impl Document {
         js(self.0.line_html_with(i, format, theme, brackets))
     }
 
+    /// The document's outline: see [`crate::Document::symbols`].
+    pub fn symbols(&mut self, tab_size: usize) -> Outline {
+        let (names, kinds, places) = self.0.symbols(tab_size);
+        Outline {
+            names,
+            kinds,
+            places,
+        }
+    }
+
     /// The ranges of lines that fold: see
     /// [`crate::Document::folding_ranges`].
     #[wasm_bindgen(js_name = foldingRanges)]
@@ -306,5 +316,34 @@ impl Keystroke {
     #[wasm_bindgen(getter)]
     pub fn removed(&self) -> String {
         self.0.removed.clone()
+    }
+}
+
+/// A document's outline: see [`crate::Document::symbols`].
+#[wasm_bindgen]
+pub struct Outline {
+    names: Vec<String>,
+    kinds: Vec<String>,
+    places: Vec<usize>,
+}
+
+#[wasm_bindgen]
+impl Outline {
+    /// Each symbol's name.
+    #[wasm_bindgen(getter)]
+    pub fn names(&self) -> Vec<String> {
+        self.names.clone()
+    }
+
+    /// Each symbol's kind.
+    #[wasm_bindgen(getter)]
+    pub fn kinds(&self) -> Vec<String> {
+        self.kinds.clone()
+    }
+
+    /// `[line, column, last line, depth]` for each symbol, flat.
+    #[wasm_bindgen(getter)]
+    pub fn places(&self) -> Vec<usize> {
+        self.places.clone()
     }
 }

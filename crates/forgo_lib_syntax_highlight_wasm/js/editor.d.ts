@@ -48,6 +48,8 @@ export class Editor {
   readonly foldingRanges: { start: number; end: number }[];
   /** The first lines of the ranges folded. */
   readonly folded: number[];
+  /** The document's outline (see `Document.symbols`); sticky scroll pins these when there are any. */
+  readonly symbols: import("./index.js").Symbol[];
   /** The lines pinned at the top now (sticky scroll). */
   readonly stickyLines: number[];
   /** Folds the range starting at `line` (or the innermost around it); the caret's line by default. */

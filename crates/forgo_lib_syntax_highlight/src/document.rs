@@ -498,6 +498,49 @@ impl Document<'_> {
         out
     }
 
+    /// Line `i`'s pieces of text in an `entity.name…` scope: (start, end,
+    /// the innermost such scope, every scope open there), highlighting the
+    /// lines up to it first.
+    pub(crate) fn named(&mut self, i: usize) -> Vec<(usize, usize, Scope, Vec<Scope>)> {
+        while self.valid <= i {
+            self.highlight_next();
+        }
+        let mut open: Vec<Scope> = match i {
+            0 => Vec::new(),
+            _ => self.lines[i - 1]
+                .end
+                .as_ref()
+                .map_or_else(Vec::new, |s| s.scopes.clone()),
+        };
+        let length = self.line(i).len();
+        let mut out = Vec::new();
+        let mut at = 0;
+        for &e in self.lines[i].events.iter() {
+            let n = (e >> 2) as usize;
+            match e & 3 {
+                TEXT => {
+                    let end = (at + n).min(length);
+                    if end > at
+                        && let Some(&name) = open
+                            .iter()
+                            .rev()
+                            .find(|s| s.as_str().starts_with("entity.name."))
+                    {
+                        out.push((at, end, name, open.clone()));
+                    }
+                    at += n;
+                }
+                POP => {
+                    for _ in 0..n {
+                        open.pop();
+                    }
+                }
+                _ => open.extend(self.scopes[n]),
+            }
+        }
+        out
+    }
+
     /// The kind `text` would be, typed at byte `byte` of line `i`: the line
     /// highlighted again with it there (as VS Code asks, to tell a quote
     /// that opens a string from one that closes it).
