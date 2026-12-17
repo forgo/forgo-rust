@@ -103,6 +103,7 @@ mod tests {
         for lib in [
             "forgo_lib_json",
             "forgo_lib_markdown",
+            "forgo_lib_regex",
             "forgo_lib_syntax_highlight",
             "forgo_lib_yaml",
         ] {

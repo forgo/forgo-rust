@@ -93,7 +93,7 @@ struct TooBig;
 
 /// A pattern as an NFA over bytes, matching at least what it matches; or
 /// several, each with its tag (its place among them).
-pub(crate) struct Nfa {
+pub struct Nfa {
     states: Vec<State>,
     start: u32,
     /// Each byte's class: bytes of a class go to the same states.
@@ -125,7 +125,7 @@ struct Gate {
 impl Nfa {
     /// How many states.
     #[cfg(test)]
-    pub(crate) fn size(&self) -> usize {
+    pub fn size(&self) -> usize {
         self.states.len()
     }
 
@@ -145,7 +145,7 @@ impl Nfa {
     /// The NFA of several patterns, from each one's own (`None`: not in
     /// it, as one too big for an NFA): their states copied in, tagged with
     /// their places. Which went in, if any did.
-    pub(crate) fn union(parts: &[Option<&Nfa>]) -> Option<(Nfa, Vec<bool>)> {
+    pub fn union(parts: &[Option<&Nfa>]) -> Option<(Nfa, Vec<bool>)> {
         let mut b = Builder {
             states: Vec::new(),
             owner: Vec::new(),
@@ -193,7 +193,7 @@ impl Nfa {
     /// start). Only those few bytes can come before count: the others
     /// could start after almost anything, and so start always. Unless
     /// those are small (they don't make the automaton read on much).
-    pub(crate) fn gate(&mut self, before: &[Option<([u64; 4], bool)>]) {
+    pub fn gate(&mut self, before: &[Option<([u64; 4], bool)>]) {
         // The patterns that count, and what can come before each.
         let narrow: Vec<(usize, &([u64; 4], bool))> = self
             .starts
@@ -661,7 +661,7 @@ const AT_SEARCH_START: u32 = 4;
 /// The DFA of an NFA, its states made as the text needs them. A state is
 /// the NFA's states it's in, and what its place has before it; the `$`,
 /// `\z` and `\Z` among them wait for the byte after.
-pub(crate) struct Dfa {
+pub struct Dfa {
     nfa: Arc<Nfa>,
     /// Each state's NFA states, its context last.
     sets: Vec<Box<[u32]>>,
@@ -703,7 +703,8 @@ pub(crate) struct Dfa {
 }
 
 impl Dfa {
-    pub(crate) fn new(nfa: Arc<Nfa>) -> Dfa {
+    /// A lazy DFA over `nfa`: its states made as texts reach them.
+    pub fn new(nfa: Arc<Nfa>) -> Dfa {
         let n = nfa.states.len();
         let classes = nfa.gate.as_ref().map_or(1, |g| g.starts.len());
         let gate = nfa.gate.as_ref().map(|g| {
@@ -981,7 +982,7 @@ impl Dfa {
     /// of `text` (searched from `start`), as bits by tag in `out`: each
     /// whose match could start there, and, if it stops reading (after
     /// `max` bytes), each it hasn't ruled out. How many bytes it read.
-    pub(crate) fn candidates(
+    pub fn candidates(
         &mut self,
         text: &[u8],
         pos: usize,
@@ -1054,7 +1055,7 @@ impl Dfa {
 
     /// Whether a match can start at `pos` of `text` (searched from
     /// `start`), and how many bytes it read to say.
-    pub(crate) fn can_start(&mut self, text: &[u8], pos: usize, start: usize) -> (bool, usize) {
+    pub fn can_start(&mut self, text: &[u8], pos: usize, start: usize) -> (bool, usize) {
         if self.full {
             return (true, 0);
         }

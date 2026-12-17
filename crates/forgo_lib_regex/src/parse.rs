@@ -108,12 +108,6 @@ impl<'a> Parser<'a> {
         self.src[self.pos..].chars().next()
     }
 
-    fn peek2(&self) -> Option<char> {
-        let mut it = self.src[self.pos..].chars();
-        it.next();
-        it.next()
-    }
-
     fn next(&mut self) -> Option<char> {
         let c = self.peek()?;
         self.pos += c.len_utf8();

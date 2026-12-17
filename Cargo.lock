@@ -54,6 +54,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "forgo_lib_regex"
+version = "0.0.0"
+dependencies = [
+ "forgo_lib_json",
+]
+
+[[package]]
 name = "forgo_lib_semver"
 version = "0.0.0"
 dependencies = [
@@ -66,6 +73,7 @@ version = "0.0.0"
 dependencies = [
  "forgo_lib_json",
  "forgo_lib_markdown",
+ "forgo_lib_regex",
 ]
 
 [[package]]

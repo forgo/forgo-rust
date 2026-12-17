@@ -1,28 +1,53 @@
-//! A regex engine for TextMate grammars: Oniguruma's syntax and meaning,
-//! as VS Code runs them (vscode-oniguruma: `ONIG_SYNTAX_ONIGURUMA` with
-//! `ONIG_OPTION_CAPTURE_GROUP`, UTF-8, Unicode 14.0).
+//! Regular expressions with Oniguruma's syntax and meaning: lookaround,
+//! back references, possessive and atomic groups, Unicode classes, as
+//! VS Code's TextMate grammars use them (vscode-oniguruma: Oniguruma 6.9.8,
+//! `ONIG_SYNTAX_ONIGURUMA` with `ONIG_OPTION_CAPTURE_GROUP`, UTF-8, Unicode
+//! 14.0). Safe Rust, no dependencies.
+//!
+//! ```
+//! use forgo_lib_regex::{Cache, Regex};
+//!
+//! let re = Regex::new(r"(?<=\bfn )\w+").unwrap();
+//! let m = re.search("pub fn main() {}", 0, &mut Cache::default()).unwrap().unwrap();
+//! assert_eq!(m.get(0), Some((7, 11)));
+//! ```
 //!
 //! A pattern is parsed (`parse.rs`, after Oniguruma's `regparse.c`),
-//! compiled (`compile.rs`) and run by a backtracking VM (`vm.rs`) that
-//! keeps its own stack, so no input can overflow the call stack, and that
-//! gives up past a limit on backtracking, so no input can hang it.
+//! compiled (`compile.rs`) and run by a backtracking VM (`vm.rs`) that keeps
+//! its own stack, so no input can overflow the call stack, and gives up past
+//! a limit on backtracking, so no input can hang it. A lazy DFA
+//! ([`dfa`]) over an approximation of each pattern skips the places it
+//! can't match; [`dfa::Nfa::union`] makes one automaton of many patterns,
+//! as a tokenizer asks at each place which of a context's patterns could
+//! match. [`store`] writes compiled programs to bytes and back.
 
-pub(crate) mod ast;
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
+/// The README's examples, compiled and run as doctests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
+
+mod ast;
 mod charset;
 mod compile;
-pub(crate) mod dfa;
+pub mod dfa;
 mod parse;
-pub(crate) mod store;
+pub mod store;
+mod swar;
+#[allow(dead_code)] // Generated tables; not every one is used.
 mod unicode;
 mod vm;
 
 #[cfg(test)]
 mod tests;
 
-pub(crate) use charset::CharSet;
+pub use charset::CharSet;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
-pub(crate) use vm::Cache;
+pub use vm::{Cache, Limit};
 
 use compile::{Anchor, Prog};
 use parse::Flags;
@@ -30,12 +55,12 @@ use std::fmt;
 
 /// Whether `c` is in `\w` as Oniguruma has it (Unicode), for code that
 /// must agree with the grammars on every character (the fast lexers).
-pub(crate) fn is_word(c: char) -> bool {
+pub fn is_word(c: char) -> bool {
     vm::is_word(c as u32, false)
 }
 
 /// Whether `c` is in `\d` as Oniguruma has it (Unicode's decimal digits).
-pub(crate) fn is_digit(c: char) -> bool {
+pub fn is_digit(c: char) -> bool {
     if c.is_ascii() {
         return c.is_ascii_digit();
     }
@@ -46,7 +71,7 @@ pub(crate) fn is_digit(c: char) -> bool {
 }
 
 /// Whether `c` is in `\s` as Oniguruma has it (Unicode's white space).
-pub(crate) fn is_space(c: char) -> bool {
+pub fn is_space(c: char) -> bool {
     if c.is_ascii() {
         return matches!(c, '\t'..='\r' | ' ');
     }
@@ -58,7 +83,7 @@ pub(crate) fn is_space(c: char) -> bool {
 
 /// Where each byte last occurs in `text` from `from` on: one past its
 /// position, 0 if nowhere there (searches from `from` on need no more).
-pub(crate) fn last_bytes(text: &str, from: usize, out: &mut [u32; 256]) {
+pub fn last_bytes(text: &str, from: usize, out: &mut [u32; 256]) {
     out.fill(0);
     let rest = text.as_bytes().get(from..).unwrap_or(&[]);
     for (i, &b) in rest.iter().enumerate() {
@@ -68,10 +93,10 @@ pub(crate) fn last_bytes(text: &str, from: usize, out: &mut [u32; 256]) {
 
 /// How far a search may backtrack before giving up (Oniguruma's default
 /// retry limit).
-pub(crate) const DEFAULT_LIMIT: u64 = 10_000_000;
+pub const DEFAULT_LIMIT: u64 = 10_000_000;
 
 /// A compiled pattern.
-pub(crate) struct Regex {
+pub struct Regex {
     prog: Prog,
     groups: usize,
     names: Vec<(String, Vec<usize>)>,
@@ -184,11 +209,12 @@ thread_local! {
 
 /// Options for a pattern as a whole.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Options {
+pub struct Options {
     /// Whether groups without a name capture when there are named ones
     /// (`ONIG_OPTION_CAPTURE_GROUP`; on for TextMate).
-    pub(crate) capture_group: bool,
-    pub(crate) ignore_case: bool,
+    pub capture_group: bool,
+    /// Whether letters match either case (`(?i)` for the whole pattern).
+    pub ignore_case: bool,
 }
 
 impl Default for Options {
@@ -202,14 +228,18 @@ impl Default for Options {
 
 /// Why a pattern doesn't compile.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Error {
-    pub(crate) kind: ErrorKind,
+pub struct Error {
+    /// What is wrong.
+    pub kind: ErrorKind,
     /// Where in the pattern, in bytes (0 when not known).
-    pub(crate) offset: usize,
+    pub offset: usize,
 }
 
+/// Why a pattern doesn't compile: Oniguruma's errors (`ONIGERR_*`), each
+/// where Oniguruma gives it.
+#[allow(missing_docs)] // Named as Oniguruma names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ErrorKind {
+pub enum ErrorKind {
     EndAtEscape,
     EndAtControl,
     EndInGroup,
@@ -255,7 +285,7 @@ impl fmt::Display for Error {
 
 /// A match: each group's start and end, in bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Captures {
+pub struct Captures {
     slots: Slots,
 }
 
@@ -289,7 +319,7 @@ impl Captures {
     }
 
     /// Group `i`'s range (0: the whole match), if it matched.
-    pub(crate) fn get(&self, i: usize) -> Option<(usize, usize)> {
+    pub fn get(&self, i: usize) -> Option<(usize, usize)> {
         let slots = self.slots();
         let s = *slots.get(2 * i)?;
         let e = *slots.get(2 * i + 1)?;
@@ -297,8 +327,13 @@ impl Captures {
     }
 
     /// How many groups, the whole match included.
-    pub(crate) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.slots().len() / 2
+    }
+
+    /// Whether it has no groups (never: group 0 is the whole match).
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
@@ -316,11 +351,12 @@ fn bits(b: &[bool; 256]) -> [u64; 4] {
 
 impl Regex {
     /// A pattern as TextMate grammars write it.
-    pub(crate) fn new(pattern: &str) -> Result<Regex, Error> {
+    pub fn new(pattern: &str) -> Result<Regex, Error> {
         Regex::with_options(pattern, Options::default())
     }
 
-    pub(crate) fn with_options(pattern: &str, options: Options) -> Result<Regex, Error> {
+    /// A pattern with options for it as a whole.
+    pub fn with_options(pattern: &str, options: Options) -> Result<Regex, Error> {
         let flags = Flags {
             ignore_case: options.ignore_case,
             ..Flags::default()
@@ -336,9 +372,9 @@ impl Regex {
         ))
     }
 
-    /// A pattern compiled ahead, from [`store::encode`]'s bytes and its
+    /// A pattern compiled ahead, from [`Regex::encoded`]'s bytes and its
     /// file's sets (with the default options), if they read back.
-    pub(crate) fn stored(pattern: &str, bytes: &[u8], sets: &[charset::CharSet]) -> Option<Regex> {
+    pub fn stored(pattern: &str, bytes: &[u8], sets: &[charset::CharSet]) -> Option<Regex> {
         let s = store::decode(bytes, sets)?;
         Some(Regex::made(
             pattern,
@@ -351,20 +387,18 @@ impl Regex {
 
     /// The pattern compiled, as bytes for [`Regex::stored`] (`place`
     /// giving each set's place in its file's table).
-    #[cfg(test)]
-    pub(crate) fn encoded(&self, place: impl FnMut(&charset::CharSet) -> usize) -> Vec<u8> {
+    pub fn encoded(&self, place: impl FnMut(&charset::CharSet) -> usize) -> Vec<u8> {
         store::encode(&self.prog, self.groups, &self.names, place)
     }
 
     /// The pattern's sets.
-    #[cfg(test)]
-    pub(crate) fn sets(&self) -> &[charset::CharSet] {
+    pub fn sets(&self) -> &[charset::CharSet] {
         &self.prog.sets
     }
 
-    /// All of what the pattern compiled to, written out (to compare).
-    #[cfg(test)]
-    pub(crate) fn described(&self) -> String {
+    /// All of what the pattern compiled to, written out: to tell whether
+    /// two compilations (a stored one and a fresh one) are the same.
+    pub fn described(&self) -> String {
         format!("{:?} {} {:?}", self.prog, self.groups, self.names)
     }
 
@@ -394,13 +428,13 @@ impl Regex {
     }
 
     /// How many capture groups (not counting the whole match).
-    pub(crate) fn groups(&self) -> usize {
+    pub fn groups(&self) -> usize {
         self.groups
     }
 
     /// The groups named `name`.
     #[allow(dead_code)]
-    pub(crate) fn named(&self, name: &str) -> &[usize] {
+    pub fn named(&self, name: &str) -> &[usize] {
         self.names
             .iter()
             .find(|(n, _)| n == name)
@@ -409,7 +443,7 @@ impl Regex {
 
     /// The first match in `text` starting at or after `start` (where `\G`
     /// matches). `Err` when the search backtracks past the limit.
-    pub(crate) fn search(
+    pub fn search(
         &self,
         text: &str,
         start: usize,
@@ -418,7 +452,9 @@ impl Regex {
         self.search_with_limit(text, start, cache, DEFAULT_LIMIT)
     }
 
-    pub(crate) fn search_with_limit(
+    /// [`search`](Regex::search) giving up past `limit` steps of
+    /// backtracking (Oniguruma's retry limit is [`DEFAULT_LIMIT`]).
+    pub fn search_with_limit(
         &self,
         text: &str,
         start: usize,
@@ -431,7 +467,7 @@ impl Regex {
     /// As [`Regex::search`], for a match that starts before `before`,
     /// given where each byte last occurs in `text` (one past it; 0 if
     /// nowhere), as [`last_bytes`] finds.
-    pub(crate) fn search_at_most(
+    pub fn search_at_most(
         &self,
         text: &str,
         start: usize,
@@ -548,7 +584,7 @@ impl Regex {
     /// One try of the VM at `pos` (the search having started at `start`):
     /// a match that starts there, if any. A try that gives up finds
     /// nothing.
-    pub(crate) fn try_at(
+    pub fn try_at(
         &self,
         text: &str,
         pos: usize,
@@ -606,7 +642,7 @@ impl Regex {
     /// running say, at a place that isn't the text's, a line's or the
     /// search's start nor the end: the bytes just before it can be, those
     /// at it, as bits, and whether a word boundary must be there.
-    pub(crate) fn starts_between(&self) -> ([u64; 4], [u64; 4], bool) {
+    pub fn starts_between(&self) -> ([u64; 4], [u64; 4], bool) {
         let prog = &self.prog;
         let all = [u64::MAX; 4];
         let before = prog.before.as_ref().map_or(all, |x| bits(&x.bytes));
@@ -626,14 +662,14 @@ impl Regex {
     /// What can come just before a match, if its checks say (see
     /// [`Regex::try_at`]): the bytes, as bits, and whether nothing (the
     /// text's start).
-    pub(crate) fn before_bits(&self) -> Option<([u64; 4], bool)> {
+    pub fn before_bits(&self) -> Option<([u64; 4], bool)> {
         let b = self.prog.before.as_ref()?;
         Some((bits(&b.bytes), b.at_start))
     }
 
     /// This pattern's NFA, made the first time it's wanted (from its
     /// source, parsed again).
-    pub(crate) fn nfa(&self) -> Option<&Arc<dfa::Nfa>> {
+    pub fn nfa(&self) -> Option<&Arc<dfa::Nfa>> {
         self.nfa
             .get_or_init(|| {
                 let flags = Flags {

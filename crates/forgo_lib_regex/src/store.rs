@@ -1,5 +1,5 @@
 //! Compiled patterns as bytes, so built-in grammars needn't compile them
-//! (G1d): [`encode`] writes a pattern's program, [`decode`] reads it back.
+//! (G1d): [`Regex::encoded`](crate::Regex::encoded) writes a pattern's program, [`decode`] reads it back.
 //! The character sets are kept apart, in a table a file's programs share
 //! ([`encode_sets`], [`decode_sets`]): Unicode classes take hundreds of
 //! ranges and turn up in pattern after pattern. Numbers are LEB128;
@@ -12,7 +12,7 @@ use super::compile::{Anchor, Before, Inst, Literal, Literals, Prog, Starts};
 
 /// A pattern's source as a key: two independent 64-bit hashes (FNV-1a and
 /// a multiply-rotate), so no two patterns share one in practice.
-pub(crate) fn key(source: &str) -> (u64, u64) {
+pub fn key(source: &str) -> (u64, u64) {
     let mut a: u64 = 0xcbf2_9ce4_8422_2325;
     let mut b: u64 = 0x9e37_79b9_7f4a_7c15 ^ source.len() as u64;
     for &x in source.as_bytes() {
@@ -126,7 +126,7 @@ impl Reader<'_> {
 }
 
 /// What a compiled pattern is: its program, its groups and its names.
-pub(crate) struct Stored {
+pub struct Stored {
     pub(crate) prog: Prog,
     pub(crate) groups: usize,
     pub(crate) names: Vec<(String, Vec<usize>)>,
@@ -161,8 +161,7 @@ fn assert_of(code: u8) -> Option<Assert> {
 }
 
 /// Sets a file's programs share, as bytes.
-#[cfg(test)]
-pub(crate) fn encode_sets(sets: &[&CharSet]) -> Vec<u8> {
+pub fn encode_sets(sets: &[&CharSet]) -> Vec<u8> {
     let mut w = Writer(Vec::new());
     w.u(sets.len());
     for set in sets {
@@ -177,7 +176,7 @@ pub(crate) fn encode_sets(sets: &[&CharSet]) -> Vec<u8> {
 }
 
 /// The sets of [`encode_sets`]'s bytes, if they read back.
-pub(crate) fn decode_sets(bytes: &[u8]) -> Option<Vec<CharSet>> {
+pub fn decode_sets(bytes: &[u8]) -> Option<Vec<CharSet>> {
     let mut r = Reader { b: bytes, at: 0 };
     let mut sets = Vec::new();
     for _ in 0..r.count()? {
@@ -193,8 +192,7 @@ pub(crate) fn decode_sets(bytes: &[u8]) -> Option<Vec<CharSet>> {
 }
 
 /// A compiled pattern as bytes, its sets by their places in a file's
-/// table (`place` gives a set's).
-#[cfg(test)]
+/// table (`place` gives a set's): see [`Regex::encoded`](crate::Regex::encoded).
 pub(crate) fn encode(
     prog: &Prog,
     groups: usize,
@@ -432,9 +430,9 @@ pub(crate) fn encode(
     w.0
 }
 
-/// A compiled pattern from [`encode`]'s bytes, its file's `sets` at hand,
+/// A compiled pattern from [`Regex::encoded`](crate::Regex::encoded)'s bytes, its file's `sets` at hand,
 /// if they read back.
-pub(crate) fn decode(bytes: &[u8], table: &[CharSet]) -> Option<Stored> {
+pub fn decode(bytes: &[u8], table: &[CharSet]) -> Option<Stored> {
     let mut r = Reader { b: bytes, at: 0 };
     let groups = r.u()?;
     let mut names = Vec::new();
@@ -636,8 +634,7 @@ pub(crate) fn decode(bytes: &[u8], table: &[CharSet]) -> Option<Stored> {
 /// LZ77 compression for the stored files: runs of literal bytes and copies
 /// of what came before. Each step: the literals' count and bytes, then a
 /// copy's length and how far back it starts (a length of 0 ends it).
-#[cfg(test)]
-pub(crate) fn compress(input: &[u8]) -> Vec<u8> {
+pub fn compress(input: &[u8]) -> Vec<u8> {
     const MIN: usize = 4;
     const CHAIN: usize = 64;
     let mut w = Writer(Vec::new());
@@ -695,7 +692,7 @@ pub(crate) fn compress(input: &[u8]) -> Vec<u8> {
 }
 
 /// What [`compress`] compressed, if it reads back.
-pub(crate) fn decompress(bytes: &[u8]) -> Option<Vec<u8>> {
+pub fn decompress(bytes: &[u8]) -> Option<Vec<u8>> {
     let mut r = Reader { b: bytes, at: 0 };
     let mut out = Vec::with_capacity(bytes.len() * 4);
     loop {

@@ -170,6 +170,11 @@ The first release (not yet published).
   bracket touching a place and its pair. The brackets open at each line's
   start are kept, and found again from the first line edited or
   highlighted again.
+- The regex engine is a crate of its own,
+  [forgo_lib_regex](../forgo_lib_regex), with its Oniguruma conformance
+  and oracle; this crate depends on it. No behaviour changes: the same
+  instructions to within 0.8% on every bench language, with and without
+  LTO.
 - `Document::symbols`: an outline, from the names a grammar marks as
   defined (`entity.name.function`, `entity.name.type.class`, `.interface`,
   `.struct`, `.enum`, `.trait`, modules, Markdown's headings), not names

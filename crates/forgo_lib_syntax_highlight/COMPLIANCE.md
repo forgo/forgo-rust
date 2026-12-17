@@ -16,8 +16,6 @@ scopes against a theme as vscode-textmate does.
 | The built-in languages | the same 109 fixtures, through the public API: `Language::for_path` and `for_first_line`, and `Highlighter` with the built-in grammars (minified, as the crate embeds them) | each fixture's language as VS Code guesses it, and every token's text and scopes as VS Code records them, in all 109 |
 | Fast lexers, against the TextMate backend | each fast lexer (JSON, JSONC, JSONL, Rust) and VS Code's grammar for its language, through the public `Highlighter`: VS Code's 109 colorize fixtures (whatever their language), this crate's own Rust sources, JSONTestSuite's 318 files where `forgo_lib_json` has fetched them, 3,000 random texts per lexer of its language's syntax and Unicode's edge characters, and text nested 100,000 deep | every character's scopes, the line breaks' included, the same; and the same again highlighted line by line from each line's `State` |
 | Colours, against VS Code | the same tokens with VS Code's 10 default themes (Dark+, Light+, Visual Studio, Dark and Light Modern, 2026, both high contrasts), each read with its kind as its extension gives it | all 196,910 colours as VS Code records them |
-| Regex engine against Oniguruma | every pattern of VS Code 1.150.0's 83 grammars (5,876 distinct; back references in `end` and `while` filled in), compiled by the real Oniguruma 6.9.8 (built from source as a test oracle) and by ours, then each searched over 14 lines of code from two positions | the same patterns compile, with the same groups; all 161,672 searches give the same captures |
-| Oniguruma's own tests | `test/test_utf8.c` at 6.9.8: 1,443 cases | 1,328 pass; the 115 others are listed in `tests/oniguruma_known_failures.txt`, each with why (below) |
 
 ## Matching
 
@@ -81,67 +79,10 @@ theme, which the built-in themes record.
 
 ## The regex engine
 
-TextMate grammars are written for Oniguruma, the regex engine VS Code
-runs (through vscode-oniguruma 2.1.0, which bundles Oniguruma 6.9.8:
-`ONIG_SYNTAX_ONIGURUMA`, UTF-8, with `ONIG_OPTION_CAPTURE_GROUP`). The
-engine in `src/regex/` implements that syntax and its meaning, after
-Oniguruma's `regparse.c`, `regcomp.c` and `regexec.c`:
-
-- **Syntax:** look-ahead and look-behind (of any length, alternatives
-  of different lengths tried in order, back references inside), atomic
-  groups and possessive repeats, named groups (both named and unnamed ones
-  capture), back references by number and name (`\k<name>`, relative
-  `\k<-1>`), subexpression calls and recursion (`\g<name>`, `\g<0>`),
-  conditionals on a group or on a pattern, the absent operator `(?~...)`,
-  `\G`, `\A`, `\z`, `\Z`, `\K`, `\R`, `\N`, `\O`, `\h`, Unicode
-  properties (`\p{...}`: general categories, scripts, blocks, binary
-  properties, emoji), POSIX brackets, class intersection (`&&`), code point
-  escapes (`\x{...}` and sequences of them, `\uHHHH`, octal, `\cX`), the
-  options `i`, `m` (dot matches newline), `x`, `W`, `D`, `S`, `P` and `I`,
-  and Oniguruma's quirks: `(?i)` takes the rest of the group with its
-  alternatives, `{n,m}` with n > m is possessive, `{n}?` repeats `{n}`
-  optionally, `^` doesn't match at the end after a newline, `\`` and
-  `\'` are characters.
-- **Meaning:** leftmost match, alternatives in order, greedy and lazy
-  repeats; empty iterations stop a loop unless captures changed (as
-  Oniguruma checks); groups re-entered by recursion pair each end with
-  its own start; case-insensitive matching with full case folding (`ss`
-  matches `ß`); Unicode 14.0 classes as Oniguruma 6.9.8 defines them
-  (`[[:punct:]]` is punctuation only, as before 6.9.9).
-- **Safety:** the VM keeps its own stack (no recursion), and a search
-  stops after 10,000,000 backtracks (Oniguruma's own limit), reported as
-  no match.
-- **Speed, without changing a match:** a greedy repeat of one character
-  takes its run at once and gives it back a character at a time, and none
-  at all when what follows can't start with one of its characters (as
-  Oniguruma makes such repeats possessive); an alternation of three or
-  more literals tries only those that can start with the byte at hand, in
-  their order. A search skips what can't match: a pattern that needs
-  certain bytes (from its literals, sets and look-aheads) starts no later
-  than the last of them on the line, and not at all without them; one
-  that starts with `^` is tried at line starts, one that starts with `\b`
-  only at word boundaries, and one that starts with look-aheads (even
-  one that matches nothing, as CSS's selectors begin) only where they
-  can match. A context's patterns are searched no further than the best
-  match found so far (as vscode-oniguruma's scanner picks: the earliest,
-  then the first pattern). The comparison with the real Oniguruma, on
-  every pattern of VS Code's grammars, is what holds these to Oniguruma's
-  meaning.
-
-### Not supported
-
-Oniguruma's features no VS Code grammar uses, each listed with its test
-cases in `tests/oniguruma_known_failures.txt`: text segments (`\X`,
-`\y`, `\Y`, `(?y{...})`), callouts, absent expressions and range cutters
-(`(?~|...)`), find-longest matching (`(?L)`), back references with a
-recursion level (`\k<n+1>`), ranges written with code point sequences in a
-bracket expression, and case folding to several characters inside a
-bracket expression (`[ß]` matching `ss`). Four cases differ in Oniguruma's
-finer rules: an empty-loop check where a capture goes from one empty match
-to another, a conditional among a look-behind's alternatives, nested
-absent operators (which Oniguruma's own test calls strange), and one
-pattern whose exponential backtracking Oniguruma's match cache avoids and
-the limit here stops.
+The tokenizer runs on [forgo_lib_regex](../forgo_lib_regex), whose
+[COMPLIANCE.md](../forgo_lib_regex/COMPLIANCE.md) holds it to the real
+Oniguruma on every pattern of VS Code's grammars, and to Oniguruma's own
+tests.
 
 ## The tokenizer
 
