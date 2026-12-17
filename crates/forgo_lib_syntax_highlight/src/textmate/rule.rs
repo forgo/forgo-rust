@@ -588,6 +588,17 @@ pub(crate) struct ScanMemo {
 /// The texts whose tables a [`ScanMemo`] keeps.
 const TABLES: usize = 4;
 
+impl ScanMemo {
+    /// Lets go of what's remembered for each scanner if more than `keep`
+    /// scanners have some: it's only good for the text it was found in
+    /// (a line), and is kept between lines so they don't allocate.
+    pub(crate) fn trim(&mut self, keep: usize) {
+        if self.entries.len() > keep {
+            self.entries = Default::default();
+        }
+    }
+}
+
 impl Default for ScanMemo {
     fn default() -> Self {
         ScanMemo {

@@ -31,6 +31,16 @@ pub(crate) struct Cache {
     clean: bool,
 }
 
+impl Cache {
+    /// Lets go of a backtracking stack grown past `keep` frames (a long
+    /// line can grow it to megabytes): it isn't needed between searches.
+    pub(crate) fn trim(&mut self, keep: usize) {
+        if self.stack.capacity() > keep {
+            self.stack = Vec::new();
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Frame {
     /// An [`Inst::Rest`] at `pos`, to give back down to `low` (`then`: the

@@ -170,6 +170,18 @@ impl<'l> Highlighter<'l> {
         state.stack = Some(stack);
     }
 
+    /// Lets go of the buffers kept between lines past a small size (a long
+    /// line's tokens, what the tokenizer remembers): for a highlighter kept
+    /// while idle.
+    pub(crate) fn trim(&mut self) {
+        if let Some(t) = &mut self.tokenizer {
+            t.trim();
+        }
+        if self.tokens.capacity() > IDLE_TOKENS {
+            self.tokens = Vec::new();
+        }
+    }
+
     /// `code` as HTML.
     pub fn to_html(&mut self, code: &str, options: &html::Options<'_>) -> String {
         let mut w = html::Writer::new(options);
@@ -184,6 +196,9 @@ impl<'l> Highlighter<'l> {
         w.finish()
     }
 }
+
+/// A line's tokens kept, when idle, up to this many.
+const IDLE_TOKENS: usize = 1 << 10;
 
 /// A line and its ending (`\n`, `\r\n`, or none).
 fn split_ending(line: &str) -> (&str, &str) {

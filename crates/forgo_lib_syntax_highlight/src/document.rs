@@ -103,6 +103,9 @@ const POP: u32 = 1;
 const PUSH: u32 = 2;
 /// The largest number an event holds.
 const MAX: u32 = u32::MAX >> 2;
+/// A line's events kept as scratch, when all are highlighted, up to this
+/// many.
+const IDLE_EVENTS: usize = 1 << 12;
 
 /// A [`Render`] that keeps a line's events.
 struct Recorder<'a> {
@@ -362,6 +365,11 @@ impl<'l> Document<'l> {
         self.reached = self.reached.max(self.valid);
         if self.valid == self.lines.len() {
             self.stale = 0;
+            // All highlighted: the highlighter's buffers wait idle.
+            self.highlighter.trim();
+            if self.scratch.capacity() > IDLE_EVENTS {
+                self.scratch = Vec::new();
+            }
         } else if self.valid == i + 1 {
             self.next = Some(state);
         }
