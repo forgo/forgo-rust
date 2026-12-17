@@ -27,6 +27,7 @@
 //! | the style of some scopes | [`Theme::style`], [`Style`] |
 //! | draw your own scopes, or take them | [`Render`], [`Scope`] |
 //! | keep an edited text highlighted, for a live editor | [`Document`], [`Position`] |
+//! | brackets as VS Code colours and matches them | [`Document::brackets`], [`Document::matching_bracket`] |
 //! | edit as VS Code does in the language: pairs closed, Enter indented, comments toggled | [`Document::typing`], [`Document::enter`], [`Document::backspace`], [`Document::toggle_line_comment`] |
 //! | highlight line by line yourself | [`Highlighter::render_line`], [`State`] |
 //! | how VS Code edits a language: comments, brackets, indentation | [`Language::configuration`], [`Configuration`] |
@@ -93,7 +94,7 @@ mod theme;
 pub use configuration::{
     AutoClosingPair, Configuration, Indent, IndentationRules, OnEnterRule, Pattern,
 };
-pub use document::{Document, Position};
+pub use document::{Bracket, Document, Position};
 pub use editing::{Edit, Typing};
 pub use error::{Error, ErrorKind, Result};
 pub use highlight::Highlighter;

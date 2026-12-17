@@ -98,6 +98,20 @@ impl Document {
         format: &str,
         theme_name: &str,
     ) -> Result<String, String> {
+        self.line_html_with(i, format, theme_name, false)
+    }
+
+    /// [`line_html`](Document::line_html), with each bracket in the code
+    /// (if `brackets`) in a span of class `hl-editor.bracket.N`, `N` its
+    /// depth (how many are open around it) modulo 30 (VS Code's levels),
+    /// or `hl-editor.bracket.unexpected` for a closing that closes nothing.
+    pub fn line_html_with(
+        &mut self,
+        i: usize,
+        format: &str,
+        theme_name: &str,
+        brackets: bool,
+    ) -> Result<String, String> {
         self.check(i)?;
         let options = match format {
             "classes" | "" => html::Options::scopes(),
@@ -106,8 +120,45 @@ impl Document {
             other => return Err(format!("no format {other:?}: classes, short or inline")),
         };
         let mut w = html::Writer::new(&options.with_pre(false));
-        self.doc.render_line(i, &mut NoBreak(&mut w));
+        if brackets {
+            let marks = self
+                .doc
+                .brackets(i)
+                .into_iter()
+                .map(|b| {
+                    let name = match b.depth {
+                        Some(d) => format!("editor.bracket.{}", d % 30),
+                        None => "editor.bracket.unexpected".to_string(),
+                    };
+                    (b.column, b.column + b.len, Scope::new(&name))
+                })
+                .collect();
+            let mut marked = Marked {
+                out: &mut w,
+                marks,
+                at: 0,
+            };
+            self.doc.render_line(i, &mut NoBreak(&mut marked));
+        } else {
+            self.doc.render_line(i, &mut NoBreak(&mut w));
+        }
         Ok(w.finish())
+    }
+
+    /// The bracket touching `[line, column]` (UTF-16) and its pair, each
+    /// `[line, column, length]` in UTF-16, flat; empty if there's none.
+    pub fn matching_bracket(&mut self, line: usize, column: usize) -> Result<Vec<usize>, String> {
+        let at = self.position(line, column)?;
+        let Some(pair) = self.doc.matching_bracket(at, 2000) else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::with_capacity(6);
+        for (p, len) in pair {
+            let [l, c] = self.utf16(p);
+            let text = &self.doc.line(p.line)[p.column..p.column + len];
+            out.extend([l, c, text.encode_utf16().count()]);
+        }
+        Ok(out)
     }
 
     /// Line `i` as ranges for the CSS Custom Highlight API, from the line's
@@ -294,6 +345,53 @@ fn between(doc: &forgo_lib_syntax_highlight::Document<'_>, from: Position, to: P
     out
 }
 
+/// A line's scopes and text, with byte ranges of it (`marks`) in scopes of
+/// their own.
+struct Marked<'a, R> {
+    out: &'a mut R,
+    /// (start, end, scope), in order.
+    marks: Vec<(usize, usize, Scope)>,
+    /// Where the next text starts.
+    at: usize,
+}
+
+impl<R: Render> Render for Marked<'_, R> {
+    fn push(&mut self, scope: Scope) {
+        self.out.push(scope);
+    }
+
+    fn pop(&mut self) {
+        self.out.pop();
+    }
+
+    fn text(&mut self, mut text: &str) {
+        while !text.is_empty() {
+            let end = self.at + text.len();
+            match self.marks.iter().find(|(a, b, _)| *b > self.at && *a < end) {
+                Some(&(a, b, scope)) => {
+                    if a > self.at {
+                        let n = a - self.at;
+                        self.out.text(&text[..n]);
+                        text = &text[n..];
+                        self.at = a;
+                    }
+                    let n = (b - self.at).min(text.len());
+                    self.out.push(scope);
+                    self.out.text(&text[..n]);
+                    self.out.pop();
+                    text = &text[n..];
+                    self.at += n;
+                }
+                None => {
+                    self.out.text(text);
+                    self.at = end;
+                    text = "";
+                }
+            }
+        }
+    }
+}
+
 /// A line's scopes and text, its line break left out (it's the end of the
 /// line's last text).
 struct NoBreak<'a, R>(&'a mut R);
@@ -362,6 +460,24 @@ mod tests {
         );
         assert_eq!(doc.take_changed(), [0, 2]);
         assert!(doc.take_changed().is_empty());
+    }
+
+    #[test]
+    fn brackets() {
+        let mut doc = Document::new("[{\"a\": \"]\"}]", "json").unwrap();
+        let html = doc.line_html_with(0, "classes", "", true).unwrap();
+        assert!(
+            html.contains("<span class=\"hl-editor.bracket.0\">[</span>"),
+            "{html}"
+        );
+        assert!(
+            html.contains("<span class=\"hl-editor.bracket.1\">{</span>"),
+            "{html}"
+        );
+        // The `]` in the string isn't marked.
+        assert_eq!(html.matches("hl-editor.bracket").count(), 4, "{html}");
+        assert_eq!(doc.matching_bracket(0, 1).unwrap(), [0, 0, 1, 0, 11, 1]);
+        assert!(doc.matching_bracket(0, 5).unwrap().is_empty());
     }
 
     #[test]

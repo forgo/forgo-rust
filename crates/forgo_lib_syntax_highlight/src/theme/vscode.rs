@@ -20,6 +20,8 @@ pub(crate) struct RawTheme<'a> {
     pub(crate) foreground: Option<&'a str>,
     /// `colors["editor.background"]`.
     pub(crate) background: Option<&'a str>,
+    /// The editor's colours (`colors["editor…"]`), by name.
+    pub(crate) colors: &'a [(&'a str, &'a str)],
     /// `tokenColors`.
     pub(crate) rules: &'a [RawRule<'a>],
 }
@@ -49,6 +51,9 @@ struct Loaded {
     kind: Option<String>,
     foreground: Option<Setting>,
     background: Option<Setting>,
+    /// Every colour in `colors`, a later one (an including theme's) over
+    /// an earlier.
+    colors: Vec<(String, Color)>,
     rules: Vec<Entry>,
 }
 
@@ -194,6 +199,10 @@ fn load_into(
         Some(Value::Array(_)) => {}
         Some(Value::Object(colors)) => {
             for (key, v) in colors.iter() {
+                if let Some(Setting::Color(c)) = v.as_str().map(editor_color) {
+                    out.colors.retain(|(k, _)| k != key);
+                    out.colors.push((key.to_string(), c));
+                }
                 let slot = match key {
                     "editor.foreground" => &mut out.foreground,
                     "editor.background" => &mut out.background,
@@ -300,6 +309,14 @@ pub(crate) fn from_raw(raw: &RawTheme<'_>) -> Theme {
         kind: owned(raw.kind),
         foreground: raw.foreground.map(editor_color),
         background: raw.background.map(editor_color),
+        colors: raw
+            .colors
+            .iter()
+            .filter_map(|(k, v)| match editor_color(v) {
+                Setting::Color(c) => Some((k.to_string(), c)),
+                Setting::Default => None,
+            })
+            .collect(),
         rules: raw
             .rules
             .iter()
@@ -415,7 +432,14 @@ fn finish(loaded: Loaded, kind: Option<ThemeKind>) -> Theme {
             index += 1;
         }
     }
-    Theme::build(loaded.name.unwrap_or_default(), kind, parsed)
+    let mut theme = Theme::build(loaded.name.unwrap_or_default(), kind, parsed);
+    let mut colors = loaded.colors;
+    colors.sort_by(|a, b| a.0.cmp(&b.0));
+    theme.colors = colors
+        .into_iter()
+        .map(|(k, c)| (k.into_boxed_str(), c))
+        .collect();
+    theme
 }
 
 /// vscode-textmate's `parseTheme`, for one rule: a rule per scope

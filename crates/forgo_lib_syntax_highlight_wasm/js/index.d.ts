@@ -27,6 +27,7 @@ export function stylesheet(
 export function languages(): string[];
 export function themes(): string[];
 export function colors(theme?: string): [string, string];
+export function editorColors(theme?: string): Record<string, string>;
 export function addGrammar(grammar: string | object, names?: string[]): string;
 export function addConfiguration(name: string, configuration: string | object): void;
 
@@ -86,7 +87,8 @@ export class Document {
   edit(from: Place, to: Place, text: string): void;
   highlight(lines?: number): boolean;
   changed(): { start: number; end: number } | null;
-  lineHtml(i: number, options?: { format?: "classes" | "short" | "inline"; theme?: string }): string;
+  lineHtml(i: number, options?: { format?: "classes" | "short" | "inline"; theme?: string; brackets?: boolean }): string;
+  matchingBracket(place: Place): [{ line: number; column: number; length: number }, { line: number; column: number; length: number }] | null;
   lineRanges(i: number, theme?: string): Ranges;
   typing(anchor: Place, head: Place, text: string, closed?: Place[]): Keystroke;
   enter(anchor: Place, head: Place, indent?: string): Keystroke;

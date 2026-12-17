@@ -65,6 +65,9 @@ pub struct Document<'l> {
     lines: Vec<Line>,
     /// The lines before this are highlighted as their text now is.
     valid: usize,
+    /// Each line's open brackets at its start, for the lines before this
+    /// (pair indexes, innermost last).
+    opened: Vec<Vec<u16>>,
     /// The lines from `valid` to this one (this one too) may not be
     /// highlighted as their text, after the line before them, now is: they
     /// were edited, or the state they start in changed. Those after it, up
@@ -153,6 +156,7 @@ impl<'l> Document<'l> {
             valid: 0,
             stale: 0,
             reached: 0,
+            opened: Vec::new(),
             changed: None,
             next: None,
             scopes: Vec::new(),
@@ -228,6 +232,7 @@ impl<'l> Document<'l> {
         };
         if a < self.reached {
             self.valid = self.valid.min(a);
+            self.opened.truncate(a + 1);
             self.stale = if self.stale > b {
                 moved(self.stale)
             } else {
@@ -355,6 +360,8 @@ impl<'l> Document<'l> {
             None => i..i + 1,
         });
         self.valid = i + 1;
+        // The lines after it may open and close other brackets now.
+        self.opened.truncate(i + 1);
         if same && i >= self.stale {
             // The lines after start as they did, and are as they were.
             self.valid = self.valid.max(self.reached);
@@ -519,6 +526,203 @@ impl Document<'_> {
         };
         self.highlighter.line(&mut state, &typed, &mut k);
         k.kind.unwrap_or(TokenKind::Other)
+    }
+}
+
+/// A bracket in a line's code (not in a string, comment or regular
+/// expression), as VS Code colours and matches them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bracket {
+    /// Where it starts, in bytes.
+    pub column: usize,
+    /// Its length in bytes.
+    pub len: usize,
+    /// Whether it opens.
+    pub open: bool,
+    /// Which pair it is: its index in the language's brackets.
+    pub pair: usize,
+    /// How many brackets are open around it (an opening counted outside
+    /// itself, a closing as its opening); `None` for a closing that
+    /// closes no opening (VS Code's "unexpected" bracket).
+    pub depth: Option<usize>,
+}
+
+impl<'l> Document<'l> {
+    /// The language's brackets (its `colorizedBracketPairs`, else its
+    /// `brackets`), as pairs of strings.
+    fn bracket_pairs(&self) -> Vec<(&'l str, &'l str)> {
+        let language: &'l Language = self.language();
+        let Some(c) = language.configuration() else {
+            return Vec::new();
+        };
+        let pairs = c.colorized_bracket_pairs().unwrap_or(c.brackets());
+        pairs
+            .iter()
+            .filter(|(o, cl)| !o.is_empty() && !cl.is_empty())
+            .map(|(o, cl)| (o.as_str(), cl.as_str()))
+            .collect()
+    }
+
+    /// The brackets in line `i`'s code, in order, without depths.
+    fn line_brackets(
+        &mut self,
+        i: usize,
+        pairs: &[(&str, &str)],
+    ) -> Vec<(usize, usize, bool, usize)> {
+        let kinds = self.kinds(i);
+        let line = self.line(i);
+        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let mut out = Vec::new();
+        for (range, kind) in kinds {
+            if kind != TokenKind::Other {
+                continue;
+            }
+            let mut at = range.start;
+            while at < range.end {
+                let rest = &line[at..range.end];
+                // The longest bracket here; a word-like one (`begin`) only
+                // as a whole word.
+                let found = pairs
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(k, (o, cl))| [(k, *o, true), (k, *cl, false)])
+                    .filter(|(_, b, _)| rest.starts_with(b))
+                    .filter(|(_, b, _)| {
+                        let first = b.chars().next();
+                        let last = b.chars().next_back();
+                        !(word(first) && word(line[..at].chars().next_back()))
+                            && !(word(last) && word(line[at + b.len()..].chars().next()))
+                    })
+                    .max_by_key(|(_, b, _)| b.len());
+                match found {
+                    Some((k, b, open)) => {
+                        out.push((at, b.len(), open, k));
+                        at += b.len();
+                    }
+                    None => at += rest.chars().next().map_or(1, char::len_utf8),
+                }
+            }
+        }
+        out
+    }
+
+    /// The brackets open at line `i`'s start (pair indexes, innermost last),
+    /// from those of the lines before.
+    fn opened_at(&mut self, i: usize, pairs: &[(&str, &str)]) -> Vec<u16> {
+        if self.opened.is_empty() {
+            self.opened.push(Vec::new());
+        }
+        while self.opened.len() <= i {
+            let l = self.opened.len() - 1;
+            let mut open = self.opened[l].clone();
+            for (_, _, is_open, k) in self.line_brackets(l, pairs) {
+                if is_open {
+                    open.push(k as u16);
+                } else if open.last() == Some(&(k as u16)) {
+                    open.pop();
+                }
+            }
+            self.opened.push(open);
+        }
+        self.opened[i].clone()
+    }
+
+    /// Line `i`'s brackets in its code, each with its depth (how many are
+    /// open around it): what VS Code colours, by depth. A closing that
+    /// doesn't close the innermost open bracket is unexpected.
+    ///
+    /// ```
+    /// use forgo_lib_syntax_highlight::{Document, Language};
+    ///
+    /// let mut doc = Document::new(Language::find("json").unwrap(), "{\"a\": [1, \"]\"]}");
+    /// let depths: Vec<_> = doc.brackets(0).iter().map(|b| (b.column, b.depth)).collect();
+    /// // The `]` in the string isn't a bracket.
+    /// assert_eq!(depths, [(0, Some(0)), (6, Some(1)), (13, Some(1)), (14, Some(0))]);
+    /// ```
+    pub fn brackets(&mut self, i: usize) -> Vec<Bracket> {
+        let pairs = self.bracket_pairs();
+        if pairs.is_empty() {
+            return Vec::new();
+        }
+        let mut open = self.opened_at(i, &pairs);
+        self.line_brackets(i, &pairs)
+            .into_iter()
+            .map(|(column, len, is_open, pair)| {
+                let depth = if is_open {
+                    open.push(pair as u16);
+                    Some(open.len() - 1)
+                } else if open.last() == Some(&(pair as u16)) {
+                    open.pop();
+                    Some(open.len())
+                } else {
+                    None
+                };
+                Bracket {
+                    column,
+                    len,
+                    open: is_open,
+                    pair,
+                    depth,
+                }
+            })
+            .collect()
+    }
+
+    /// The bracket touching `at` (ending there, else starting there) and
+    /// the one that pairs with it, if any: where each starts, and their
+    /// lengths. Looks at most `limit` lines away.
+    pub fn matching_bracket(
+        &mut self,
+        at: Position,
+        limit: usize,
+    ) -> Option<[(Position, usize); 2]> {
+        let pairs = self.bracket_pairs();
+        if pairs.is_empty() || at.line >= self.line_count() {
+            return None;
+        }
+        let here = self.line_brackets(at.line, &pairs);
+        let b = here
+            .iter()
+            .find(|(c, len, _, _)| c + len == at.column)
+            .or_else(|| here.iter().find(|(c, _, _, _)| *c == at.column))
+            .copied()?;
+        let (column, len, open, pair) = b;
+        let start = (Position::new(at.line, column), len);
+        let mut depth = 0usize;
+        if open {
+            let end = (at.line + limit).min(self.line_count() - 1);
+            for l in at.line..=end {
+                for (c, n, is_open, k) in self.line_brackets(l, &pairs) {
+                    if k != pair || (l == at.line && c <= column) {
+                        continue;
+                    }
+                    if is_open {
+                        depth += 1;
+                    } else if depth == 0 {
+                        return Some([start, (Position::new(l, c), n)]);
+                    } else {
+                        depth -= 1;
+                    }
+                }
+            }
+        } else {
+            let first = at.line.saturating_sub(limit);
+            for l in (first..=at.line).rev() {
+                for (c, n, is_open, k) in self.line_brackets(l, &pairs).into_iter().rev() {
+                    if k != pair || (l == at.line && c >= column) {
+                        continue;
+                    }
+                    if !is_open {
+                        depth += 1;
+                    } else if depth == 0 {
+                        return Some([(Position::new(l, c), n), start]);
+                    } else {
+                        depth -= 1;
+                    }
+                }
+            }
+        }
+        None
     }
 }
 
@@ -717,6 +921,52 @@ mod tests {
             Position::new(to_line, to_col),
             piece,
         )
+    }
+
+    #[test]
+    fn brackets_and_their_depths() {
+        let Some(rust) = Language::find("rust") else {
+            return;
+        };
+        let mut doc = Document::new(rust, "fn f() {\n    let s = \"}\"; // )\n    g(a[0]);\n}");
+        let line = |doc: &mut Document, i| -> Vec<(usize, Option<usize>)> {
+            doc.brackets(i)
+                .iter()
+                .map(|b| (b.column, b.depth))
+                .collect()
+        };
+        assert_eq!(
+            line(&mut doc, 0),
+            [(4, Some(0)), (5, Some(0)), (7, Some(0))]
+        );
+        // In a string and a comment: none.
+        assert_eq!(line(&mut doc, 1), []);
+        assert_eq!(
+            line(&mut doc, 2),
+            [(5, Some(1)), (7, Some(2)), (9, Some(2)), (10, Some(1))]
+        );
+        assert_eq!(line(&mut doc, 3), [(0, Some(0))]);
+        // The pair at the caret, either side of it.
+        let p = Position::new;
+        assert_eq!(
+            doc.matching_bracket(p(0, 8), 100),
+            Some([(p(0, 7), 1), (p(3, 0), 1)])
+        );
+        assert_eq!(
+            doc.matching_bracket(p(3, 0), 100),
+            Some([(p(0, 7), 1), (p(3, 0), 1)])
+        );
+        assert_eq!(
+            doc.matching_bracket(p(2, 7), 100),
+            Some([(p(2, 7), 1), (p(2, 9), 1)])
+        );
+        assert_eq!(doc.matching_bracket(p(1, 4), 100), None);
+        // An edit opening a bracket deepens the lines after it.
+        doc.edit(p(1, 4), p(1, 4), "(");
+        assert_eq!(line(&mut doc, 2)[0], (5, Some(2)));
+        // An unexpected closing.
+        doc.edit(p(3, 0), p(3, 0), "]");
+        assert_eq!(doc.brackets(3)[0].depth, None);
     }
 
     /// Typing inside a line of a long text highlights only that line

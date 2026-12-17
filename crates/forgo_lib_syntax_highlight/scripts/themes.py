@@ -89,6 +89,10 @@ for name, fn, ui in THEMES:
     print("    kind: Some(%s)," % rust_str(ui))
     print("    foreground: %s," % opt(colors.get("editor.foreground")))
     print("    background: %s," % opt(colors.get("editor.background")))
+    # The editor's own colours (the cursor, selection, line numbers,
+    # brackets), for an editor drawn with the theme.
+    editor = sorted((k, v) for k, v in colors.items() if k.startswith("editor") and isinstance(v, str))
+    print("    colors: &[%s]," % ", ".join("(%s, %s)" % (rust_str(k), rust_str(v)) for k, v in editor))
     print("    rules: &[")
     for r in rules:
         s = r.get("settings")

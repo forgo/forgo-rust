@@ -973,6 +973,34 @@ Not yet:
   bracket pairs of C3.
 - **The embedded-language slicing** of the text around Enter.
 
+### C3a: brackets, and the editor in its theme's colours
+
+`Document::brackets` and `matching_bracket` follow VS Code's bracket pair
+colorization:
+- **What counts:** the language's `colorizedBracketPairs` (else its
+  `brackets`), only in code. Text whose token kind is a string, comment
+  or regular expression is skipped.
+- **Depth:** one counter for every kind of bracket, as VS Code colours
+  them by default. A closing that doesn't close the innermost opening is
+  "unexpected".
+
+The brackets open at each line's start are kept per line and found again
+lazily from the first line edited or highlighted again. Opening a comment
+re-highlights the lines after it, and so recounts their brackets too.
+
+`matching_bracket` takes the bracket touching the caret, the one ending
+there before the one starting there. It finds the pair by counting
+brackets of the same kind, at most 2,000 lines away.
+
+**Theme colours.** The built-in themes keep their `editor…` colours (about
+40 each) for `Theme::color`. The wasm package's `editorColors` fills in
+VS Code's defaults by light or dark where a theme sets none: GitHub Dark
+has no selection colour, and Solarized none for brackets. Bracket colours
+are taken in turn, skipping transparent ones, over VS Code's 30 levels.
+So the editor draws its caret, selection, current line, line numbers,
+bracket colours and the boxes around the pair at the caret as VS Code
+draws them in that theme.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the
