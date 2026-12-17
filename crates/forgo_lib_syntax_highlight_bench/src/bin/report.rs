@@ -129,6 +129,11 @@ const SCORED: &[Scored] = &[
 const REASONS: &[Reason] = &[
     Reason {
         metric: "Highlight to HTML, MB/s",
+        input: "jquery.min.js",
+        why: "a line of 87 KB: JavaScript's grammar asks at many places whether an arrow function follows, its look-ahead reading on through the line (near linear since A2, at a third of the speed of jQuery's 10,000 lines); tree-sitter parses the line once",
+    },
+    Reason {
+        metric: "Highlight to HTML, MB/s",
         input: "",
         why: "VS Code's TextMate grammars (where there's no fast lexer) are hundreds of regexes, asked in VS Code's order at each place an automaton says one could match; tree-sitter runs one compiled parser per language, in C, and its own highlight queries, which mark less (no scopes for most punctuation or for meta regions), so it writes less HTML",
     },
@@ -156,6 +161,16 @@ const REASONS: &[Reason] = &[
         metric: "Allocations, per highlight",
         input: "",
         why: "a TextMate grammar's rule stack has a frame for each begin rule entered (as vscode-textmate's has), and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some; syntect's scope stacks are fixed-size values, and tree-sitter's highlight events carry indexes",
+    },
+    Reason {
+        metric: "Peak heap, per highlight",
+        input: "jquery.min.js",
+        why: "a line of 87 KB: the regex VM's backtracking stack grows with the text a pattern loops over (19 MB at its height here, 32 bytes for each step it may undo)",
+    },
+    Reason {
+        metric: "Peak heap, per highlight",
+        input: "bootstrap.min.css",
+        why: "a line of 233 KB is tokenized at once: its 50,000 tokens are held together (1.6 MB), besides the HTML with inline styles",
     },
     Reason {
         metric: "Peak heap, per highlight",

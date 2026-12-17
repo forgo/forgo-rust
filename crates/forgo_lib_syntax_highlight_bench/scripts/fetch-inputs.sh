@@ -20,6 +20,8 @@ FILES=(
   "server.go https://raw.githubusercontent.com/golang/go/go1.23.0/src/net/http/server.go"
   "bootstrap.css https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.css"
   "twitter.json https://raw.githubusercontent.com/serde-rs/json-benchmark/$JSON_BENCH/data/twitter.json"
+  "jquery.min.js https://raw.githubusercontent.com/jquery/jquery-dist/3.7.1/dist/jquery.min.js"
+  "bootstrap.min.css https://raw.githubusercontent.com/twbs/bootstrap/v5.3.3/dist/css/bootstrap.min.css"
 )
 
 sha() { shasum -a 256 "$1" | cut -d ' ' -f 1; }
