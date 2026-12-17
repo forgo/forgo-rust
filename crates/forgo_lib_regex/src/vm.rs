@@ -15,7 +15,7 @@ const MAX_CALL_DEPTH: usize = 20_000;
 
 /// The VM's memory, kept between searches so they don't allocate.
 #[derive(Default)]
-pub(crate) struct Cache {
+pub struct Cache {
     pub(crate) slots: Vec<usize>,
     stack: Vec<Frame>,
     /// Return addresses, with where each call started.
@@ -34,7 +34,7 @@ pub(crate) struct Cache {
 impl Cache {
     /// Lets go of a backtracking stack grown past `keep` frames (a long
     /// line can grow it to megabytes): it isn't needed between searches.
-    pub(crate) fn trim(&mut self, keep: usize) {
+    pub fn trim(&mut self, keep: usize) {
         if self.stack.capacity() > keep {
             self.stack = Vec::new();
         }
@@ -125,7 +125,7 @@ enum Kind {
 
 /// The VM gave up: the limit on backtracking was reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Limit;
+pub struct Limit;
 
 pub(crate) struct Run<'a> {
     pub(crate) prog: &'a Prog,

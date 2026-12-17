@@ -180,7 +180,7 @@ Runs real `.tmLanguage.json` grammars (VS Code's built-in ones, and others with 
 
 ### The regex engine (H3)
 
-Built in H3 (`src/regex/`). The target is exactly what VS Code runs:
+Built in H3 (`src/regex/`, now [forgo_lib_regex](../forgo_lib_regex)). The target is exactly what VS Code runs:
 vscode-oniguruma bundles Oniguruma **6.9.8**, so its semantics and its
 Unicode 14.0 tables, not the latest release's. The oracle is the real
 thing: `scripts/build-oniguruma.sh` builds Oniguruma 6.9.8 from source in

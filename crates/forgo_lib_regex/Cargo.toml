@@ -1,0 +1,20 @@
+[package]
+name = "forgo_lib_regex"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "Regular expressions with Oniguruma's syntax and meaning (lookaround, back references, Unicode), as VS Code's TextMate grammars use them, with lazy DFAs and pattern sets. Safe Rust, no dependencies."
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+
+[dependencies]
+
+[dev-dependencies]
+# Reads the built-in grammars, the corpus the tests search with.
+forgo_lib_json = { path = "../forgo_lib_json" }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

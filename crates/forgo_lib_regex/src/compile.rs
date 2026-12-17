@@ -1679,18 +1679,7 @@ mod tests {
     /// program: every pattern of the built-in grammars, either case.
     #[test]
     fn follows_only_where_used() {
-        let mut sources = std::collections::BTreeSet::new();
-        for g in crate::textmate::builtin_grammars() {
-            let raw = crate::textmate::RawGrammar::from_json(g.json).unwrap();
-            for r in &raw.rules {
-                for s in [&r.match_, &r.begin, &r.end, &r.while_]
-                    .into_iter()
-                    .flatten()
-                {
-                    sources.insert(s.clone());
-                }
-            }
-        }
+        let sources = crate::tests::builtin_patterns();
         let program = |source: &str, ignore_case: bool, every: bool| {
             EVERY_FOLLOW.set(every);
             let flags = Flags {
