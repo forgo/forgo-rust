@@ -158,6 +158,9 @@ The first release (not yet published).
   indentation back to the last stop; line comments toggled at the least
   indentation. Configurations' patterns, written for JavaScript, all
   compile: `[\w-.]` and `[` in a class are read as JavaScript reads them.
+- `Language::with_configuration`: a language made from grammars added at
+  runtime, with its configuration. `grammars/languages.json` names each
+  language's configuration file (68 of 72 have one).
 - A highlighter's working memory is let go of when it waits idle (a
   `Document` all highlighted): what the tokenizer remembers for each
   scanner (only good for the line it was found in), a long line's tokens

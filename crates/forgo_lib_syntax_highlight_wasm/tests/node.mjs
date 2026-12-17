@@ -76,6 +76,17 @@ await check("a grammar of one's own", () => {
   assert.ok(hl.highlight("a demo", "demo", { format: "classes" }).includes("hl-keyword.demo"));
 });
 
+await check("a language loaded on demand edits as VS Code edits it", async () => {
+  assert.equal(await hl.loadLanguage("python", { fetch: fetchFile }), "python");
+  const doc = new hl.Document("def f():", "python");
+  const k = doc.enter({ line: 0, column: 8 }, { line: 0, column: 8 }, "    ");
+  assert.equal(k.text, "\n    ");
+  assert.deepEqual(k.head, { line: 1, column: 4 });
+  const t = doc.typing({ line: 1, column: 4 }, { line: 1, column: 4 }, "(");
+  assert.equal(t.text, "()");
+  doc.free();
+});
+
 await check("a document kept highlighted as it's edited", () => {
   const doc = new hl.Document('{"a": "é", "b": 1}\n// c\n[2]', "jsonc");
   assert.equal(doc.lineCount, 3);
