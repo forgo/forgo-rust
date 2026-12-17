@@ -223,6 +223,17 @@
     rs.unfoldAll();
     rs.destroy();
 
+    // Sticky scroll: the blocks around the top line, pinned.
+    const body = Array.from({ length: 60 }, (_, i) => `        let v${i} = ${i};`).join("\n");
+    const st = new Editor(document.getElementById("rules"), { text: `mod m {\n    fn f() {\n${body}\n    }\n}\n` , language: "rust" });
+    st.foldingRanges;
+    st.scrollToLine(20);
+    check("sticky lines: the blocks around the top line", st.stickyLines.join() === "0,1");
+    check("pinned with their text", st.element.querySelector(".hl-editor-sticky").textContent.includes("fn f() {"));
+    st.scrollToLine(0);
+    check("none at the top", st.stickyLines.length === 0);
+    st.destroy();
+
     ed.readOnly = true;
     type("x");
     press("Backspace");

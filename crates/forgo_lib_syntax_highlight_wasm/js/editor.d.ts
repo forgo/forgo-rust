@@ -13,6 +13,8 @@ export interface EditorOptions {
   readOnly?: boolean;
   /** What Tab inserts, and lines indent by: four spaces by default, or "\t". */
   indent?: string;
+  /** Pin the first lines of the blocks around the top line, as VS Code's sticky scroll (on by default). */
+  stickyScroll?: boolean;
 }
 
 /** A selection: where it started (anchor) and where the caret is (head). */
@@ -46,6 +48,8 @@ export class Editor {
   readonly foldingRanges: { start: number; end: number }[];
   /** The first lines of the ranges folded. */
   readonly folded: number[];
+  /** The lines pinned at the top now (sticky scroll). */
+  readonly stickyLines: number[];
   /** Folds the range starting at `line` (or the innermost around it); the caret's line by default. */
   fold(line?: number): boolean;
   /** Unfolds the range starting at `line`, and those around it. */

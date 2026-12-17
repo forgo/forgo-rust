@@ -30,6 +30,13 @@ const BASE_CSS = `
 .hl-editor-fold { position: absolute; right: 0; width: 12px; text-align: center; cursor: pointer;
   opacity: 0; transition: opacity 0.1s; }
 .hl-editor-gutter:hover .hl-editor-fold, .hl-editor-fold.hl-folded { opacity: 0.8; }
+.hl-editor-sticky { position: absolute; top: 0; left: 0; z-index: 3; overflow: hidden;
+  background-color: inherit; box-shadow: 0 3px 4px -3px color-mix(in srgb, currentColor 45%, transparent); }
+.hl-editor-sticky:empty { display: none; }
+.hl-editor-sticky > div { display: flex; cursor: pointer; background-color: inherit; }
+.hl-editor-sticky > div:hover { background-color: color-mix(in srgb, currentColor 8%, transparent); }
+.hl-editor-sticky .hl-editor-number { flex: none; }
+.hl-editor-sticky .hl-editor-line { flex: none; }
 .hl-editor-folded-marker { margin-left: 6px; padding: 0 4px; border-radius: 3px; cursor: pointer;
   background-color: color-mix(in srgb, currentColor 14%, transparent); }
 .hl-editor-content { position: relative; flex: auto; }
@@ -157,6 +164,9 @@ export class Editor {
   #undone = [];
   #composing = false;
   #language;
+  /** Lines pinned at the top (sticky scroll), and whether it's on. */
+  #sticky;
+  #stickyOn;
   /** Closing characters the editor put in, to type over or delete with their opening. */
   #closed = [];
   /** The first lines of the ranges folded. */
@@ -170,8 +180,16 @@ export class Editor {
 
   constructor(
     parent,
-    { text = "", language = "plaintext", theme = "github-dark-default", readOnly = false, indent = "    " } = {},
+    {
+      text = "",
+      language = "plaintext",
+      theme = "github-dark-default",
+      readOnly = false,
+      indent = "    ",
+      stickyScroll = true,
+    } = {},
   ) {
+    this.#stickyOn = stickyScroll;
     this.#doc = new Document(text.replace(/\r\n?/g, "\n"), language);
     this.#language = language;
     this.#readOnly = readOnly;
@@ -184,6 +202,7 @@ export class Editor {
     root.style.width = "100%";
     root.style.height = "100%";
     this.#scroller = element("div", "hl-editor-scroller", root);
+    this.#sticky = element("div", "hl-editor-sticky", root);
     this.#sizer = element("div", "hl-editor-sizer", this.#scroller);
     this.#gutter = element("div", "hl-editor-gutter", this.#sizer);
     this.#numbers = element("div", "", this.#gutter);
@@ -207,7 +226,10 @@ export class Editor {
     probe.remove();
     root.style.setProperty("--hl-line-height", `${this.#lineHeight}px`);
 
-    this.#scroller.addEventListener("scroll", () => this.#schedule());
+    this.#scroller.addEventListener("scroll", () => {
+      this.#stickyScrolled();
+      this.#schedule();
+    });
     // Focused, the textarea's text (the selection) is selected, for copy.
     input.addEventListener("focus", () => input.select());
     input.addEventListener("keydown", (e) => this.#key(e));
@@ -548,6 +570,7 @@ export class Editor {
     this.#numbers.style.top = `${firstRow * lh}px`;
     // Folding ranges found when there's time (as VS Code does), for the gutter.
     if (!this.#ranges) this.#findRangesIdle();
+    this.#renderSticky();
     // As wide as the widest line seen.
     for (const e of lines) this.#width = Math.max(this.#width, e.scrollWidth);
     this.#content.style.minWidth = `${this.#width}px`;
@@ -588,6 +611,75 @@ export class Editor {
       if (changed && changed.start < this.#last && changed.end > this.#first) this.#schedule();
       if (!done) this.#highlightIdle();
     });
+  }
+
+  /** The lines that stay at the top: the first lines of the ranges around the top line. */
+  get stickyLines() {
+    return [...this.#sticky.children].map((e) => Number(e.dataset.line));
+  }
+
+  /**
+   * Sticky scroll, as VS Code's (from folding ranges): the first lines of
+   * the ranges around the line at the top, outermost first, up to five,
+   * each while its range goes on below the lines pinned above it.
+   */
+  #renderSticky() {
+    if (!this.#stickyOn || !this.#ranges) {
+      this.#sticky.replaceChildren();
+      return;
+    }
+    const lh = this.#lineHeight;
+    const topRow = Math.floor(this.#scroller.scrollTop / lh);
+    const lines = [];
+    let ranges = this.#ranges;
+    while (lines.length < 5) {
+      // The line just under those pinned so far.
+      const row = topRow + lines.length;
+      if (row >= this.#rowCount()) break;
+      const line = this.#lineAt(row);
+      const r = ranges.find(
+        (r) => r.start < line && line < r.end && this.#row(r.start) >= 0 && this.#row(r.start) < row,
+      );
+      if (!r) break;
+      lines.push(r.start);
+      ranges = ranges.filter((q) => q.start > r.start && q.end <= r.end);
+    }
+    const shown = this.#sticky.children;
+    if (lines.length === shown.length && lines.every((l, i) => Number(shown[i].dataset.line) === l)) {
+      this.#stickyScrolled();
+      return;
+    }
+    const gutter = this.#gutter.offsetWidth;
+    const rows = lines.map((line) => {
+      const row = document.createElement("div");
+      row.dataset.line = String(line);
+      const number = element("div", "hl-editor-number", row);
+      number.style.width = `${gutter}px`;
+      number.style.boxSizing = "border-box";
+      number.textContent = String(line + 1);
+      const text = element("div", "hl-editor-line", row);
+      text.innerHTML = this.#lineHtml(line);
+      row.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.#input.focus({ preventScroll: true });
+        const p = { line, column: this.#doc.line(line).length };
+        this.#select(p, p);
+        this.#scroller.scrollTop = this.#row(line) * lh;
+        this.#render();
+      });
+      return row;
+    });
+    this.#sticky.replaceChildren(...rows);
+    this.#sticky.style.right = `${this.#scroller.offsetWidth - this.#scroller.clientWidth}px`;
+    this.#stickyScrolled();
+  }
+
+  /** The pinned lines' text follows the horizontal scroll; their numbers don't. */
+  #stickyScrolled() {
+    for (const row of this.#sticky.children) {
+      row.lastChild.style.transform = `translateX(${-this.#scroller.scrollLeft}px)`;
+    }
   }
 
   #rangesPending = false;
