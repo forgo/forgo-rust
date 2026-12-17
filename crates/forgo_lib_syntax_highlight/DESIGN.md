@@ -848,6 +848,42 @@ middle before the lines above them (VS Code guesses their state); a long
 line in pieces under a time budget; UTF-16 positions (the wasm API, B2);
 comparisons with other editors' engines (B0).
 
+### B0: the editor's measures
+
+The bench (`forgo_lib_syntax_highlight_bench`, `src/editing.rs`) keeps a
+document open in each highlighter as an editor would. It uses `Document`
+here. For syntect, it keeps each line's start state and scope operations,
+and parses again from an edit until a line ends as before. For
+tree-sitter, it edits the tree, parses again incrementally, and runs the
+highlight query over the lines on screen, as Helix, Zed and Neovim do. It
+measures three things: a keystroke until the 60 lines around it are
+painted again (p50 and p99), a file opened until its first 60 lines are
+painted, and an open document's memory. tree-sitter's C allocations now go
+through the counting allocator, so its trees count in every memory row
+(before, its rows left them out).
+
+The first quick run, at a load average of 23 to 37:
+- **Keystrokes:** a median of 15 to 31 µs, against syntect's 48 to 157 and
+  tree-sitter's 0.2 to 6.5 ms.
+- **First screen:** 0.18 to 1.1 ms, against 6 to 18 ms for tree-sitter,
+  which parses the whole file first.
+- **Memory:** less than either on most files.
+
+The losses are the long lines of minified files:
+- A keystroke on a line of 87 KB highlights the whole line again (40 ms,
+  against tree-sitter's 16).
+- Their first screen holds the whole line.
+- The VM's backtracking stack, grown on such a line, is kept (12.6 MB).
+
+The way out is the line's own convergence: keep the tokenizer's state at
+points along a long line, so that an edit is highlighted again from the
+point before it until a point ends as before, and the screen is painted
+from the points it shows.
+
+The bench also found that tree-sitter-rust 0.24.2 reads all of vec.rs as
+one ERROR node. The file has nightly syntax (`const impl`, `[const]`
+bounds), so every reparse recovers the whole file (3 ms).
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

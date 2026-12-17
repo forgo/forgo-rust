@@ -72,6 +72,17 @@ benchmarks ([forgo_bench_harness](../forgo_bench_harness)):
 - **Latency**: single highlights of a 1 KB Rust module.
 - **Memory**: allocations and peak heap of one highlight.
 - **Threads**: separate inputs on every thread.
+- **Editing** (`src/editing.rs`): each highlighter with a document open,
+  as an editor keeps it. Keystroke to repaint (p50 and p99: a character
+  typed, then the 60 lines around it brought up to date and painted), a
+  file opened with its first 60 lines painted, and an open document's
+  memory. forgo_lib_syntax_highlight uses its `Document`; syntect keeps
+  each line's start state and scope operations, parsing again from an
+  edit until a line ends as before; tree-sitter edits its tree, parses
+  again incrementally, and runs its highlight query over the lines on
+  screen (as Helix, Zed and Neovim do). `measure-mem` sends
+  tree-sitter's C allocations through the counting allocator, so its
+  trees count in every memory measure.
 - **Build time and binary size**: a small program per highlighter.
 
 ## Inputs

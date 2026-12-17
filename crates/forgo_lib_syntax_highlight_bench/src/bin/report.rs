@@ -105,6 +105,42 @@ const SCORED: &[Scored] = &[
         pick: at_p_and_all,
     },
     Scored {
+        section: "edit",
+        index: 1,
+        metric: "Keystroke to repaint, p50 µs",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: sig,
+        pick: every,
+    },
+    Scored {
+        section: "edit",
+        index: 3,
+        metric: "Keystroke to repaint, p99 µs",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: sig,
+        pick: every,
+    },
+    Scored {
+        section: "open",
+        index: 0,
+        metric: "A file opened, its first 60 lines painted, ms",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: sig,
+        pick: every,
+    },
+    Scored {
+        section: "document",
+        index: 0,
+        metric: "An open document's memory",
+        better: Better::Lower,
+        forgo: FORGO,
+        format: bytes,
+        pick: every,
+    },
+    Scored {
         section: "build",
         index: 0,
         metric: "Clean release build, s",
@@ -144,6 +180,11 @@ const REASONS: &[Reason] = &[
     },
     Reason {
         metric: "First highlight in a new process, ms",
+        input: "jquery.min.js",
+        why: "its first 2 KB is one line, the licence comment: syntect compiles its regexes as it first meets them, so a comment needs few; JavaScript's grammar is read and its rules built whole on first use (its patterns are stored compiled)",
+    },
+    Reason {
+        metric: "First highlight in a new process, ms",
         input: "",
         why: "a TextMate grammar is read from its JSON and its rules built on first use (its patterns are stored compiled), with the grammars it includes; tree-sitter's parsers are compiled C tables, ready at once",
     },
@@ -175,7 +216,47 @@ const REASONS: &[Reason] = &[
     Reason {
         metric: "Peak heap, per highlight",
         input: "",
-        why: "the HTML with inline styles (`style=\"color:#…\"` on every token, and every scope's span) is larger than tree-sitter's classes, and grows by doubling; and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some (a third peaks at about half)",
+        why: "the HTML with inline styles is a span for every scope, nested as the scopes are, with its `style`; syntect writes a span for each run of one colour, so its HTML is smaller (the HTML grows by doubling); and a context's automaton is made at its 256th scan, so the measured highlight (the second) still makes some (a third peaks at about half)",
+    },
+    Reason {
+        metric: "Keystroke to repaint, p50 µs",
+        input: "jquery.min.js",
+        why: "a line of 87 KB: a line is the unit of highlighting (its end state is kept, as VS Code keeps it), so a keystroke in it highlights the whole line again; tree-sitter parses again only around the edit. Planned: the tokenizer's state kept at points along a long line, so an edit is highlighted again from the point before it until a point ends as before",
+    },
+    Reason {
+        metric: "Keystroke to repaint, p50 µs",
+        input: "bootstrap.min.css",
+        why: "a line of 233 KB: a line is the unit of highlighting (its end state is kept, as VS Code keeps it), so a keystroke in it highlights the whole line again; tree-sitter parses again only around the edit. Planned: the tokenizer's state kept at points along a long line, so an edit is highlighted again from the point before it until a point ends as before",
+    },
+    Reason {
+        metric: "Keystroke to repaint, p99 µs",
+        input: "jquery.min.js",
+        why: "a line of 87 KB: a line is the unit of highlighting (its end state is kept, as VS Code keeps it), so a keystroke in it highlights the whole line again; tree-sitter parses again only around the edit. Planned: the tokenizer's state kept at points along a long line, so an edit is highlighted again from the point before it until a point ends as before",
+    },
+    Reason {
+        metric: "Keystroke to repaint, p99 µs",
+        input: "bootstrap.min.css",
+        why: "a line of 233 KB: a line is the unit of highlighting (its end state is kept, as VS Code keeps it), so a keystroke in it highlights the whole line again; tree-sitter parses again only around the edit. Planned: the tokenizer's state kept at points along a long line, so an edit is highlighted again from the point before it until a point ends as before",
+    },
+    Reason {
+        metric: "A file opened, its first 60 lines painted, ms",
+        input: "jquery.min.js",
+        why: "the first screen holds a line of 87 KB, highlighted whole before it's painted; tree-sitter parses the file once and queries what's on screen. Planned: a long line highlighted as far as the screen shows, the rest between frames",
+    },
+    Reason {
+        metric: "A file opened, its first 60 lines painted, ms",
+        input: "bootstrap.min.css",
+        why: "the first screen holds a line of 233 KB, highlighted whole before it's painted; tree-sitter parses the file once and queries what's on screen. Planned: a long line highlighted as far as the screen shows, the rest between frames",
+    },
+    Reason {
+        metric: "An open document's memory",
+        input: "jquery.min.js",
+        why: "a line of 87 KB: the regex VM's backtracking stack grows to 12.6 MB on it and is kept for the next search, as are the line's tokens (1.6 MB); to be trimmed after a long line",
+    },
+    Reason {
+        metric: "An open document's memory",
+        input: "server.go",
+        why: "of the document's memory, 1.7 MB is the tokenizer's own (the same for any highlight): mostly its memo of where each scanner's patterns last matched, with their captures, kept per scanner; each line's state and highlighting are the rest. tree-sitter's tree is compact",
     },
     Reason {
         metric: "Threads: MB/s in total",
@@ -385,6 +466,41 @@ fn measure(args: &Args) -> Run {
             child::interleave("threads", &jobs, if quick { 1 } else { 3 }, timeout)
         });
     }
+    // The editor's measures: each highlighter with a document open.
+    let editors: Vec<&str> = names.clone();
+    if args.wants("edit") {
+        run.section("edit", 2.0, || {
+            let mut jobs = Vec::new();
+            for input in &inputs {
+                for name in &editors {
+                    jobs.push(job(&m, "edit", name, input, input, &[], quick));
+                }
+            }
+            child::interleave("edit", &jobs, if quick { 1 } else { 3 }, timeout)
+        });
+    }
+    if args.wants("open") {
+        run.section("open", 2.0, || {
+            let mut jobs = Vec::new();
+            for input in &inputs {
+                for name in &editors {
+                    jobs.push(job(&m, "open", name, input, input, &[], quick));
+                }
+            }
+            child::interleave("open", &jobs, rounds, timeout)
+        });
+    }
+    if args.wants("document") {
+        run.section("document", 2.0, || {
+            let mut jobs = Vec::new();
+            for input in &inputs {
+                for name in &editors {
+                    jobs.push(job(&mm, "document", name, input, input, &[], quick));
+                }
+            }
+            child::interleave("document", &jobs, 1, timeout)
+        });
+    }
     // Builds take minutes: in full runs, or when asked for.
     if (!quick && args.only.is_empty()) || args.only.iter().any(|s| s == "build") {
         let (times, sizes) = build(quick);
@@ -546,6 +662,7 @@ fn render(runs: &[Run], strict: bool) {
     latency(runs);
     memory(runs);
     threads(runs);
+    editing(runs);
     builds(runs);
     method(runs);
 }
@@ -667,6 +784,76 @@ fn latency(runs: &[Run]) {
         println!("| {c} | {} |", cells.join(" | "));
     }
     println!();
+}
+
+/// An editing table: title, section, value index, format, what it shows.
+type EditingTable = (
+    &'static str,
+    &'static str,
+    usize,
+    fn(f64) -> String,
+    &'static str,
+);
+
+fn editing(runs: &[Run]) {
+    if !has(runs, "edit") && !has(runs, "open") && !has(runs, "document") {
+        return not_measured("Editing");
+    }
+    println!("## Editing\n");
+    println!(
+        "Each highlighter with a document open, as an editor keeps it (see `src/editing.rs`): forgo_lib_syntax_highlight's `Document`; syntect with each line's start state and scope operations kept, lines parsed again from an edit until one ends as before; tree-sitter's tree edited and parsed again incrementally, then its highlight query run over the lines on screen (as Helix, Zed and Neovim do; tree-sitter-highlight has no incremental API, and its locals and injections are left out). Lines are written as HTML with classes. Lower is better.\n"
+    );
+    let inputs: Vec<String> = INPUTS.iter().map(|i| i.0.to_string()).collect();
+    let tables: [EditingTable; 4] = [
+        (
+            "Keystroke to repaint, p50 µs",
+            "edit",
+            1,
+            sig,
+            "a character typed at a random place, then the 60 lines around it brought up to date and painted; the rest of the document is brought up to date between keystrokes, untimed. The median of up to 2,000 keystrokes (20,000 in full runs) or 1 s of them (5 s)",
+        ),
+        (
+            "Keystroke to repaint, p99 µs",
+            "edit",
+            3,
+            sig,
+            "the same, the 99th percentile",
+        ),
+        (
+            "A file opened, its first 60 lines painted, ms",
+            "open",
+            0,
+            sig,
+            "the document made from the whole text and its first screen painted, the grammar already loaded: what opening a file waits",
+        ),
+        (
+            "An open document's memory",
+            "document",
+            0,
+            bytes,
+            "the heap a document holds with every line highlighted, counted as the memory section counts (tree-sitter's C allocations included): the text, line states and highlighting, or the tree",
+        ),
+    ];
+    for (title, section, index, format, about) in tables {
+        if !has(runs, section) {
+            continue;
+        }
+        println!("**{title}** ({about}):\n");
+        print!(
+            "{}",
+            Grid {
+                section,
+                index,
+                crates: crates(runs, section),
+                inputs: inputs.clone(),
+                titles: None,
+                better: Better::Lower,
+                format,
+            }
+            .render(runs)
+        );
+        println!();
+    }
 }
 
 /// A memory table: title, value index, format, what it shows.

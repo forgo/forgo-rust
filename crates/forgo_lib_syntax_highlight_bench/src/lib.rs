@@ -1,6 +1,7 @@
 //! Inputs, contenders and measurements for the syntax highlighting
 //! benchmarks.
 
+pub mod editing;
 pub mod measure;
 
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ pub const INPUTS: &[(&str, &str, &str)] = &[
     (
         "vec.rs",
         "rust",
-        "Rust's `Vec` (rust-lang/rust, library/alloc/src/vec/mod.rs)",
+        "Rust's `Vec` (rust-lang/rust, library/alloc/src/vec/mod.rs); its nightly syntax (`const impl`, `[const]` bounds) is past tree-sitter-rust 0.24.2, which reads the whole file as one ERROR node",
     ),
     ("jquery.js", "javascript", "jQuery 3.7.1"),
     (
@@ -178,8 +179,9 @@ fn syntect_sets() -> &'static (syntect::parsing::SyntaxSet, syntect::highlightin
     })
 }
 
-fn syntect_html(language: &str, text: &str) -> Option<String> {
-    let token = match language {
+/// The token syntect finds a language's syntax by.
+fn syntect_token(language: &str) -> Option<&'static str> {
+    Some(match language {
         "rust" => "rs",
         "javascript" => "js",
         "python" => "py",
@@ -189,7 +191,11 @@ fn syntect_html(language: &str, text: &str) -> Option<String> {
         "markdown" => "md",
         // Sublime's default packages have no TypeScript.
         _ => return None,
-    };
+    })
+}
+
+fn syntect_html(language: &str, text: &str) -> Option<String> {
+    let token = syntect_token(language)?;
     let (syntaxes, themes) = syntect_sets();
     let syntax = syntaxes.find_syntax_by_token(token)?;
     syntect::html::highlighted_html_for_string(
@@ -394,4 +400,72 @@ pub fn shiki_installed() -> bool {
             .arg("--version")
             .output()
             .is_ok_and(|o| o.status.success())
+}
+
+/// tree-sitter's C library allocates with `malloc` unless told otherwise:
+/// its trees and parse stacks would go uncounted by the measuring
+/// allocator. This sends them through Rust's global allocator (with the
+/// size in a header before each block), to be counted like the rest. Call
+/// it first, before any tree-sitter call.
+pub fn count_tree_sitter() {
+    use std::alloc::{Layout, alloc, alloc_zeroed, dealloc, realloc};
+    use std::ffi::c_void;
+    /// The header: the block's size, and malloc's alignment.
+    const HEAD: usize = 16;
+    fn layout(size: usize) -> Layout {
+        Layout::from_size_align(size + HEAD, HEAD).expect("a block's size")
+    }
+    unsafe fn finish(p: *mut u8, size: usize) -> *mut c_void {
+        if p.is_null() {
+            std::alloc::handle_alloc_error(layout(size));
+        }
+        // SAFETY: `p` has room for the header and is aligned for it.
+        unsafe {
+            p.cast::<usize>().write(size);
+            p.add(HEAD).cast()
+        }
+    }
+    unsafe extern "C" fn ts_malloc(size: usize) -> *mut c_void {
+        // SAFETY: a non-zero size (the header).
+        unsafe { finish(alloc(layout(size)), size) }
+    }
+    unsafe extern "C" fn ts_calloc(n: usize, size: usize) -> *mut c_void {
+        let size = n.checked_mul(size).expect("calloc's size");
+        // SAFETY: a non-zero size (the header).
+        unsafe { finish(alloc_zeroed(layout(size)), size) }
+    }
+    unsafe extern "C" fn ts_free(p: *mut c_void) {
+        if p.is_null() {
+            return;
+        }
+        // SAFETY: `p` came from one of these functions: its header is
+        // before it.
+        unsafe {
+            let base = p.cast::<u8>().sub(HEAD);
+            dealloc(base, layout(base.cast::<usize>().read()));
+        }
+    }
+    unsafe extern "C" fn ts_realloc(p: *mut c_void, size: usize) -> *mut c_void {
+        if p.is_null() {
+            // SAFETY: as malloc.
+            return unsafe { ts_malloc(size) };
+        }
+        // SAFETY: `p` came from one of these functions: its header is
+        // before it.
+        unsafe {
+            let base = p.cast::<u8>().sub(HEAD);
+            let old = base.cast::<usize>().read();
+            finish(realloc(base, layout(old), size + HEAD), size)
+        }
+    }
+    // SAFETY: one allocator family, never null (allocation errors abort),
+    // malloc's alignment; called before tree-sitter is used, on one thread.
+    unsafe {
+        tree_sitter::set_allocator(Some(tree_sitter::Allocator {
+            malloc: ts_malloc,
+            calloc: ts_calloc,
+            realloc: ts_realloc,
+            free: ts_free,
+        }));
+    }
 }
