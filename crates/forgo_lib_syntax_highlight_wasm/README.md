@@ -14,9 +14,10 @@ small JavaScript wrapper.
   keeps a text's highlighting up to date as it's edited, highlighting
   again only the lines an edit changes (columns in UTF-16 code units, as
   JavaScript counts), a line at a time as HTML or ranges.
-- **An editor surface of its own** (`editor.js`, read-only for now): a
-  document's lines on screen only, however long the text, a caret and a
-  selection by keyboard and mouse, and copy, in plain JavaScript.
+- **An editor of its own** (`editor.js`), in plain JavaScript: a
+  document's lines on screen only, however long the text, highlighted
+  again as it's edited; a caret and a selection by keyboard and mouse;
+  typing, IME, cut, copy, paste, undo and redo.
 - **Grammars on demand.** The WebAssembly holds the engine, the seven
   themes, and the fast lexers (JSON, JSON with comments, JSON Lines,
   Rust): about 1 MB, 300 KB gzipped. Any other of VS Code's languages is
@@ -68,9 +69,9 @@ const changed = doc.changed();                        // { start, end }: the lin
 doc.free();
 ```
 
-An editor (read-only for now) over a document, in `editor.js`: only the
-lines on screen are in the page, a caret and a selection moved by keyboard
-and mouse, and copy. Its parent sets its size.
+An editor over a document, in `editor.js`: only the lines on screen are
+in the page, a caret and a selection moved by keyboard and mouse, typing
+(and IME), cut, copy, paste, undo and redo. Its parent sets its size.
 
 ```js
 import { Editor } from "./pkg/editor.js";
@@ -78,6 +79,7 @@ import { Editor } from "./pkg/editor.js";
 const editor = new Editor(document.querySelector("#code"), { text, language: "rust", theme: "one-dark-pro" });
 editor.setSelection({ line: 10, column: 0 }, { line: 12, column: 4 });
 editor.element.addEventListener("selectionchange", (e) => console.log(e.detail.head));
+editor.element.addEventListener("change", () => save(editor.text));
 ```
 
 `index.d.ts` and `editor.d.ts` have the types. In Node, load the bytes with `loadSync`, and

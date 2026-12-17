@@ -1,8 +1,8 @@
-// An editor surface over forgo_lib_syntax_highlight's Document (read-only
-// for now): only the lines on screen are in the page, highlighted as VS
-// Code highlights them; a caret and a selection, moved by keyboard and
-// mouse; copy. A hidden textarea that follows the caret takes the focus
-// and the keys (and will take typing, IME and paste).
+// An editor surface over forgo_lib_syntax_highlight's Document: only the
+// lines on screen are in the page, highlighted as VS Code highlights them
+// as the text is edited; a caret and a selection, moved by keyboard and
+// mouse; typing, IME, cut, copy, paste, undo and redo. A hidden textarea
+// that follows the caret takes the focus, the keys and the input.
 //
 // Positions are { line, column }, from 0, columns in UTF-16 code units (as
 // JavaScript strings count).
@@ -39,6 +39,9 @@ const BASE_CSS = `
 @keyframes hl-editor-blink { 50% { opacity: 0; } }
 .hl-editor-input { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; margin: 0;
   opacity: 0; resize: none; overflow: hidden; white-space: pre; z-index: -1; }
+.hl-editor-input.hl-composing { opacity: 1; z-index: 3; width: auto; min-width: 2em;
+  height: var(--hl-line-height); font: inherit; line-height: inherit; color: inherit;
+  background-color: inherit; outline: 1px solid color-mix(in srgb, currentColor 40%, transparent); }
 `;
 
 const inserted = new Set();
@@ -66,6 +69,16 @@ function element(tag, className, parent) {
 
 /** Characters in a word, for double-clicks and word moves. */
 const WORD = /[\p{L}\p{N}_$]/u;
+
+/** Typing within this many milliseconds is one step to undo. */
+const GROUP = 1000;
+
+/** Where `text` inserted at `p` ends. */
+function advance(p, text) {
+  const lines = text.split("\n");
+  if (lines.length === 1) return { line: p.line, column: p.column + text.length };
+  return { line: p.line + lines.length - 1, column: lines[lines.length - 1].length };
+}
 
 /**
  * An editor over a text: `new Editor(parent, { text, language, theme })`.
@@ -101,10 +114,21 @@ export class Editor {
   #frame = 0;
   #resize;
   #drag = null;
+  #readOnly;
+  #indent;
+  /** Edits done and undone: { from, removed, inserted, before, after, kind, time }. */
+  #done = [];
+  #undone = [];
+  #composing = false;
 
-  constructor(parent, { text = "", language = "plaintext", theme = "github-dark-default" } = {}) {
-    this.#doc = new Document(text, language);
+  constructor(
+    parent,
+    { text = "", language = "plaintext", theme = "github-dark-default", readOnly = false, indent = "    " } = {},
+  ) {
+    this.#doc = new Document(text.replace(/\r\n?/g, "\n"), language);
     this.#theme = theme;
+    this.#readOnly = readOnly;
+    this.#indent = indent;
     insertCss("base", BASE_CSS);
     const themeClass = `hl-theme-${theme}`;
     insertCss(themeClass, stylesheet(theme, { selector: `.${themeClass}` }));
@@ -125,7 +149,7 @@ export class Editor {
     this.#lines = element("div", "hl-editor-lines", this.#content);
     this.#caret = element("div", "hl-editor-caret", this.#content);
     const input = element("textarea", "hl-editor-input", this.#content);
-    input.readOnly = true;
+    input.readOnly = readOnly;
     input.spellcheck = false;
     input.setAttribute("autocomplete", "off");
     input.setAttribute("autocapitalize", "off");
@@ -144,6 +168,12 @@ export class Editor {
     // Focused, the textarea's text (the selection) is selected, for copy.
     input.addEventListener("focus", () => input.select());
     input.addEventListener("keydown", (e) => this.#key(e));
+    input.addEventListener("beforeinput", (e) => this.#beforeInput(e));
+    input.addEventListener("copy", (e) => this.#clipboard(e, false));
+    input.addEventListener("cut", (e) => this.#clipboard(e, true));
+    input.addEventListener("paste", (e) => this.#paste(e));
+    input.addEventListener("compositionstart", () => this.#compose(true));
+    input.addEventListener("compositionend", (e) => this.#compose(false, e.data));
     this.#content.addEventListener("mousedown", (e) => this.#mouseDown(e));
     root.addEventListener("mousedown", (e) => {
       if (e.target !== input) e.preventDefault();
@@ -190,13 +220,51 @@ export class Editor {
   /** The selected text. */
   get selectedText() {
     const [from, to] = this.#ordered();
-    if (from.line === to.line) {
-      return this.#doc.line(from.line).slice(from.column, to.column);
-    }
-    const parts = [this.#doc.line(from.line).slice(from.column)];
-    for (let i = from.line + 1; i < to.line; i++) parts.push(this.#doc.line(i));
-    parts.push(this.#doc.line(to.line).slice(0, to.column));
-    return parts.join("\n");
+    return this.#between(from, to);
+  }
+
+  /** Whether it can't be edited. */
+  get readOnly() {
+    return this.#readOnly;
+  }
+
+  set readOnly(value) {
+    this.#readOnly = Boolean(value);
+    this.#input.readOnly = this.#readOnly;
+  }
+
+  /** Replaces the selection with `text` (as pasting it does). */
+  replaceSelection(text) {
+    this.#insert(text, "paste");
+  }
+
+  /** Replaces the whole text (a step to undo). */
+  setText(text) {
+    this.#apply({ line: 0, column: 0 }, this.#end(), text, "set");
+  }
+
+  /** Undoes the last edit; whether there was one. */
+  undo() {
+    const step = this.#done.pop();
+    if (!step) return false;
+    const end = advance(step.from, step.inserted);
+    this.#change(step.from, end, step.removed);
+    this.#undone.push(step);
+    this.#select(step.before.anchor, step.before.head);
+    this.#reveal();
+    return true;
+  }
+
+  /** Does again the last edit undone; whether there was one. */
+  redo() {
+    const step = this.#undone.pop();
+    if (!step) return false;
+    const end = advance(step.from, step.removed);
+    this.#change(step.from, end, step.inserted);
+    this.#done.push(step);
+    this.#select(step.after.anchor, step.after.head);
+    this.#reveal();
+    return true;
   }
 
   /** Selects from `anchor` to `head` (a caret, if only `anchor`), and scrolls the caret into view. */
@@ -243,7 +311,10 @@ export class Editor {
     const last = Math.min(n, Math.ceil((top + height) / lh) + OVERSCAN);
     this.#sizer.style.height = `${n * lh}px`;
     this.#gutter.style.width = `${String(n).length + 3}ch`;
-    // Lines whose highlighting changed since they were written.
+    // The lines on screen highlighted as their text now is (an edit may
+    // change lines after it), and those whose highlighting changed since
+    // their HTML was written forgotten.
+    if (last > first) this.#doc.lineHtml(last - 1, { format: "classes", theme: this.#theme });
     this.#takeChanged(true);
     const elements = new Map();
     const lines = [];
@@ -453,9 +524,10 @@ export class Editor {
     const lh = this.#lineHeight;
     const s = this.#scroller;
     const top = this.#head.line * lh;
+    const before = s.scrollTop;
     if (top < s.scrollTop) s.scrollTop = top;
     else if (top + lh > s.scrollTop + s.clientHeight) s.scrollTop = top + lh - s.clientHeight;
-    this.#render();
+    if (s.scrollTop !== before || !this.#elements.has(this.#head.line)) this.#render();
     const x = this.#x(this.#head.line, this.#head.column);
     if (x !== null) {
       const gutter = this.#gutter.offsetWidth;
@@ -465,11 +537,253 @@ export class Editor {
     }
   }
 
+  // Edits -----------------------------------------------------------------
+
+  /** The text from `from` to `to` (in order). */
+  #between(from, to) {
+    if (from.line === to.line) return this.#doc.line(from.line).slice(from.column, to.column);
+    const parts = [this.#doc.line(from.line).slice(from.column)];
+    for (let i = from.line + 1; i < to.line; i++) parts.push(this.#doc.line(i));
+    parts.push(this.#doc.line(to.line).slice(0, to.column));
+    return parts.join("\n");
+  }
+
+  /** The document edited, and shown again: no history. */
+  #change(from, to, text) {
+    this.#doc.edit(from, to, text);
+    // Lines after the edit move; the edited ones are made again. (Lines
+    // whose highlighting the edit changes are found when rendering.)
+    const delta = (text.match(/\n/g)?.length ?? 0) - (to.line - from.line);
+    const shift = (map) => {
+      const moved = new Map();
+      for (const [i, v] of map) {
+        if (i < from.line) moved.set(i, v);
+        else if (i > to.line) moved.set(i + delta, v);
+      }
+      return moved;
+    };
+    this.#html = shift(this.#html);
+    this.#elements = shift(this.#elements);
+    this.#render();
+    this.#highlightIdle();
+    this.#root.dispatchEvent(new CustomEvent("change", { detail: { from, to, text } }));
+  }
+
+  /** Replaces `from`..`to` with `text`, as a step to undo, and puts the caret after it. */
+  #apply(from, to, text, kind) {
+    if (this.#readOnly) return;
+    text = text.replace(/\r\n?/g, "\n");
+    const removed = this.#between(from, to);
+    if (removed === "" && text === "") return;
+    const before = this.selection;
+    this.#change(from, to, text);
+    const end = advance(from, text);
+    const after = { anchor: end, head: end };
+    this.#undone = [];
+    const last = this.#done[this.#done.length - 1];
+    const now = Date.now();
+    if (
+      kind === "type" &&
+      last?.kind === "type" &&
+      removed === "" &&
+      !text.includes("\n") &&
+      now - last.time < GROUP &&
+      compare(advance(last.from, last.inserted), from) === 0
+    ) {
+      // Typing on: one step.
+      last.inserted += text;
+      last.after = after;
+      last.time = now;
+    } else {
+      this.#done.push({ from, removed, inserted: text, before, after, kind, time: now });
+    }
+    this.#select(end, end);
+    this.#reveal();
+  }
+
+  /** Replaces the selection with `text`. */
+  #insert(text, kind) {
+    const [from, to] = this.#ordered();
+    this.#apply(from, to, text, kind);
+  }
+
+  /** Deletes the selection, or from the caret to `to` (a place before or after it). */
+  #delete(to) {
+    const [from, end] = this.#ordered();
+    if (compare(from, end) !== 0) {
+      this.#apply(from, end, "", "delete");
+      return;
+    }
+    const target = this.#clamp(to);
+    const [a, b] = compare(target, this.#head) < 0 ? [target, this.#head] : [this.#head, target];
+    this.#apply(a, b, "", "delete");
+  }
+
+  /** The place one character before `p` (a line's end before its start). */
+  #before(p) {
+    if (p.column > 0) {
+      const text = this.#doc.line(p.line);
+      const step = p.column > 1 && /[\uDC00-\uDFFF]/.test(text[p.column - 1]) ? 2 : 1;
+      return { line: p.line, column: p.column - step };
+    }
+    return p.line > 0 ? { line: p.line - 1, column: this.#doc.line(p.line - 1).length } : p;
+  }
+
+  /** The place one character after `p` (the next line's start after its end). */
+  #after(p) {
+    const text = this.#doc.line(p.line);
+    if (p.column < text.length) {
+      const step = /[\uD800-\uDBFF]/.test(text[p.column]) ? 2 : 1;
+      return { line: p.line, column: p.column + step };
+    }
+    return p.line + 1 < this.#doc.lineCount ? { line: p.line + 1, column: 0 } : p;
+  }
+
+  /** A line break, the line's indentation kept. */
+  #newline() {
+    const [from] = this.#ordered();
+    const text = this.#doc.line(from.line);
+    const indent = text.slice(0, Math.min(from.column, text.length - text.trimStart().length));
+    this.#insert(`\n${indent}`, "newline");
+  }
+
+  /** Tab: the selected lines indented, or indentation to the next stop. */
+  #tab(outdent) {
+    const [from, to] = this.#ordered();
+    if (!outdent && from.line === to.line) {
+      const unit = this.#indent;
+      const text = unit.startsWith("\t") ? "\t" : " ".repeat(unit.length - (from.column % unit.length));
+      this.#insert(text, "type");
+      return;
+    }
+    // Every line the selection touches (not a last one it only starts).
+    const last = to.column === 0 && to.line > from.line ? to.line - 1 : to.line;
+    const lines = [];
+    for (let i = from.line; i <= last; i++) {
+      const text = this.#doc.line(i);
+      if (outdent) {
+        const lead = text.length - text.trimStart().length;
+        const take = text.startsWith("\t") ? 1 : Math.min(lead, this.#indent.length);
+        lines.push(text.slice(take));
+      } else {
+        lines.push(text.length > 0 ? this.#indent + text : text);
+      }
+    }
+    const start = { line: from.line, column: 0 };
+    const end = { line: last, column: this.#doc.line(last).length };
+    const anchor = this.#anchor;
+    const head = this.#head;
+    const shift = (p) => {
+      if (p.line < from.line || p.line > last) return p;
+      const before = this.#doc.line(p.line).length;
+      const after = lines[p.line - from.line].length;
+      return { line: p.line, column: Math.max(0, p.column + after - before) };
+    };
+    const [a, h] = [shift(anchor), shift(head)];
+    this.#apply(start, end, lines.join("\n"), "indent");
+    this.#select(this.#clamp(a), this.#clamp(h));
+  }
+
+  #beforeInput(e) {
+    if (this.#composing || e.inputType === "insertCompositionText") return;
+    e.preventDefault();
+    if (this.#readOnly) return;
+    switch (e.inputType) {
+      case "insertText":
+      case "insertReplacementText":
+        if (e.data) this.#insert(e.data, "type");
+        break;
+      case "insertLineBreak":
+      case "insertParagraph":
+        this.#newline();
+        break;
+      case "deleteContentBackward":
+        this.#delete(this.#before(this.#head));
+        break;
+      case "deleteContentForward":
+        this.#delete(this.#after(this.#head));
+        break;
+      case "deleteWordBackward":
+        this.#delete(this.#wordLeft(this.#head));
+        break;
+      case "deleteWordForward":
+        this.#delete(this.#wordRight(this.#head));
+        break;
+      case "deleteSoftLineBackward":
+      case "deleteHardLineBackward":
+        this.#delete({ line: this.#head.line, column: 0 });
+        break;
+      case "insertFromPaste":
+      case "insertFromDrop":
+      case "insertFromYank": {
+        // Where the paste event didn't come first (a phone's paste, a drop).
+        const text = e.data ?? e.dataTransfer?.getData("text/plain");
+        if (text) this.#insert(text, "paste");
+        break;
+      }
+      case "historyUndo":
+        this.undo();
+        break;
+      case "historyRedo":
+        this.redo();
+        break;
+      default:
+        // Cut comes through its own event.
+        break;
+    }
+  }
+
+  /** Copy and cut: the selection, or the caret's line when nothing is selected. */
+  #clipboard(e, cut) {
+    if (!e.clipboardData) return;
+    e.preventDefault();
+    const [from, to] = this.#ordered();
+    let text;
+    let range;
+    if (compare(from, to) !== 0) {
+      text = this.selectedText;
+      range = [from, to];
+    } else {
+      const line = from.line;
+      text = `${this.#doc.line(line)}\n`;
+      const next = line + 1 < this.#doc.lineCount ? { line: line + 1, column: 0 } : this.#end();
+      range = [{ line, column: 0 }, next];
+    }
+    e.clipboardData.setData("text/plain", text);
+    if (cut && !this.#readOnly) this.#apply(range[0], range[1], "", "cut");
+  }
+
+  #paste(e) {
+    e.preventDefault();
+    const text = e.clipboardData?.getData("text/plain");
+    if (text) this.#insert(text, "paste");
+  }
+
+  /** An IME composing: the textarea shows what's composed, at the caret, until it's done. */
+  #compose(start, data) {
+    const input = this.#input;
+    if (start) {
+      this.#composing = true;
+      input.value = "";
+      input.classList.add("hl-composing");
+      return;
+    }
+    this.#composing = false;
+    input.classList.remove("hl-composing");
+    input.value = "";
+    if (data) this.#insert(data, "type");
+  }
+
   // Keys and the mouse ----------------------------------------------------
 
   #key(e) {
+    if (this.#composing || e.isComposing || e.keyCode === 229) return;
     const mod = isMac ? e.metaKey : e.ctrlKey;
     const word = isMac ? e.altKey : e.ctrlKey;
+    if (this.#editKey(e, mod, word)) {
+      e.preventDefault();
+      return;
+    }
     let head = null;
     const h = this.#head;
     const n = this.#doc.lineCount;
@@ -544,6 +858,42 @@ export class Editor {
     const anchor = e.shiftKey ? this.#anchor : head;
     this.#select(anchor, head, keepGoal);
     this.#reveal();
+  }
+
+  /** Keys that edit; whether `e` was one. */
+  #editKey(e, mod, word) {
+    const key = e.key;
+    if (mod && (key === "z" || key === "Z")) {
+      if (e.shiftKey) this.redo();
+      else this.undo();
+      return true;
+    }
+    if (mod && !isMac && (key === "y" || key === "Y")) {
+      this.redo();
+      return true;
+    }
+    if (this.#readOnly) return false;
+    switch (key) {
+      case "Enter":
+        if (mod || e.altKey) return false;
+        this.#newline();
+        return true;
+      case "Tab":
+        if (mod || e.altKey) return false;
+        this.#tab(e.shiftKey);
+        return true;
+      case "Backspace":
+        if (mod && isMac) this.#delete({ line: this.#head.line, column: 0 });
+        else if (word) this.#delete(this.#wordLeft(this.#head));
+        else this.#delete(this.#before(this.#head));
+        return true;
+      case "Delete":
+        if (word) this.#delete(this.#wordRight(this.#head));
+        else this.#delete(this.#after(this.#head));
+        return true;
+      default:
+        return false;
+    }
   }
 
   #end() {
