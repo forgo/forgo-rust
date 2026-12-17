@@ -88,3 +88,71 @@ impl HighlightRanges {
         self.0.css.clone()
     }
 }
+
+/// A text being edited, highlighted as it changes: see
+/// [`crate::Document`]. Columns are in UTF-16 code units.
+#[wasm_bindgen]
+pub struct Document(crate::Document);
+
+#[wasm_bindgen]
+impl Document {
+    /// A document of `code` in `language`.
+    #[wasm_bindgen(constructor)]
+    pub fn new(code: &str, language: &str) -> Result<Document, JsError> {
+        js(crate::Document::new(code, language)).map(Document)
+    }
+
+    /// How many lines it has.
+    #[wasm_bindgen(getter, js_name = lineCount)]
+    pub fn line_count(&self) -> usize {
+        self.0.line_count()
+    }
+
+    /// Line `i`, without its line break.
+    pub fn line(&self, i: usize) -> Result<String, JsError> {
+        js(self.0.line(i))
+    }
+
+    /// The whole text.
+    pub fn text(&self) -> String {
+        self.0.text()
+    }
+
+    /// Replaces the text between two places (line, UTF-16 column) with
+    /// `text`.
+    pub fn edit(
+        &mut self,
+        from_line: usize,
+        from_column: usize,
+        to_line: usize,
+        to_column: usize,
+        text: &str,
+    ) -> Result<(), JsError> {
+        js(self
+            .0
+            .edit(from_line, from_column, to_line, to_column, text))
+    }
+
+    /// Highlights up to `lines` more lines; whether all are highlighted.
+    pub fn highlight(&mut self, lines: usize) -> bool {
+        self.0.highlight(lines)
+    }
+
+    /// The lines whose highlighting changed, `[start, end]`, or empty.
+    #[wasm_bindgen(js_name = takeChanged)]
+    pub fn take_changed(&mut self) -> Vec<u32> {
+        self.0.take_changed()
+    }
+
+    /// Line `i` as HTML: see [`crate::Document::line_html`].
+    #[wasm_bindgen(js_name = lineHtml)]
+    pub fn line_html(&mut self, i: usize, format: &str, theme: &str) -> Result<String, JsError> {
+        js(self.0.line_html(i, format, theme))
+    }
+
+    /// Line `i` as ranges for the CSS Custom Highlight API.
+    #[wasm_bindgen(js_name = lineRanges)]
+    pub fn line_ranges(&mut self, i: usize, theme: &str) -> Result<HighlightRanges, JsError> {
+        js(self.0.line_ranges(i, theme)).map(HighlightRanges)
+    }
+}

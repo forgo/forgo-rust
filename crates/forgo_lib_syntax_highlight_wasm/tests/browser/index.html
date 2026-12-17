@@ -6,6 +6,7 @@
 <pre><code id="html" class="language-rust">fn main() { let x = 1; }</code></pre>
 <pre><code id="ranges" class="language-json">{"a": [1, true, null]}</code></pre>
 <pre><code id="python" class="language-python">def f(): return None</code></pre>
+<div id="document"></div>
 <pre id="result">running</pre>
 <script type="module">
   import * as hl from "../../pkg/index.js";
@@ -33,6 +34,27 @@
     const py = document.getElementById("python");
     hl.highlightElement(py, { format: "classes" });
     check("python highlights", py.querySelector('[class="hl-storage.type.function.python"]') !== null);
+
+    // A document edited in the page, its lines painted as an editor does.
+    const doc = new hl.Document("fn a() {}\nlet s = 1;", "rust");
+    const lines = document.getElementById("document");
+    const paint = () => {
+      lines.replaceChildren();
+      for (let i = 0; i < doc.lineCount; i++) {
+        const line = lines.appendChild(document.createElement("div"));
+        line.innerHTML = doc.lineHtml(i);
+      }
+    };
+    paint();
+    check("a document paints its lines", lines.children.length === 2);
+    doc.changed();
+    doc.edit({ line: 0, column: 0 }, { line: 0, column: 0 }, "/* ");
+    doc.highlight();
+    check("an edit says what changed", JSON.stringify(doc.changed()) === '{"start":0,"end":2}');
+    paint();
+    check("an open comment reaches the next line", lines.children[1].querySelector('[class^="hl-comment.block"]') !== null);
+    check("the text is the edited text", doc.text === "/* fn a() {}\nlet s = 1;");
+    doc.free();
   } catch (e) {
     failures.push(`threw: ${e}`);
   }

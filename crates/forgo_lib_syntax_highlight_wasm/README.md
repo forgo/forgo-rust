@@ -10,6 +10,10 @@ small JavaScript wrapper.
 - **No new elements at all,** with the CSS Custom Highlight API: the
   text stays as it is and ranges are painted over it (Chrome, Edge,
   Safari 17.2+, Firefox 140+; elsewhere it falls back to HTML).
+- **Documents being edited,** for an editor in the page: `Document`
+  keeps a text's highlighting up to date as it's edited, highlighting
+  again only the lines an edit changes (columns in UTF-16 code units, as
+  JavaScript counts), a line at a time as HTML or ranges.
 - **Grammars on demand.** The WebAssembly holds the engine, the seven
   themes, and the fast lexers (JSON, JSON with comments, JSON Lines,
   Rust): about 1 MB, 300 KB gzipped. Any other of VS Code's languages is
@@ -48,6 +52,17 @@ const light = hl.stylesheet("github-light-default");
 const dark = hl.stylesheet("github-dark-default");
 style.textContent = `${light}@media (prefers-color-scheme: dark) {${dark}}`;
 html = hl.highlight(code, "rust", { format: "classes" });
+```
+
+A document being edited, painted a line at a time:
+
+```js
+const doc = new hl.Document(text, "rust");
+lineElement(0).innerHTML = doc.lineHtml(0);           // scope classes (with a stylesheet)
+doc.edit({ line: 0, column: 3 }, { line: 0, column: 3 }, "x");
+doc.highlight(200);                                   // between frames: 200 lines at most
+const changed = doc.changed();                        // { start, end }: the lines to paint again
+doc.free();
 ```
 
 `index.d.ts` has the types. In Node, load the bytes with `loadSync`, and

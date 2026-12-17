@@ -18,5 +18,12 @@ The first release (not yet published).
   `highlightAll` (HTML, or ranges where the browser has the API).
 - `scripts/build.sh` makes `pkg/`: the WebAssembly and wasm-bindgen's
   glue, the wrapper, and the minified grammars with a languages manifest.
+- `Document`: a text being edited, kept highlighted as it changes (the
+  library's `Document`), with columns in UTF-16 code units: `edit`,
+  `highlight` (a number of lines, for slices of time between frames),
+  `takeChanged` (`changed()` in the wrapper), `lineHtml` (classes, short
+  classes or inline styles) and `lineRanges` (for the CSS Custom Highlight
+  API), `line`, `lineCount`, `text`. A language added at runtime is made
+  once for the grammars added so far and kept, as documents hold it.
 - Features: `fast-languages` (default: JSON and Rust compiled in),
   `languages` (every grammar compiled in).
