@@ -25,5 +25,17 @@ The first release (not yet published).
   classes or inline styles) and `lineRanges` (for the CSS Custom Highlight
   API), `line`, `lineCount`, `text`. A language added at runtime is made
   once for the grammars added so far and kept, as documents hold it.
+- `Document`'s `lineHtml` and `lineRanges` leave the line break out: an
+  editor puts each line in its own element.
+- `editor.js`: `Editor`, an editor surface over a `Document` (read-only for
+  now), in plain JavaScript. Only the lines on screen (and a few around)
+  are in the page, as one element each, with a gutter of line numbers; the
+  rest of the text is highlighted in slices of idle time. A caret and a
+  selection: arrows (by word with Alt, or Ctrl elsewhere), Home (the
+  first non-blank, then the start), End, Page Up and Down, the text's
+  start and end, select all, Shift to extend; a click, a drag, a double
+  click (a word), a triple click (a line). A hidden textarea follows the
+  caret, holding the selected text selected, so copying is the browser's
+  own. `colors(theme)` is exported by the wrapper.
 - Features: `fast-languages` (default: JSON and Rust compiled in),
   `languages` (every grammar compiled in).

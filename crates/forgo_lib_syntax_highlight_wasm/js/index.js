@@ -55,6 +55,11 @@ export function themes() {
   return wasm.themes();
 }
 
+/** A theme's default text and background colours: `[color, background]` (`#rrggbb`). */
+export function colors(theme = DEFAULTS.theme) {
+  return wasm.colors(theme);
+}
+
 /** Adds a TextMate grammar (JSON text or object): its scope name. */
 export function addGrammar(grammar, names = []) {
   const json = typeof grammar === "string" ? grammar : JSON.stringify(grammar);
@@ -200,7 +205,7 @@ export class Document {
   }
 
   /**
-   * Line `i` as HTML, with its line break: scope classes by default (with
+   * Line `i` as HTML, without its line break: scope classes by default (with
    * `stylesheet`), or `format: "inline"` styles from `theme`, or "short".
    */
   lineHtml(i, { format = "classes", theme = DEFAULTS.theme } = {}) {
