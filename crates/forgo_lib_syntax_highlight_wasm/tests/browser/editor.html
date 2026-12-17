@@ -190,6 +190,15 @@
     check("and off", rs.document.line(1) === "    x");
     rpress("z", { metaKey: true, ctrlKey: true });
     check("undo a toggle", rs.document.line(1) === "    // x");
+    // Brackets: coloured by depth (not in strings), the pair at the caret boxed.
+    rs.setText("fn g(a: [u8; 2]) { \"(\" }");
+    rs.setSelection({ line: 0, column: 5 });
+    const brackets = [...rs.element.querySelectorAll('.hl-editor-line [class^="hl-editor.bracket."]')];
+    check("brackets marked, not in strings", brackets.map((b) => b.textContent).join("") === "([])" + "{}");
+    check("by depth", brackets[1].className === "hl-editor.bracket.1" && brackets[0].className === "hl-editor.bracket.0");
+    check("coloured by the theme", getComputedStyle(brackets[0]).color !== getComputedStyle(brackets[1]).color);
+    check("the pair at the caret boxed", rs.element.querySelectorAll(".hl-bracket-match").length === 2);
+    check("the caret's line", rs.element.querySelectorAll(".hl-current-line").length === 1);
     rs.destroy();
 
     ed.readOnly = true;

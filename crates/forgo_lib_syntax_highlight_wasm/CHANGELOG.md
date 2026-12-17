@@ -65,5 +65,12 @@ The first release (not yet published).
   configuration, and `loadLanguage` fetches it with the grammar (the
   package's `grammars/configurations/`, 55 files, 44 KB in all), so every
   language edits by its rules.
+- The editor in its theme's colours, as VS Code draws it: the caret,
+  selection, current line, line numbers, brackets coloured by depth (the
+  theme's bracket colours in turn, VS Code's where it sets none, an
+  unexpected closing in its own colour) and the bracket at the caret and
+  its pair boxed. `editorColors(theme)`; `Document.lineHtml` with
+  `brackets: true` marks brackets as `hl-editor.bracket.N`;
+  `Document.matchingBracket(place)`.
 - Features: `fast-languages` (default: JSON and Rust compiled in),
   `languages` (every grammar compiled in).

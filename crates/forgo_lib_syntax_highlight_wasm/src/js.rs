@@ -38,6 +38,12 @@ pub fn colors(theme: &str) -> Result<Vec<String>, JsError> {
     js(crate::colors(theme))
 }
 
+/// An editor's colours with a theme: see [`crate::editor_colors`].
+#[wasm_bindgen(js_name = editorColors)]
+pub fn editor_colors(theme: &str) -> Result<Vec<String>, JsError> {
+    js(crate::editor_colors(theme))
+}
+
 /// The built-in themes' names.
 #[wasm_bindgen]
 pub fn themes() -> Vec<String> {
@@ -227,6 +233,26 @@ impl Document {
             .0
             .toggle_line_comment([anchor_line, anchor_column], [head_line, head_column]))
         .map(|k| k.map(Keystroke))
+    }
+
+    /// Line `i` as HTML with its brackets marked: see
+    /// [`crate::Document::line_html_with`].
+    #[wasm_bindgen(js_name = lineHtmlWith)]
+    pub fn line_html_with(
+        &mut self,
+        i: usize,
+        format: &str,
+        theme: &str,
+        brackets: bool,
+    ) -> Result<String, JsError> {
+        js(self.0.line_html_with(i, format, theme, brackets))
+    }
+
+    /// The bracket at a place and its pair: see
+    /// [`crate::Document::matching_bracket`].
+    #[wasm_bindgen(js_name = matchingBracket)]
+    pub fn matching_bracket(&mut self, line: usize, column: usize) -> Result<Vec<usize>, JsError> {
+        js(self.0.matching_bracket(line, column))
     }
 
     /// Line `i` as ranges for the CSS Custom Highlight API.

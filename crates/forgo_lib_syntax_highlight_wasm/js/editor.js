@@ -7,7 +7,7 @@
 // Positions are { line, column }, from 0, columns in UTF-16 code units (as
 // JavaScript strings count).
 
-import { Document, stylesheet, colors } from "./index.js";
+import { Document, stylesheet, colors, editorColors } from "./index.js";
 
 /** Lines rendered beyond the screen, above and below. */
 const OVERSCAN = 8;
@@ -24,16 +24,19 @@ const BASE_CSS = `
   user-select: none; cursor: default; }
 .hl-editor-gutter > div { position: absolute; left: 0; right: 0; }
 .hl-editor-number { height: var(--hl-line-height); padding: 0 12px 0 8px; text-align: right;
-  opacity: 0.45; white-space: pre; }
-.hl-editor-number.hl-current { opacity: 0.9; }
+  white-space: pre; color: var(--hl-line-number, color-mix(in srgb, currentColor 45%, transparent)); }
+.hl-editor-number.hl-current { color: var(--hl-line-number-active, currentColor); }
 .hl-editor-content { position: relative; flex: auto; }
 .hl-editor-lines { position: absolute; left: 0; top: 0; min-width: 100%; }
 .hl-editor-line { height: var(--hl-line-height); padding: 0 16px 0 4px; white-space: pre; }
 .hl-editor-selection, .hl-editor-caret { pointer-events: none; }
 .hl-editor-selection { position: absolute; inset: 0; }
 .hl-editor-selection > div { position: absolute;
-  background-color: color-mix(in srgb, currentColor 22%, transparent); }
-.hl-editor-caret { position: absolute; width: 2px; background-color: currentColor; z-index: 1;
+  background-color: var(--hl-selection, color-mix(in srgb, currentColor 22%, transparent)); }
+.hl-editor-selection > .hl-current-line { left: 0; right: 0; background-color: var(--hl-current-line, transparent); }
+.hl-editor-selection > .hl-bracket-match { box-sizing: border-box; background-color: var(--hl-match-background, transparent);
+  border: 1px solid var(--hl-match-border, color-mix(in srgb, currentColor 50%, transparent)); }
+.hl-editor-caret { position: absolute; width: 2px; background-color: var(--hl-caret, currentColor); z-index: 1;
   animation: hl-editor-blink 1.1s steps(1) infinite; }
 .hl-editor:not(:focus-within) .hl-editor-caret { visibility: hidden; }
 @keyframes hl-editor-blink { 50% { opacity: 0; } }
@@ -66,6 +69,32 @@ function element(tag, className, parent) {
   if (className) e.className = className;
   if (parent) parent.appendChild(e);
   return e;
+}
+
+/** The editor's colours with a theme: CSS variables, and a colour for each bracket level (VS Code's 30). */
+function editorCss(themeClass, c) {
+  const vars = {
+    "--hl-caret": c["editorCursor.foreground"],
+    "--hl-selection": c["editor.selectionBackground"],
+    "--hl-current-line": c["editor.lineHighlightBackground"],
+    "--hl-line-number": c["editorLineNumber.foreground"],
+    "--hl-line-number-active": c["editorLineNumber.activeForeground"],
+    "--hl-match-background": c["editorBracketMatch.background"],
+    "--hl-match-border": c["editorBracketMatch.border"],
+  };
+  let css = `.${themeClass}.hl-editor{${Object.entries(vars)
+    .filter(([, v]) => v)
+    .map(([k, v]) => `${k}:${v}`)
+    .join(";")}}\n`;
+  const brackets = Object.keys(c).filter((k) => k.startsWith("bracket.")).map((k) => c[k]);
+  if (brackets.length > 0) {
+    for (let level = 0; level < 30; level++) {
+      css += `.${themeClass} [class="hl-editor.bracket.${level}"]{color:${brackets[level % brackets.length]}}\n`;
+    }
+  }
+  const unexpected = c["editorBracketHighlight.unexpectedBracket.foreground"];
+  if (unexpected) css += `.${themeClass} [class="hl-editor.bracket.unexpected"]{color:${unexpected}}\n`;
+  return css;
 }
 
 /** Characters in a word, for double-clicks and word moves. */
@@ -202,7 +231,7 @@ export class Editor {
     const root = this.#root;
     if (this.#theme) root.classList.remove(`hl-theme-${this.#theme}`);
     const themeClass = `hl-theme-${name}`;
-    insertCss(themeClass, stylesheet(name, { selector: `.${themeClass}` }));
+    insertCss(themeClass, stylesheet(name, { selector: `.${themeClass}` }) + editorCss(themeClass, editorColors(name)));
     const [color, background] = colors(name);
     root.classList.add(themeClass);
     root.style.color = color;
@@ -386,7 +415,7 @@ export class Editor {
   #lineHtml(i) {
     let html = this.#html.get(i);
     if (html === undefined) {
-      html = this.#doc.lineHtml(i, { format: "classes", theme: this.#theme });
+      html = this.#doc.lineHtml(i, { format: "classes", theme: this.#theme, brackets: true });
       this.#html.set(i, html);
     }
     return html;
@@ -518,6 +547,28 @@ export class Editor {
     const lh = this.#lineHeight;
     const [from, to] = this.#ordered();
     const rects = [];
+    if (compare(from, to) === 0 && this.#elements.has(from.line)) {
+      // The caret's line, behind the text.
+      const line = document.createElement("div");
+      line.className = "hl-current-line";
+      line.style.top = `${from.line * lh}px`;
+      line.style.height = `${lh}px`;
+      rects.push(line);
+    }
+    // The bracket at the caret and its pair, boxed.
+    // (During an edit the caret may not have moved yet: its place clamped.)
+    for (const b of this.#doc.matchingBracket(this.#clamp(this.#head)) ?? []) {
+      const x1 = this.#x(b.line, b.column);
+      const x2 = this.#x(b.line, b.column + b.length);
+      if (x1 === null || x2 === null) continue;
+      const box = document.createElement("div");
+      box.className = "hl-bracket-match";
+      box.style.top = `${b.line * lh}px`;
+      box.style.left = `${x1}px`;
+      box.style.width = `${x2 - x1}px`;
+      box.style.height = `${lh}px`;
+      rects.push(box);
+    }
     if (compare(from, to) !== 0) {
       const start = Math.max(from.line, this.#first);
       const end = Math.min(to.line, this.#last - 1);

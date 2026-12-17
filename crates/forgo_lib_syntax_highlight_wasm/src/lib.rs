@@ -179,6 +179,77 @@ pub fn colors(theme_name: &str) -> Result<Vec<String>, String> {
     ])
 }
 
+/// The colours of an editor drawn with a built-in theme, as VS Code draws
+/// it: pairs of a name and a colour (`#rrggbb` or `#rrggbbaa`), the
+/// theme's or, where it sets none, VS Code's default for a light or dark
+/// theme. Then `bracket.N` for the bracket colours in turn (those not
+/// transparent).
+pub fn editor_colors(theme_name: &str) -> Result<Vec<String>, String> {
+    use forgo_lib_syntax_highlight::{Color, ThemeKind};
+    let theme = theme(theme_name)?;
+    let dark = matches!(theme.kind(), ThemeKind::Dark | ThemeKind::HighContrastDark);
+    let hex = |c: Color| c.to_string();
+    // VS Code's defaults (editorColorRegistry.ts), dark then light.
+    let defaults: [(&str, &str, &str); 9] = [
+        ("editorCursor.foreground", "#aeafad", "#000000"),
+        ("editor.selectionBackground", "#264f78", "#add6ff"),
+        ("editor.lineHighlightBackground", "#00000000", "#00000000"),
+        ("editorLineNumber.foreground", "#858585", "#237893"),
+        ("editorLineNumber.activeForeground", "#c6c6c6", "#0b216f"),
+        ("editorBracketMatch.background", "#0064001a", "#0064001a"),
+        ("editorBracketMatch.border", "#888888", "#b9b9b9"),
+        (
+            "editorBracketHighlight.unexpectedBracket.foreground",
+            "#ff1212cc",
+            "#ff1212cc",
+        ),
+        ("editorIndentGuide.background1", "#404040", "#d3d3d3"),
+    ];
+    let mut out = Vec::new();
+    for (name, d, l) in defaults {
+        out.push(name.to_string());
+        out.push(
+            theme
+                .color(name)
+                .map_or_else(|| (if dark { d } else { l }).to_string(), hex),
+        );
+    }
+    let brackets: [(&str, &str); 6] = if dark {
+        [
+            ("1", "#ffd700"),
+            ("2", "#da70d6"),
+            ("3", "#179fff"),
+            ("4", ""),
+            ("5", ""),
+            ("6", ""),
+        ]
+    } else {
+        [
+            ("1", "#0431fa"),
+            ("2", "#319331"),
+            ("3", "#7b3814"),
+            ("4", ""),
+            ("5", ""),
+            ("6", ""),
+        ]
+    };
+    let mut n = 0;
+    for (i, d) in brackets {
+        let color = theme
+            .color(&format!("editorBracketHighlight.foreground{i}"))
+            .map(hex)
+            .unwrap_or_else(|| d.to_string());
+        // Transparent ones aren't in the turn.
+        if color.is_empty() || (color.len() == 9 && color.ends_with("00")) {
+            continue;
+        }
+        out.push(format!("bracket.{n}"));
+        out.push(color);
+        n += 1;
+    }
+    Ok(out)
+}
+
 /// The built-in themes' names.
 pub fn themes() -> Vec<String> {
     Theme::builtin_names().map(String::from).collect()
@@ -448,6 +519,26 @@ mod tests {
         // The same style, the same name.
         let again = ranges("true", "json", "github-dark-default").unwrap();
         assert!(r.names.contains(&again.names[0]));
+    }
+
+    #[test]
+    fn editor_colors_with_defaults() {
+        let get = |theme: &str| {
+            let v = editor_colors(theme).unwrap();
+            v.chunks(2)
+                .map(|c| (c[0].clone(), c[1].clone()))
+                .collect::<HashMap<_, _>>()
+        };
+        let dark = get("github-dark-default");
+        assert_eq!(dark["editorCursor.foreground"], "#2f81f7");
+        // GitHub Dark sets no selection colour: VS Code's dark default.
+        assert_eq!(dark["editor.selectionBackground"], "#264f78");
+        assert_eq!(dark["bracket.0"], "#79c0ff");
+        assert!(dark.contains_key("bracket.5"));
+        // Solarized Light sets no bracket colours: VS Code's three.
+        let light = get("solarized-light");
+        assert_eq!(light["bracket.0"], "#0431fa");
+        assert!(!light.contains_key("bracket.3"));
     }
 
     #[test]

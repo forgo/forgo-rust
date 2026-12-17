@@ -158,6 +158,18 @@ The first release (not yet published).
   indentation back to the last stop; line comments toggled at the least
   indentation. Configurations' patterns, written for JavaScript, all
   compile: `[\w-.]` and `[` in a class are read as JavaScript reads them.
+- `Theme::color(name)`: an editor colour the theme sets, by VS Code's name
+  (`editorCursor.foreground`, `editor.selectionBackground`,
+  `editorBracketHighlight.foreground1`). The built-in themes keep their
+  `editor…` colours; a theme read from JSON keeps all of its `colors`.
+- Brackets as VS Code colours and matches them: `Document::brackets(line)`
+  gives each bracket in a line's code (not in strings, comments or regular
+  expressions; the language's `colorizedBracketPairs`, else its
+  `brackets`; a word-like bracket only as a whole word) with its depth,
+  or none for a closing that closes no opening; `matching_bracket` the
+  bracket touching a place and its pair. The brackets open at each line's
+  start are kept, and found again from the first line edited or
+  highlighted again.
 - `Language::with_configuration`: a language made from grammars added at
   runtime, with its configuration. `grammars/languages.json` names each
   language's configuration file (68 of 72 have one).

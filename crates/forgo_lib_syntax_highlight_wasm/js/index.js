@@ -55,6 +55,18 @@ export function themes() {
   return wasm.themes();
 }
 
+/**
+ * An editor's colours with a theme, as VS Code draws it: `{ name: color }`
+ * (the theme's, or VS Code's defaults), with `bracket.0`, `bracket.1`, …
+ * for the bracket colours in turn.
+ */
+export function editorColors(theme = DEFAULTS.theme) {
+  const v = wasm.editorColors(theme);
+  const out = {};
+  for (let i = 0; i + 1 < v.length; i += 2) out[v[i]] = v[i + 1];
+  return out;
+}
+
 /** A theme's default text and background colours: `[color, background]` (`#rrggbb`). */
 export function colors(theme = DEFAULTS.theme) {
   return wasm.colors(theme);
@@ -219,8 +231,18 @@ export class Document {
    * Line `i` as HTML, without its line break: scope classes by default (with
    * `stylesheet`), or `format: "inline"` styles from `theme`, or "short".
    */
-  lineHtml(i, { format = "classes", theme = DEFAULTS.theme } = {}) {
-    return this.#doc.lineHtml(i, format, theme);
+  lineHtml(i, { format = "classes", theme = DEFAULTS.theme, brackets = false } = {}) {
+    return brackets ? this.#doc.lineHtmlWith(i, format, theme, true) : this.#doc.lineHtml(i, format, theme);
+  }
+
+  /** The bracket touching `place` and its pair: `[{ line, column, length }, …]`, or null. */
+  matchingBracket(place) {
+    const v = this.#doc.matchingBracket(place.line, place.column);
+    if (v.length !== 6) return null;
+    return [
+      { line: v[0], column: v[1], length: v[2] },
+      { line: v[3], column: v[4], length: v[5] },
+    ];
   }
 
   /** Line `i` as ranges for the CSS Custom Highlight API, from the line's start. */
