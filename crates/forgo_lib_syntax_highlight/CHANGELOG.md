@@ -122,6 +122,74 @@ The first release (not yet published).
   TypeScript, JavaScript and Go about 5% shorter. A first render of a whole
   CSS file is 19% faster, and the second and third highlights of a small
   one (when its automata are made) 6.0 ms to 3.4 and 2.6.
+- Long lines (minified files) highlight in near linear time: a line of
+  minified CSS (237 KB) in 20 ms instead of 261, of JavaScript (168 KB)
+  in 68 ms instead of 455, as fast as the files' normal lines (CSS) or a
+  third as fast (JavaScript).
+- The rule stack's frames are used again once popped: a highlight
+  allocates half as often (jquery.js 64,880 times to 21,534, argparse.py
+  18,608 to 5,471).
+- `Language::configuration`: how VS Code edits a language, from its
+  `language-configuration.json` (comments, brackets, pairs closed as
+  they're typed, indentation, on-enter and folding rules, the word
+  pattern), for 68 built-in languages: `Configuration`, `Pattern`,
+  `AutoClosingPair`, `IndentationRules`, `OnEnterRule`, `Indent`.
+- `Document`: a text being edited, its highlighting kept up to date line
+  by line, for a live editor. `edit` replaces text between two
+  `Position`s; the lines it touches are highlighted again, and the lines
+  after only until one ends as it did before. `render_line` gives a line
+  (highlighting the lines before it first, if they aren't), `highlight(n)`
+  highlights n more lines between frames, and `take_changed` says which
+  lines to paint again. A keystroke and 60 lines painted again take 26 to
+  50 µs (median) in files of 2,700 to 16,600 lines; a document holds 5 to
+  12 times its text.
+- Editing as VS Code edits a language, by its configuration and its
+  highlighting (`Document::typing`, `enter`, `backspace`,
+  `toggle_line_comment`, each giving an `Edit` and the selection after
+  it, a `Typing`): pairs closed as they're typed (the longest opening,
+  `/**` and `${` too; only before a character the language closes them
+  before; not inside strings or comments the pair isn't closed in, nor a
+  quote after a word character, telling a quote that opens a string from
+  one that closes it as VS Code does, by highlighting the line with a
+  neutral character typed there); closings the editor put in typed over,
+  and deleted with their opening; selections wrapped in a pair; Enter by
+  the on-enter rules (a doc comment's ` * `, Python's `:`), then `{|}`
+  and `{|`, brackets in strings and comments not counted; Backspace in
+  indentation back to the last stop; line comments toggled at the least
+  indentation. Configurations' patterns, written for JavaScript, all
+  compile: `[\w-.]` and `[` in a class are read as JavaScript reads them.
+- `Theme::color(name)`: an editor colour the theme sets, by VS Code's name
+  (`editorCursor.foreground`, `editor.selectionBackground`,
+  `editorBracketHighlight.foreground1`). The built-in themes keep their
+  `editor…` colours; a theme read from JSON keeps all of its `colors`.
+- Brackets as VS Code colours and matches them: `Document::brackets(line)`
+  gives each bracket in a line's code (not in strings, comments or regular
+  expressions; the language's `colorizedBracketPairs`, else its
+  `brackets`; a word-like bracket only as a whole word) with its depth,
+  or none for a closing that closes no opening; `matching_bracket` the
+  bracket touching a place and its pair. The brackets open at each line's
+  start are kept, and found again from the first line edited or
+  highlighted again.
+- `Document::symbols`: an outline, from the names a grammar marks as
+  defined (`entity.name.function`, `entity.name.type.class`, `.interface`,
+  `.struct`, `.enum`, `.trait`, modules, Markdown's headings), not names
+  in calls, uses and imports, or macros called; each a `Symbol` with its
+  `SymbolKind`, place, the lines it spans (its folding range) and depth.
+- `Document::folding_ranges`: the ranges of lines that fold, as VS Code
+  finds them without a language server (`indentRangeProvider.ts`): by
+  indentation (blank lines within; after a block, in an off-side language
+  as Python, with the next) and by the language's folding markers
+  (`#region`, `#endregion`).
+- `Language::with_configuration`: a language made from grammars added at
+  runtime, with its configuration. `grammars/languages.json` names each
+  language's configuration file (68 of 72 have one).
+- A highlighter's working memory is let go of when it waits idle (a
+  `Document` all highlighted): what the tokenizer remembers for each
+  scanner (only good for the line it was found in), a long line's tokens
+  and text, and the regex VM's backtracking stack. The stack is also let
+  go of after any line that grew it past 2 MB. An open document, all
+  highlighted: jquery.min.js 16.9 to 1.1 MB, bootstrap.min.css 4.4 to
+  1.1, server.go 2.8 to 1.9.
 - Built-in grammars' patterns are compiled ahead (`grammars/programs/`,
   2.0 MB compressed): a program's first highlight reads them instead of
   compiling. First highlights of 2 KB: CSS 9.0 to 1.9 ms, TypeScript 9.9

@@ -54,6 +54,8 @@ pub struct Theme {
     kind: ThemeKind,
     defaults: Style,
     nodes: Vec<Node>,
+    /// The editor's colours the theme sets (`colors`), by name.
+    colors: Vec<(Box<str>, Color)>,
 }
 
 /// Whether a theme is light or dark, and whether it is high contrast.
@@ -332,6 +334,7 @@ impl Theme {
             kind,
             defaults,
             nodes: vec![Node::new(root, Vec::new())],
+            colors: Vec::new(),
         };
         for r in &rules[first..] {
             theme.insert(r);
@@ -427,6 +430,27 @@ impl Theme {
     /// Light or dark, high contrast or not.
     pub fn kind(&self) -> ThemeKind {
         self.kind
+    }
+
+    /// A colour the theme sets for the editor around the code, by VS Code's
+    /// name: `editorCursor.foreground`, `editor.selectionBackground`,
+    /// `editorLineNumber.foreground`, `editorBracketHighlight.foreground1`.
+    /// The built-in themes keep the `editor…` ones; a theme read from its
+    /// JSON keeps all.
+    ///
+    /// ```
+    /// use forgo_lib_syntax_highlight::{Color, Theme};
+    ///
+    /// let theme = Theme::from_vscode_json(r##"{ "colors": { "editorCursor.foreground": "#ff0000" } }"##)?;
+    /// assert_eq!(theme.color("editorCursor.foreground"), Some(Color::rgb(0xff, 0, 0)));
+    /// assert_eq!(theme.color("editor.selectionBackground"), None);
+    /// # Ok::<(), forgo_lib_syntax_highlight::Error>(())
+    /// ```
+    pub fn color(&self, name: &str) -> Option<Color> {
+        self.colors
+            .binary_search_by(|(k, _)| (**k).cmp(name))
+            .ok()
+            .map(|i| self.colors[i].1)
     }
 
     /// The style of text no rule matches: the editor's colours.

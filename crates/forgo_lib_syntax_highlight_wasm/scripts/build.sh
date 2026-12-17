@@ -21,7 +21,9 @@ rm -rf "$out"
 mkdir -p "$out/grammars"
 "$bindgen" --target web --out-dir "$out" --out-name highlight \
     "$root/target/wasm32-unknown-unknown/release/forgo_lib_syntax_highlight_wasm.wasm"
-cp "$here/js/index.js" "$here/js/index.d.ts" "$here/js/package.json" "$out/"
+cp "$here/js/"*.js "$here/js/"*.d.ts "$here/js/package.json" "$out/"
 cp "$root/crates/forgo_lib_syntax_highlight/grammars/"*.json \
     "$root/crates/forgo_lib_syntax_highlight/grammars/NOTICES.md" "$out/grammars/"
+mkdir -p "$out/grammars/configurations"
+cp "$root/crates/forgo_lib_syntax_highlight/grammars/configurations/"*.json "$out/grammars/configurations/"
 ls -l "$out/highlight_bg.wasm" | awk '{ print "pkg/highlight_bg.wasm:", $5, "bytes" }'

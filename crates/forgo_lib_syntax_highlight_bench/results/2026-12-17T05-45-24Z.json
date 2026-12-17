@@ -1,0 +1,4805 @@
+{
+  "bench": "forgo_lib_syntax_highlight",
+  "commit": "e94f2077279f",
+  "dirty": false,
+  "started": "2026-12-17T05:45:24Z",
+  "seconds": 287.441788542,
+  "quick": true,
+  "profile": "release",
+  "machine": {
+    "os": "macos",
+    "arch": "aarch64",
+    "model": "Mac14,6",
+    "cpu": "Apple M2 Max",
+    "p_cores": 8,
+    "e_cores": 4,
+    "logical_cpus": 12,
+    "memory_gib": 32.0,
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)"
+  },
+  "sections": [
+    {
+      "name": "html",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          8.09,
+          14.39,
+          16.72
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          17.5,
+          16.27,
+          17.18
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "cold",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          17.5,
+          16.27,
+          17.18
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          16.98,
+          16.18,
+          17.14
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "latency",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          16.98,
+          16.18,
+          17.14
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          14.35,
+          15.63,
+          16.92
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "memory",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          14.35,
+          15.63,
+          16.92
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          12.53,
+          15.2,
+          16.75
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "threads",
+      "max_load": 1.0,
+      "before": {
+        "load": [
+          12.53,
+          15.2,
+          16.75
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          19.81,
+          16.53,
+          17.18
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "edit",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          19.81,
+          16.53,
+          17.18
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          20.87,
+          18.39,
+          17.89
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "open",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          20.87,
+          18.39,
+          17.89
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          17.02,
+          17.63,
+          17.63
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    },
+    {
+      "name": "document",
+      "max_load": 2.0,
+      "before": {
+        "load": [
+          17.02,
+          17.63,
+          17.63
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      },
+      "after": {
+        "load": [
+          14.95,
+          17.14,
+          17.45
+        ],
+        "ac_power": true,
+        "cpu_limit": 100
+      }
+    }
+  ],
+  "cells": [
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "vec.rs",
+      "values": [
+        [
+          60.79001411910494
+        ],
+        [
+          61.11881131354806
+        ],
+        [
+          60.613405949343964
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (again)",
+      "input": "vec.rs",
+      "values": [
+        [
+          63.89704123017613
+        ],
+        [
+          39.11864365723237
+        ],
+        [
+          61.65320247315476
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "vec.rs",
+      "values": [
+        [
+          30.16313865824593
+        ],
+        [
+          4.597908727072688
+        ],
+        [
+          29.128896405654025
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "syntect",
+      "input": "vec.rs",
+      "values": [
+        [
+          0.5438181317432904
+        ],
+        [
+          0.48630097076496626
+        ],
+        [
+          0.45266838091332523
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "tree-sitter-highlight",
+      "input": "vec.rs",
+      "values": [
+        [
+          11.242328702464206
+        ],
+        [
+          9.936957640918576
+        ],
+        [
+          9.095297991612005
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "jquery.js",
+      "values": [
+        [
+          10.41442818473935
+        ],
+        [
+          6.663142383198078
+        ],
+        [
+          9.792074992974626
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (again)",
+      "input": "jquery.js",
+      "values": [
+        [
+          10.510831362833354
+        ],
+        [
+          7.465416822365715
+        ],
+        [
+          10.01092972868659
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "jquery.js",
+      "values": [
+        [
+          10.468241690997806
+        ],
+        [
+          5.431939876535571
+        ],
+        [
+          9.940406563408864
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "syntect",
+      "input": "jquery.js",
+      "values": [
+        [
+          0.4434090045910612
+        ],
+        [
+          0.19735702931028296
+        ],
+        [
+          0.43679769891872366
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "tree-sitter-highlight",
+      "input": "jquery.js",
+      "values": [
+        [
+          6.240482664634523
+        ],
+        [
+          5.456312675551305
+        ],
+        [
+          6.079998972581025
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "scanner.ts",
+      "values": [
+        [
+          12.0873269047605
+        ],
+        [
+          11.495921406295365
+        ],
+        [
+          11.702481417061666
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (again)",
+      "input": "scanner.ts",
+      "values": [
+        [
+          11.923120899463697
+        ],
+        [
+          8.215993134142167
+        ],
+        [
+          11.796828389616511
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "scanner.ts",
+      "values": [
+        [
+          11.700725506320621
+        ],
+        [
+          10.99960025533429
+        ],
+        [
+          10.463876379907989
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "syntect",
+      "input": "scanner.ts",
+      "values": [],
+      "failure": "doesn't have the language"
+    },
+    {
+      "section": "html",
+      "crate": "tree-sitter-highlight",
+      "input": "scanner.ts",
+      "values": [
+        [
+          8.518025030708179
+        ],
+        [
+          7.283807350470091
+        ],
+        [
+          8.196123773460787
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "argparse.py",
+      "values": [
+        [
+          18.896638136238103
+        ],
+        [
+          18.240854627466504
+        ],
+        [
+          18.407861657465254
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (again)",
+      "input": "argparse.py",
+      "values": [
+        [
+          18.53558183248237
+        ],
+        [
+          15.751008645533142
+        ],
+        [
+          18.292568692120682
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "argparse.py",
+      "values": [
+        [
+          18.80554088343969
+        ],
+        [
+          14.826540705750793
+        ],
+        [
+          18.297927290276814
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "syntect",
+      "input": "argparse.py",
+      "values": [
+        [
+          0.4983333815324666
+        ],
+        [
+          0.32538117912141934
+        ],
+        [
+          0.5079031788377041
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "tree-sitter-highlight",
+      "input": "argparse.py",
+      "values": [
+        [
+          9.286755509359502
+        ],
+        [
+          9.402268300139674
+        ],
+        [
+          9.56263837267084
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "server.go",
+      "values": [
+        [
+          17.375560911378365
+        ],
+        [
+          17.49124356250225
+        ],
+        [
+          17.743051217531477
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (again)",
+      "input": "server.go",
+      "values": [
+        [
+          16.531956954833806
+        ],
+        [
+          17.33806268099179
+        ],
+        [
+          17.36551292117717
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "server.go",
+      "values": [
+        [
+          17.32620370669716
+        ],
+        [
+          17.425286589289303
+        ],
+        [
+          17.27222702123901
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "syntect",
+      "input": "server.go",
+      "values": [
+        [
+          1.116814423083571
+        ],
+        [
+          0.7450377182744947
+        ],
+        [
+          1.1080996266188134
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "tree-sitter-highlight",
+      "input": "server.go",
+      "values": [
+        [
+          10.80722025088117
+        ],
+        [
+          10.96438691640434
+        ],
+        [
+          10.838940968668021
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          11.50106244648124
+        ],
+        [
+          9.75470303860374
+        ],
+        [
+          11.609818059520075
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (again)",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          11.471226210310672
+        ],
+        [
+          11.534129252930835
+        ],
+        [
+          11.795414564170374
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          11.754463926289407
+        ],
+        [
+          11.606836352521755
+        ],
+        [
+          11.819850350363772
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "syntect",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          0.7458482484870642
+        ],
+        [
+          0.4872376758579441
+        ],
+        [
+          0.7418489992528375
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "tree-sitter-highlight",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          9.31957959791137
+        ],
+        [
+          7.443191656345453
+        ],
+        [
+          9.217865523908394
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "twitter.json",
+      "values": [
+        [
+          81.62692075410249
+        ],
+        [
+          82.33249482574418
+        ],
+        [
+          84.18586413654951
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (again)",
+      "input": "twitter.json",
+      "values": [
+        [
+          82.46903515420044
+        ],
+        [
+          79.76587646786224
+        ],
+        [
+          83.92235885456844
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "twitter.json",
+      "values": [
+        [
+          28.08113176360307
+        ],
+        [
+          23.4479186488506
+        ],
+        [
+          27.526545200941502
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "syntect",
+      "input": "twitter.json",
+      "values": [
+        [
+          5.9711119375615
+        ],
+        [
+          4.132413167294843
+        ],
+        [
+          6.35174191277235
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "tree-sitter-highlight",
+      "input": "twitter.json",
+      "values": [
+        [
+          18.00268680224209
+        ],
+        [
+          18.251717834408712
+        ],
+        [
+          18.293949587743473
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          17.76832792644753
+        ],
+        [
+          4.006506282841162
+        ],
+        [
+          17.536199185017463
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (again)",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          17.46568183916536
+        ],
+        [
+          14.964021911500678
+        ],
+        [
+          18.060579588729013
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          17.92698023185646
+        ],
+        [
+          7.682814346804989
+        ],
+        [
+          17.627592193002876
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "syntect",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          1.1800751109485184
+        ],
+        [
+          0.3801546971916499
+        ],
+        [
+          1.198289007374384
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "tree-sitter-highlight",
+      "input": "RELEASES.md",
+      "values": [],
+      "failure": "doesn't have the language"
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          1.5462536347219256
+        ],
+        [
+          2.017549908332125
+        ],
+        [
+          2.0699878157972154
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (again)",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          1.1067252775602021
+        ],
+        [
+          1.9524651587362447
+        ],
+        [
+          2.0902002530107096
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          1.2619878185993734
+        ],
+        [
+          0.8714451671604122
+        ],
+        [
+          2.0432943826199863
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "syntect",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          0.13545845556268057
+        ],
+        [
+          0.16272153737117895
+        ],
+        [
+          0.1941578307326917
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "tree-sitter-highlight",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          2.0267742059969898
+        ],
+        [
+          1.586067590992851
+        ],
+        [
+          2.2461476923515913
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          8.296721137431597
+        ],
+        [
+          8.957657950467329
+        ],
+        [
+          9.37949601511022
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (again)",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          7.637217676729271
+        ],
+        [
+          8.331256808647991
+        ],
+        [
+          9.481446787822016
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          9.238664945590651
+        ],
+        [
+          8.834776998757151
+        ],
+        [
+          8.99537407836881
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "syntect",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          0.10491753875700607
+        ],
+        [
+          0.27004152356902605
+        ],
+        [
+          0.28705527491160604
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "tree-sitter-highlight",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          6.401275208511475
+        ],
+        [
+          8.396341525266129
+        ],
+        [
+          8.79735732756431
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "Shiki",
+      "input": "vec.rs",
+      "values": [
+        [
+          1.6792151585637192
+        ],
+        [
+          1.6281883638108583
+        ],
+        [
+          1.5376184382760771
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "Shiki",
+      "input": "jquery.js",
+      "values": [
+        [
+          0.6686911052343398
+        ],
+        [
+          0.5501044734606684
+        ],
+        [
+          0.6612337151231829
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "Shiki",
+      "input": "scanner.ts",
+      "values": [
+        [
+          0.6972379736463125
+        ],
+        [
+          0.28729720656850066
+        ],
+        [
+          0.6951065743371145
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "Shiki",
+      "input": "argparse.py",
+      "values": [
+        [
+          1.1298600609586884
+        ],
+        [
+          0.6608581828759349
+        ],
+        [
+          1.1565757984941685
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "Shiki",
+      "input": "server.go",
+      "values": [
+        [
+          1.0872566754049096
+        ],
+        [
+          0.6452713657811677
+        ],
+        [
+          1.1142967015382979
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "Shiki",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          0.3683661032186455
+        ],
+        [
+          0.2708190831978998
+        ],
+        [
+          0.37424139476393387
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "Shiki",
+      "input": "twitter.json",
+      "values": [
+        [
+          5.283562978713175
+        ],
+        [
+          3.9075527858588552
+        ],
+        [
+          5.130963171769781
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "Shiki",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          4.102560066927635
+        ],
+        [
+          1.10761097123603
+        ],
+        [
+          4.701371348605131
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "Shiki",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          0.14704858737113408
+        ],
+        [
+          0.17231725273828138
+        ],
+        [
+          0.14982440780693115
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "html",
+      "crate": "Shiki",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          0.45345352983975784
+        ],
+        [
+          0.4596203012723414
+        ],
+        [
+          0.3654250788707559
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "vec.rs",
+      "values": [
+        [
+          0.214958
+        ],
+        [
+          0.19824999999999998
+        ],
+        [
+          0.19479100000000002
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "vec.rs",
+      "values": [
+        [
+          2.670667
+        ],
+        [
+          4.975208
+        ],
+        [
+          2.629959
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "syntect",
+      "input": "vec.rs",
+      "values": [
+        [
+          15.364417
+        ],
+        [
+          28.133542000000002
+        ],
+        [
+          15.479042
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "tree-sitter-highlight",
+      "input": "vec.rs",
+      "values": [
+        [
+          14.661209
+        ],
+        [
+          28.107125
+        ],
+        [
+          14.729459
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "jquery.js",
+      "values": [
+        [
+          5.803667
+        ],
+        [
+          5.808292
+        ],
+        [
+          5.837
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "jquery.js",
+      "values": [
+        [
+          7.1288339999999994
+        ],
+        [
+          6.963709000000001
+        ],
+        [
+          7.221416
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "syntect",
+      "input": "jquery.js",
+      "values": [
+        [
+          30.327167
+        ],
+        [
+          30.890708
+        ],
+        [
+          30.362417
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "tree-sitter-highlight",
+      "input": "jquery.js",
+      "values": [
+        [
+          11.405083
+        ],
+        [
+          11.478125
+        ],
+        [
+          11.615
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "scanner.ts",
+      "values": [
+        [
+          4.594334
+        ],
+        [
+          4.544333
+        ],
+        [
+          4.576416
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "scanner.ts",
+      "values": [
+        [
+          6.0032499999999995
+        ],
+        [
+          5.972125
+        ],
+        [
+          5.909125
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "syntect",
+      "input": "scanner.ts",
+      "values": [],
+      "failure": "doesn't have the language"
+    },
+    {
+      "section": "cold",
+      "crate": "tree-sitter-highlight",
+      "input": "scanner.ts",
+      "values": [
+        [
+          16.053792
+        ],
+        [
+          16.114
+        ],
+        [
+          15.749167000000002
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "argparse.py",
+      "values": [
+        [
+          1.284958
+        ],
+        [
+          2.443292
+        ],
+        [
+          1.308375
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "argparse.py",
+      "values": [
+        [
+          2.98125
+        ],
+        [
+          4.843208
+        ],
+        [
+          2.9212079999999996
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "syntect",
+      "input": "argparse.py",
+      "values": [
+        [
+          9.948791
+        ],
+        [
+          12.386833
+        ],
+        [
+          9.631416999999999
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "tree-sitter-highlight",
+      "input": "argparse.py",
+      "values": [
+        [
+          5.938958
+        ],
+        [
+          10.021125000000001
+        ],
+        [
+          5.7143749999999995
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "server.go",
+      "values": [
+        [
+          1.430792
+        ],
+        [
+          1.444125
+        ],
+        [
+          1.431042
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "server.go",
+      "values": [
+        [
+          3.0630409999999997
+        ],
+        [
+          5.077292
+        ],
+        [
+          3.056792
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "syntect",
+      "input": "server.go",
+      "values": [
+        [
+          13.377958000000001
+        ],
+        [
+          21.221625
+        ],
+        [
+          13.459208
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "tree-sitter-highlight",
+      "input": "server.go",
+      "values": [
+        [
+          1.625291
+        ],
+        [
+          2.417125
+        ],
+        [
+          1.6694170000000002
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          1.943541
+        ],
+        [
+          2.031375
+        ],
+        [
+          1.9775830000000003
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          3.6830830000000003
+        ],
+        [
+          3.742791
+        ],
+        [
+          3.7815000000000003
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "syntect",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          29.68875
+        ],
+        [
+          30.306666999999997
+        ],
+        [
+          29.509500000000003
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "tree-sitter-highlight",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          0.720417
+        ],
+        [
+          0.717292
+        ],
+        [
+          0.6987500000000001
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "twitter.json",
+      "values": [
+        [
+          0.217958
+        ],
+        [
+          0.209041
+        ],
+        [
+          0.196458
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "twitter.json",
+      "values": [
+        [
+          2.519417
+        ],
+        [
+          2.648916
+        ],
+        [
+          2.472458
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "syntect",
+      "input": "twitter.json",
+      "values": [
+        [
+          2.408084
+        ],
+        [
+          2.528708
+        ],
+        [
+          2.501834
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "tree-sitter-highlight",
+      "input": "twitter.json",
+      "values": [
+        [
+          0.227459
+        ],
+        [
+          0.218583
+        ],
+        [
+          0.220666
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          24.922583000000003
+        ],
+        [
+          23.012167
+        ],
+        [
+          24.101584
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          23.872457999999998
+        ],
+        [
+          23.226667
+        ],
+        [
+          23.91325
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "syntect",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          43.139790999999995
+        ],
+        [
+          42.711917
+        ],
+        [
+          43.23925
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "tree-sitter-highlight",
+      "input": "RELEASES.md",
+      "values": [],
+      "failure": "doesn't have the language"
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          3.3314999999999997
+        ],
+        [
+          3.42825
+        ],
+        [
+          3.4272080000000003
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          4.8115
+        ],
+        [
+          4.705834
+        ],
+        [
+          4.747999999999999
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "syntect",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          2.285458
+        ],
+        [
+          2.299334
+        ],
+        [
+          2.374209
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "tree-sitter-highlight",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          11.150333
+        ],
+        [
+          11.239625
+        ],
+        [
+          11.084874999999998
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          0.995959
+        ],
+        [
+          0.9794580000000002
+        ],
+        [
+          1.00025
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          2.825292
+        ],
+        [
+          2.705958
+        ],
+        [
+          2.703083
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "syntect",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          10.686292
+        ],
+        [
+          10.518375
+        ],
+        [
+          10.504416
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "tree-sitter-highlight",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          0.6258750000000001
+        ],
+        [
+          0.617
+        ],
+        [
+          0.627208
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "Shiki",
+      "input": "vec.rs",
+      "values": [
+        [
+          64.99849999999999
+        ],
+        [
+          64.874166
+        ],
+        [
+          61.644709000000006
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "Shiki",
+      "input": "jquery.js",
+      "values": [
+        [
+          172.88862500000002
+        ],
+        [
+          176.718292
+        ],
+        [
+          171.51554099999998
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "Shiki",
+      "input": "scanner.ts",
+      "values": [
+        [
+          137.993542
+        ],
+        [
+          139.829458
+        ],
+        [
+          139.079917
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "Shiki",
+      "input": "argparse.py",
+      "values": [
+        [
+          65.50204199999999
+        ],
+        [
+          110.27587499999998
+        ],
+        [
+          65.231417
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "Shiki",
+      "input": "server.go",
+      "values": [
+        [
+          82.62308300000001
+        ],
+        [
+          91.2075
+        ],
+        [
+          77.684625
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "Shiki",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          105.976292
+        ],
+        [
+          111.31691699999999
+        ],
+        [
+          105.845458
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "Shiki",
+      "input": "twitter.json",
+      "values": [
+        [
+          64.840792
+        ],
+        [
+          63.275749999999995
+        ],
+        [
+          61.390667
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "Shiki",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          70.7755
+        ],
+        [
+          70.4475
+        ],
+        [
+          71.726208
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "Shiki",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          85.922625
+        ],
+        [
+          86.111625
+        ],
+        [
+          86.53299999999999
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "cold",
+      "crate": "Shiki",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          82.042292
+        ],
+        [
+          68.85229199999999
+        ],
+        [
+          70.03354200000001
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "Rust 1 KB",
+      "values": [
+        [
+          249.875,
+          46.75000000000001,
+          47.709,
+          54.166000000000004,
+          88.625
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "Rust 1 KB",
+      "values": [
+        [
+          2994.834,
+          84.083,
+          87.75,
+          117.00000000000001,
+          188.41700000000003
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "syntect",
+      "input": "Rust 1 KB",
+      "values": [
+        [
+          26140.958,
+          1962.708,
+          2065.833,
+          2200.4590000000003,
+          3412.7500000000005
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "tree-sitter-highlight",
+      "input": "Rust 1 KB",
+      "values": [
+        [
+          14912.75,
+          177.084,
+          197.83300000000003,
+          303.0,
+          502.41700000000003
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "latency",
+      "crate": "Shiki",
+      "input": "Rust 1 KB",
+      "values": [
+        [
+          17326.45899999997,
+          1341.874999999959,
+          1465.7079999997222,
+          2504.374999999527,
+          4231.0419999998885
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "vec.rs",
+      "values": [
+        [
+          62.0,
+          504622.0,
+          505456.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "vec.rs",
+      "values": [
+        [
+          1155.0,
+          746575.0,
+          769904.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "syntect",
+      "input": "vec.rs",
+      "values": [
+        [
+          1163018.0,
+          1134896.0,
+          1137184.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "tree-sitter-highlight",
+      "input": "vec.rs",
+      "values": [
+        [
+          43221.0,
+          4988440.0,
+          5200960.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "jquery.js",
+      "values": [
+        [
+          20771.0,
+          3144770.0,
+          3267360.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "jquery.js",
+      "values": [
+        [
+          20769.0,
+          3144770.0,
+          3267360.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "syntect",
+      "input": "jquery.js",
+      "values": [
+        [
+          2710760.0,
+          2260216.0,
+          2262640.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "tree-sitter-highlight",
+      "input": "jquery.js",
+      "values": [
+        [
+          71611.0,
+          10123984.0,
+          10555280.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "scanner.ts",
+      "values": [
+        [
+          30198.0,
+          5399475.0,
+          5655728.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "scanner.ts",
+      "values": [
+        [
+          30196.0,
+          5399475.0,
+          5655728.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "syntect",
+      "input": "scanner.ts",
+      "values": [],
+      "failure": "doesn't have the language"
+    },
+    {
+      "section": "memory",
+      "crate": "tree-sitter-highlight",
+      "input": "scanner.ts",
+      "values": [
+        [
+          56554.0,
+          7181880.0,
+          7470320.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "argparse.py",
+      "values": [
+        [
+          5318.0,
+          1382708.0,
+          1481008.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "argparse.py",
+      "values": [
+        [
+          5316.0,
+          1382708.0,
+          1481008.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "syntect",
+      "input": "argparse.py",
+      "values": [
+        [
+          968174.0,
+          577227.0,
+          579504.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "tree-sitter-highlight",
+      "input": "argparse.py",
+      "values": [
+        [
+          22449.0,
+          3060320.0,
+          3174640.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "server.go",
+      "values": [
+        [
+          16347.0,
+          2594561.0,
+          2888880.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "server.go",
+      "values": [
+        [
+          16345.0,
+          2594561.0,
+          2888880.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "syntect",
+      "input": "server.go",
+      "values": [
+        [
+          608609.0,
+          1135224.0,
+          1137296.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "tree-sitter-highlight",
+      "input": "server.go",
+      "values": [
+        [
+          27336.0,
+          3054656.0,
+          3178080.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          13904.0,
+          2381566.0,
+          2436352.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          13902.0,
+          2381566.0,
+          2436352.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "syntect",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          2076497.0,
+          2253864.0,
+          2256656.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "tree-sitter-highlight",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          48372.0,
+          8089896.0,
+          8315328.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "twitter.json",
+      "values": [
+        [
+          68.0,
+          1992556.0,
+          1994912.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "twitter.json",
+      "values": [
+        [
+          3787.0,
+          2001536.0,
+          2004032.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "syntect",
+      "input": "twitter.json",
+      "values": [
+        [
+          1195706.0,
+          4477248.0,
+          4479424.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "tree-sitter-highlight",
+      "input": "twitter.json",
+      "values": [
+        [
+          73771.0,
+          11116136.0,
+          11485120.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          31482.0,
+          4403937.0,
+          4447696.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          31480.0,
+          4403937.0,
+          4447696.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "syntect",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          2563941.0,
+          4475650.0,
+          4477712.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "tree-sitter-highlight",
+      "input": "RELEASES.md",
+      "values": [],
+      "failure": "doesn't have the language"
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          17808.0,
+          15247156.0,
+          15337248.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          17806.0,
+          15247156.0,
+          15337248.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "syntect",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          1523605.0,
+          6304176.0,
+          6304800.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "tree-sitter-highlight",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          71019.0,
+          9629328.0,
+          10034224.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          11135.0,
+          4422832.0,
+          4487680.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          11133.0,
+          4422832.0,
+          4487680.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "syntect",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          782700.0,
+          10494992.0,
+          10495552.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "memory",
+      "crate": "tree-sitter-highlight",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          46797.0,
+          7851648.0,
+          8042128.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "vec.rs × 1",
+      "values": [
+        [
+          62.95137281999617
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "vec.rs × 1",
+      "values": [
+        [
+          30.34563605869322
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "syntect",
+      "input": "vec.rs × 1",
+      "values": [
+        [
+          0.482528219752142
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "tree-sitter-highlight",
+      "input": "vec.rs × 1",
+      "values": [
+        [
+          11.013736932672833
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "vec.rs × 2",
+      "values": [
+        [
+          115.81818255903215
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "vec.rs × 2",
+      "values": [
+        [
+          51.722337844369605
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "syntect",
+      "input": "vec.rs × 2",
+      "values": [
+        [
+          0.8960143608378418
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "tree-sitter-highlight",
+      "input": "vec.rs × 2",
+      "values": [
+        [
+          19.027564546171234
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "vec.rs × 4",
+      "values": [
+        [
+          239.21986344308706
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "vec.rs × 4",
+      "values": [
+        [
+          104.06189068947158
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "syntect",
+      "input": "vec.rs × 4",
+      "values": [
+        [
+          1.6417439173248858
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "tree-sitter-highlight",
+      "input": "vec.rs × 4",
+      "values": [
+        [
+          33.6056670382865
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "vec.rs × 8",
+      "values": [
+        [
+          361.263179872638
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "vec.rs × 8",
+      "values": [
+        [
+          142.92337120543237
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "syntect",
+      "input": "vec.rs × 8",
+      "values": [
+        [
+          3.3046128742213874
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "tree-sitter-highlight",
+      "input": "vec.rs × 8",
+      "values": [
+        [
+          73.37208530145762
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "vec.rs × 12",
+      "values": [
+        [
+          449.64478523952386
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "vec.rs × 12",
+      "values": [
+        [
+          165.91118433560055
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "syntect",
+      "input": "vec.rs × 12",
+      "values": [
+        [
+          3.3755957161342054
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "tree-sitter-highlight",
+      "input": "vec.rs × 12",
+      "values": [
+        [
+          77.81946248031295
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "server.go × 1",
+      "values": [
+        [
+          18.216981251741576
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "server.go × 1",
+      "values": [
+        [
+          14.279938919133174
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "syntect",
+      "input": "server.go × 1",
+      "values": [
+        [
+          0.991621865814484
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "tree-sitter-highlight",
+      "input": "server.go × 1",
+      "values": [
+        [
+          9.337851551645418
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "server.go × 2",
+      "values": [
+        [
+          29.092320541211997
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "server.go × 2",
+      "values": [
+        [
+          28.19538429637934
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "syntect",
+      "input": "server.go × 2",
+      "values": [
+        [
+          1.0470151105123233
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "tree-sitter-highlight",
+      "input": "server.go × 2",
+      "values": [
+        [
+          16.427533116471
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "server.go × 4",
+      "values": [
+        [
+          13.280940118577668
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "server.go × 4",
+      "values": [
+        [
+          63.53852658215698
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "syntect",
+      "input": "server.go × 4",
+      "values": [
+        [
+          0.7640959747775772
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "tree-sitter-highlight",
+      "input": "server.go × 4",
+      "values": [
+        [
+          11.871856235171007
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "server.go × 8",
+      "values": [
+        [
+          24.936276401651543
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "server.go × 8",
+      "values": [
+        [
+          40.4168903545773
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "syntect",
+      "input": "server.go × 8",
+      "values": [
+        [
+          4.5023326077567445
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "tree-sitter-highlight",
+      "input": "server.go × 8",
+      "values": [
+        [
+          15.39373813394692
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "server.go × 12",
+      "values": [
+        [
+          47.836202211011575
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "server.go × 12",
+      "values": [
+        [
+          45.19822264660414
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "syntect",
+      "input": "server.go × 12",
+      "values": [
+        [
+          3.3638072247777226
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "threads",
+      "crate": "tree-sitter-highlight",
+      "input": "server.go × 12",
+      "values": [
+        [
+          36.49246688646119
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "vec.rs",
+      "values": [
+        [
+          34.083,
+          15.291,
+          21.542,
+          47.583999999999996,
+          538.1659999999999
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "vec.rs",
+      "values": [
+        [
+          74.875,
+          16.041,
+          23.416999999999998,
+          36.625,
+          74.875
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "syntect",
+      "input": "vec.rs",
+      "values": [
+        [
+          241.0,
+          158.0,
+          233.875,
+          396.042,
+          1152.7079999999999
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "tree-sitter-highlight",
+      "input": "vec.rs",
+      "values": [
+        [
+          3797.25,
+          3612.333,
+          9784.332999999999,
+          37401.333,
+          101878.375
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "jquery.js",
+      "values": [
+        [
+          45.125,
+          44.0,
+          76.375,
+          255.25,
+          4821.375
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "jquery.js",
+      "values": [
+        [
+          42.833999999999996,
+          42.125,
+          68.583,
+          216.375,
+          543.291
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "syntect",
+      "input": "jquery.js",
+      "values": [
+        [
+          161.917,
+          218.833,
+          571.125,
+          13360.625,
+          63047.20799999999
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "tree-sitter-highlight",
+      "input": "jquery.js",
+      "values": [
+        [
+          977.25,
+          2289.458,
+          10858.125,
+          89694.333,
+          105001.709
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "scanner.ts",
+      "values": [
+        [
+          74.584,
+          47.083000000000006,
+          1173.25,
+          17616.334000000003,
+          39993.958000000006
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "scanner.ts",
+      "values": [
+        [
+          67.375,
+          47.625,
+          1126.9170000000001,
+          10023.167,
+          34906.917
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "syntect",
+      "input": "scanner.ts",
+      "values": [],
+      "failure": "doesn't have the language"
+    },
+    {
+      "section": "edit",
+      "crate": "tree-sitter-highlight",
+      "input": "scanner.ts",
+      "values": [
+        [
+          347.333,
+          1823.166,
+          11048.125,
+          76740.958,
+          167768.33299999998
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "argparse.py",
+      "values": [
+        [
+          38.458999999999996,
+          23.916,
+          32.708,
+          106.791,
+          1080.042
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "argparse.py",
+      "values": [
+        [
+          35.458,
+          23.708000000000002,
+          31.291999999999998,
+          55.791999999999994,
+          1182.209
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "syntect",
+      "input": "argparse.py",
+      "values": [
+        [
+          229.25,
+          178.125,
+          307.583,
+          15174.75,
+          60639.208
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "tree-sitter-highlight",
+      "input": "argparse.py",
+      "values": [
+        [
+          1058.291,
+          4388.040999999999,
+          22592.0,
+          101996.958,
+          154221.417
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "server.go",
+      "values": [
+        [
+          33.125,
+          19.041,
+          30.0,
+          94.25,
+          1029.834
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "server.go",
+      "values": [
+        [
+          30.5,
+          18.666999999999998,
+          28.291,
+          73.791,
+          236.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "syntect",
+      "input": "server.go",
+      "values": [
+        [
+          107.792,
+          88.25,
+          130.042,
+          3228.916,
+          28173.625
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "tree-sitter-highlight",
+      "input": "server.go",
+      "values": [
+        [
+          401.16700000000003,
+          1414.625,
+          2188.541,
+          66162.208,
+          93455.708
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          49.083,
+          23.834,
+          44.208,
+          86.333,
+          199.208
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          38.666,
+          23.541999999999998,
+          38.666,
+          107.5,
+          418.91600000000005
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "syntect",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          184.167,
+          105.708,
+          225.75,
+          1057.541,
+          21028.959
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "tree-sitter-highlight",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          550.1669999999999,
+          1780.0,
+          6882.625,
+          27336.375,
+          43956.708999999995
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "twitter.json",
+      "values": [
+        [
+          57.958999999999996,
+          32.292,
+          35.417,
+          120.417,
+          1705.584
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "twitter.json",
+      "values": [
+        [
+          103.875,
+          33.917,
+          36.958,
+          103.875,
+          504.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "syntect",
+      "input": "twitter.json",
+      "values": [
+        [
+          179.125,
+          118.66699999999999,
+          278.125,
+          4388.458,
+          12145.75
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "tree-sitter-highlight",
+      "input": "twitter.json",
+      "values": [
+        [
+          161.875,
+          496.29100000000005,
+          746.583,
+          4609.5,
+          31952.374999999996
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          48.25,
+          25.375,
+          35.917,
+          56.458,
+          80.542
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          48.583,
+          25.167,
+          35.542,
+          51.542,
+          76.334
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "syntect",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          200.25,
+          106.333,
+          199.0,
+          595.708,
+          2852.333
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "tree-sitter-highlight",
+      "input": "RELEASES.md",
+      "values": [],
+      "failure": "doesn't have the language"
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          48465.958000000006,
+          41194.0,
+          41745.875,
+          48465.958000000006,
+          48465.958000000006
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          47874.375,
+          41912.708,
+          43302.792,
+          47874.375,
+          47874.375
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "syntect",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          449096.875,
+          463329.41599999997,
+          509715.37499999994,
+          678209.042,
+          678209.042
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "tree-sitter-highlight",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          15021.667000000001,
+          16255.292000000001,
+          16988.291999999998,
+          20266.625,
+          22592.167
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          25644.25,
+          23610.084,
+          24617.5,
+          25674.75,
+          25674.75
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          26107.625,
+          23440.040999999997,
+          24110.333000000002,
+          26107.625,
+          26107.625
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "syntect",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          803792.417,
+          800070.6669999999,
+          813926.417,
+          908960.5,
+          908960.5
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "edit",
+      "crate": "tree-sitter-highlight",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          10752.5,
+          10542.416000000001,
+          10824.375,
+          11301.0,
+          11406.875
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "vec.rs",
+      "values": [
+        [
+          0.2865879343283582
+        ],
+        [
+          0.2841112551020408
+        ],
+        [
+          0.28092671802325586
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "vec.rs",
+      "values": [
+        [
+          0.3172617091503268
+        ],
+        [
+          0.31390013548387097
+        ],
+        [
+          0.3182885852090032
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "syntect",
+      "input": "vec.rs",
+      "values": [
+        [
+          2.252691666666667
+        ],
+        [
+          2.264137125
+        ],
+        [
+          2.217345377777778
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "tree-sitter-highlight",
+      "input": "vec.rs",
+      "values": [
+        [
+          9.694185636363637
+        ],
+        [
+          10.062
+        ],
+        [
+          9.633806818181817
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "jquery.js",
+      "values": [
+        [
+          0.8174932881355932
+        ],
+        [
+          0.7790818837209302
+        ],
+        [
+          0.808889127118644
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "jquery.js",
+      "values": [
+        [
+          0.8110818965517242
+        ],
+        [
+          1.0125005616438356
+        ],
+        [
+          0.7790812727272727
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "syntect",
+      "input": "jquery.js",
+      "values": [
+        [
+          3.1437734375
+        ],
+        [
+          3.7100625
+        ],
+        [
+          3.08569140625
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "tree-sitter-highlight",
+      "input": "jquery.js",
+      "values": [
+        [
+          19.3134375
+        ],
+        [
+          20.745491799999996
+        ],
+        [
+          18.345479166666667
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "scanner.ts",
+      "values": [
+        [
+          0.39617222222222226
+        ],
+        [
+          0.38452285840707967
+        ],
+        [
+          0.3902478902953586
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "scanner.ts",
+      "values": [
+        [
+          0.3735316059322034
+        ],
+        [
+          0.39126365975103733
+        ],
+        [
+          0.38073214285714285
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "syntect",
+      "input": "scanner.ts",
+      "values": [],
+      "failure": "doesn't have the language"
+    },
+    {
+      "section": "open",
+      "crate": "tree-sitter-highlight",
+      "input": "scanner.ts",
+      "values": [
+        [
+          13.732661375
+        ],
+        [
+          13.67864575
+        ],
+        [
+          13.953776
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "argparse.py",
+      "values": [
+        [
+          0.187572332
+        ],
+        [
+          0.17812023431734317
+        ],
+        [
+          0.18944436553030303
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "argparse.py",
+      "values": [
+        [
+          0.1852763207920792
+        ],
+        [
+          0.17738526883910388
+        ],
+        [
+          0.19547253672316386
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "syntect",
+      "input": "argparse.py",
+      "values": [
+        [
+          0.3917714039215686
+        ],
+        [
+          0.40393372440944886
+        ],
+        [
+          0.4144417357723577
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "tree-sitter-highlight",
+      "input": "argparse.py",
+      "values": [
+        [
+          8.3012760625
+        ],
+        [
+          6.5695625
+        ],
+        [
+          6.472599
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "server.go",
+      "values": [
+        [
+          0.33603953205128206
+        ],
+        [
+          0.2845979476923077
+        ],
+        [
+          0.299500855882353
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "server.go",
+      "values": [
+        [
+          0.28230636503067486
+        ],
+        [
+          0.28033283183183183
+        ],
+        [
+          0.28475387500000005
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "syntect",
+      "input": "server.go",
+      "values": [
+        [
+          1.1861862409638553
+        ],
+        [
+          1.2270136865671641
+        ],
+        [
+          1.1937675662650604
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "tree-sitter-highlight",
+      "input": "server.go",
+      "values": [
+        [
+          7.283211285714285
+        ],
+        [
+          7.128255928571428
+        ],
+        [
+          7.148258928571428
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          0.7348828345864661
+        ],
+        [
+          0.7305527777777777
+        ],
+        [
+          0.7157159618320611
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          0.7503790373134328
+        ],
+        [
+          0.7385991865671642
+        ],
+        [
+          0.7172491007194244
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "syntect",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          2.959647058823529
+        ],
+        [
+          2.988608342857143
+        ],
+        [
+          2.8732891515151517
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "tree-sitter-highlight",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          17.38072916666667
+        ],
+        [
+          18.376507
+        ],
+        [
+          17.645993
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "twitter.json",
+      "values": [
+        [
+          0.8051482666666666
+        ],
+        [
+          0.8212715423728814
+        ],
+        [
+          0.8610111166666666
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "twitter.json",
+      "values": [
+        [
+          0.9146798846153847
+        ],
+        [
+          0.917120283018868
+        ],
+        [
+          0.9123832547169811
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "syntect",
+      "input": "twitter.json",
+      "values": [
+        [
+          1.220697253164557
+        ],
+        [
+          1.2411866883116882
+        ],
+        [
+          1.2248380125
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "tree-sitter-highlight",
+      "input": "twitter.json",
+      "values": [
+        [
+          17.616902833333334
+        ],
+        [
+          18.33159716666667
+        ],
+        [
+          18.023354166666667
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          1.1869786666666668
+        ],
+        [
+          1.1728135
+        ],
+        [
+          1.1844895833333333
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          1.2318249047619048
+        ],
+        [
+          1.1806797108433735
+        ],
+        [
+          1.153510788235294
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "syntect",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          3.5764642857142857
+        ],
+        [
+          3.6139413333333334
+        ],
+        [
+          3.5400193571428575
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "tree-sitter-highlight",
+      "input": "RELEASES.md",
+      "values": [],
+      "failure": "doesn't have the language"
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          44.371708500000004
+        ],
+        [
+          43.369375
+        ],
+        [
+          41.69144433333334
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          42.50420833333333
+        ],
+        [
+          43.66231933333333
+        ],
+        [
+          42.290972000000004
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "syntect",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          450.006459
+        ],
+        [
+          460.81575000000004
+        ],
+        [
+          444.763959
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "tree-sitter-highlight",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          32.7257605
+        ],
+        [
+          30.889218749999998
+        ],
+        [
+          30.3540625
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          25.186739499999998
+        ],
+        [
+          24.423052000000002
+        ],
+        [
+          25.241354
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          25.820375
+        ],
+        [
+          25.124010499999997
+        ],
+        [
+          24.16494775
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "syntect",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          1222.77575
+        ],
+        [
+          809.78675
+        ],
+        [
+          812.9091659999999
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "open",
+      "crate": "tree-sitter-highlight",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          26.043396
+        ],
+        [
+          24.90084375
+        ],
+        [
+          26.20133325
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "vec.rs",
+      "values": [
+        [
+          844319.0,
+          844399.0,
+          9700.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "vec.rs",
+      "values": [
+        [
+          908535.0,
+          908599.0,
+          9895.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "syntect",
+      "input": "vec.rs",
+      "values": [
+        [
+          6842955.0,
+          6851955.0,
+          1179402.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "tree-sitter-highlight",
+      "input": "vec.rs",
+      "values": [
+        [
+          3874526.0,
+          3874526.0,
+          43218.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "jquery.js",
+      "values": [
+        [
+          2959052.0,
+          3482928.0,
+          42124.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "jquery.js",
+      "values": [
+        [
+          2959180.0,
+          3483056.0,
+          42121.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "syntect",
+      "input": "jquery.js",
+      "values": [
+        [
+          33304586.0,
+          33313506.0,
+          2736336.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "tree-sitter-highlight",
+      "input": "jquery.js",
+      "values": [
+        [
+          7833191.0,
+          7833191.0,
+          70785.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "scanner.ts",
+      "values": [
+        [
+          1332504.0,
+          2482484.0,
+          21143.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "scanner.ts",
+      "values": [
+        [
+          1332760.0,
+          2482740.0,
+          21140.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "syntect",
+      "input": "scanner.ts",
+      "values": [],
+      "failure": "doesn't have the language"
+    },
+    {
+      "section": "document",
+      "crate": "tree-sitter-highlight",
+      "input": "scanner.ts",
+      "values": [
+        [
+          6063401.0,
+          6063401.0,
+          56257.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "argparse.py",
+      "values": [
+        [
+          1047583.0,
+          1277463.0,
+          9968.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "argparse.py",
+      "values": [
+        [
+          1047711.0,
+          1277591.0,
+          9965.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "syntect",
+      "input": "argparse.py",
+      "values": [
+        [
+          3729288.0,
+          3739216.0,
+          976602.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "tree-sitter-highlight",
+      "input": "argparse.py",
+      "values": [
+        [
+          2520133.0,
+          2520133.0,
+          22448.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "server.go",
+      "values": [
+        [
+          1598389.0,
+          2444413.0,
+          17028.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "server.go",
+      "values": [
+        [
+          1598517.0,
+          2444541.0,
+          17025.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "syntect",
+      "input": "server.go",
+      "values": [
+        [
+          4749271.0,
+          4758367.0,
+          620044.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "tree-sitter-highlight",
+      "input": "server.go",
+      "values": [
+        [
+          2539242.0,
+          2539242.0,
+          27334.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          2705432.0,
+          2869536.0,
+          48041.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          2705560.0,
+          2869664.0,
+          48038.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "syntect",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          18121142.0,
+          18136310.0,
+          2108324.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "tree-sitter-highlight",
+      "input": "bootstrap.css",
+      "values": [
+        [
+          5813646.0,
+          5813646.0,
+          48370.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "twitter.json",
+      "values": [
+        [
+          3423330.0,
+          3423714.0,
+          42842.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "twitter.json",
+      "values": [
+        [
+          3660134.0,
+          3660390.0,
+          42612.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "syntect",
+      "input": "twitter.json",
+      "values": [
+        [
+          38929866.0,
+          38938826.0,
+          1228979.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "tree-sitter-highlight",
+      "input": "twitter.json",
+      "values": [
+        [
+          9188041.0,
+          9188041.0,
+          73760.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          4646429.0,
+          4929109.0,
+          71826.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          4645533.0,
+          4928213.0,
+          71822.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "syntect",
+      "input": "RELEASES.md",
+      "values": [
+        [
+          28163882.0,
+          28173234.0,
+          2633443.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "tree-sitter-highlight",
+      "input": "RELEASES.md",
+      "values": [],
+      "failure": "doesn't have the language"
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          1421605.0,
+          15689967.0,
+          8261.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          1421733.0,
+          15690079.0,
+          8258.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "syntect",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          4289621.0,
+          5363173.0,
+          1523650.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "tree-sitter-highlight",
+      "input": "jquery.min.js",
+      "values": [
+        [
+          7064274.0,
+          7064274.0,
+          70196.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          1010385.0,
+          4261061.0,
+          11765.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "forgo_lib_syntax_highlight (TextMate)",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          1010513.0,
+          4261189.0,
+          11762.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "syntect",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          8628755.0,
+          8648043.0,
+          782673.0
+        ]
+      ],
+      "failure": null
+    },
+    {
+      "section": "document",
+      "crate": "tree-sitter-highlight",
+      "input": "bootstrap.min.css",
+      "values": [
+        [
+          5456147.0,
+          5456147.0,
+          46788.0
+        ]
+      ],
+      "failure": null
+    }
+  ]
+}

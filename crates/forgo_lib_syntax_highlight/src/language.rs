@@ -34,6 +34,9 @@ pub struct Language {
     first_line: Option<String>,
     scope: String,
     pub(crate) grammar: Grammar,
+    /// Its configuration's JSON, and that read when first wanted.
+    configuration: Option<&'static str>,
+    read: OnceLock<Option<crate::Configuration>>,
 }
 
 /// How a language's lines are turned into scopes.
@@ -61,6 +64,7 @@ const PLAIN: textmate::BuiltinLanguage = textmate::BuiltinLanguage {
     patterns: &[],
     first_line: None,
     scope: "text.plain",
+    configuration: None,
 };
 
 impl Language {
@@ -167,6 +171,40 @@ impl Language {
     /// The file extensions it is for, with their dots (`.rs`).
     pub fn extensions(&self) -> &[String] {
         &self.extensions
+    }
+
+    /// How VS Code edits it (comments, brackets, pairs closed as they're
+    /// typed, indentation and folding rules): its
+    /// `language-configuration.json`, read the first time it's wanted. A
+    /// built-in language's, if VS Code has one.
+    pub fn configuration(&self) -> Option<&crate::Configuration> {
+        self.read
+            .get_or_init(|| crate::Configuration::from_json(self.configuration?).ok())
+            .as_ref()
+    }
+
+    /// The language with `configuration` as its configuration: for a
+    /// language made from grammars added at runtime ([`Grammars`]), whose
+    /// `language-configuration.json` comes separately.
+    ///
+    /// ```
+    /// use forgo_lib_syntax_highlight::{Configuration, Grammars};
+    ///
+    /// let mut grammars = Grammars::new();
+    /// grammars.add_json(r#"{ "scopeName": "source.demo", "patterns": [] }"#)?;
+    /// let demo = grammars
+    ///     .language("source.demo")
+    ///     .unwrap()
+    ///     .with_configuration(Configuration::from_json(r#"{ "comments": { "lineComment": "--" } }"#)?);
+    /// assert_eq!(demo.configuration().unwrap().line_comment(), Some("--"));
+    /// # Ok::<(), forgo_lib_syntax_highlight::Error>(())
+    /// ```
+    pub fn with_configuration(self, configuration: crate::Configuration) -> Language {
+        Language {
+            configuration: None,
+            read: OnceLock::from(Some(configuration)),
+            ..self
+        }
     }
 
     /// The scope of all its code: `source.rust`, `text.plain`.
@@ -295,6 +333,8 @@ fn builtin_at(i: usize) -> &'static Language {
             } else {
                 builtin_grammar(l.id)
             },
+            configuration: l.configuration,
+            read: OnceLock::new(),
         }
     })
 }
@@ -426,6 +466,8 @@ impl Grammars {
                 registry: Some(Arc::new(self.registry.clone())),
                 compiled: OnceLock::new(),
             },
+            configuration: None,
+            read: OnceLock::new(),
         })
     }
 }

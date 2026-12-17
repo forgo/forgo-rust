@@ -136,6 +136,25 @@ let out = h.to_ansi("hello\n", &ansi::Options::new(Theme::solarized_dark()).with
 assert_eq!(out, "\x1b[38;5;246mhello\x1b[0m\n");
 ```
 
+## While editing
+
+A `Document` keeps an edited text's highlighting up to date: an edit
+highlights its lines again, and the lines after it only as far as their
+highlighting changes.
+
+```rust
+use forgo_lib_syntax_highlight::{Document, Language, Position, html};
+
+let mut doc = Document::new(Language::find("c").unwrap(), "/* a */\nint x;\n");
+// Taking the comment's end away puts the next line in the comment.
+doc.edit(Position::new(0, 5), Position::new(0, 7), "");
+doc.highlight(usize::MAX);
+assert_eq!(doc.take_changed(), Some(0..3));
+let mut w = html::Writer::new(&html::Options::scopes().with_pre(false));
+doc.render_line(1, &mut w);
+assert!(w.finish().contains("hl-comment.block.c"));
+```
+
 ## Markdown's code blocks
 
 With the `markdown` feature, HTML options are a highlighter for

@@ -225,8 +225,21 @@ fn next_line() -> u64 {
 
 pub(crate) type Stack = Arc<Frame>;
 
+/// A frame, in one kept from the pool if there is one (its allocation
+/// used again).
+fn make_frame(pool: &mut Vec<Stack>, frame: Frame) -> Stack {
+    if let Some(mut s) = pool.pop()
+        && let Some(f) = Arc::get_mut(&mut s)
+    {
+        *f = frame;
+        return s;
+    }
+    Arc::new(frame)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push(
+    pool: &mut Vec<Stack>,
     parent: &Stack,
     rule: RuleId,
     line: u64,
@@ -237,21 +250,24 @@ fn push(
     name_scopes: Scopes,
     content_scopes: Scopes,
 ) -> Stack {
-    Arc::new(Frame {
-        parent: Some(parent.clone()),
-        rule,
-        enter_pos,
-        anchor_pos,
-        line,
-        begin_captured_eol,
-        end_rule,
-        name_scopes,
-        content_scopes,
-        depth: parent.depth + 1,
-    })
+    make_frame(
+        pool,
+        Frame {
+            parent: Some(parent.clone()),
+            rule,
+            enter_pos,
+            anchor_pos,
+            line,
+            begin_captured_eol,
+            end_rule,
+            name_scopes,
+            content_scopes,
+            depth: parent.depth + 1,
+        },
+    )
 }
 
-fn with_content(s: &Stack, content: Scopes) -> Stack {
+fn with_content(pool: &mut Vec<Stack>, s: &Stack, content: Scopes) -> Stack {
     // No content name: the same scopes, the same frame.
     let same = match (&s.content_scopes, &content) {
         (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -261,36 +277,42 @@ fn with_content(s: &Stack, content: Scopes) -> Stack {
     if same {
         return s.clone();
     }
-    Arc::new(Frame {
-        parent: s.parent.clone(),
-        rule: s.rule,
-        enter_pos: s.enter_pos,
-        anchor_pos: s.anchor_pos,
-        line: s.line,
-        begin_captured_eol: s.begin_captured_eol,
-        end_rule: s.end_rule.clone(),
-        name_scopes: s.name_scopes.clone(),
-        content_scopes: content,
-        depth: s.depth,
-    })
+    make_frame(
+        pool,
+        Frame {
+            parent: s.parent.clone(),
+            rule: s.rule,
+            enter_pos: s.enter_pos,
+            anchor_pos: s.anchor_pos,
+            line: s.line,
+            begin_captured_eol: s.begin_captured_eol,
+            end_rule: s.end_rule.clone(),
+            name_scopes: s.name_scopes.clone(),
+            content_scopes: content,
+            depth: s.depth,
+        },
+    )
 }
 
-fn with_end_rule(s: &Stack, end: &str) -> Stack {
+fn with_end_rule(pool: &mut Vec<Stack>, s: &Stack, end: &str) -> Stack {
     if s.end_rule.as_deref() == Some(end) {
         return s.clone();
     }
-    Arc::new(Frame {
-        parent: s.parent.clone(),
-        rule: s.rule,
-        enter_pos: s.enter_pos,
-        anchor_pos: s.anchor_pos,
-        line: s.line,
-        begin_captured_eol: s.begin_captured_eol,
-        end_rule: Some(end.into()),
-        name_scopes: s.name_scopes.clone(),
-        content_scopes: s.content_scopes.clone(),
-        depth: s.depth,
-    })
+    make_frame(
+        pool,
+        Frame {
+            parent: s.parent.clone(),
+            rule: s.rule,
+            enter_pos: s.enter_pos,
+            anchor_pos: s.anchor_pos,
+            line: s.line,
+            begin_captured_eol: s.begin_captured_eol,
+            end_rule: Some(end.into()),
+            name_scopes: s.name_scopes.clone(),
+            content_scopes: s.content_scopes.clone(),
+            depth: s.depth,
+        },
+    )
 }
 
 fn pop(s: &Stack) -> Stack {
@@ -380,6 +402,19 @@ impl Tokens {
     }
 }
 
+/// Frames kept for pushing again.
+const FRAMES: usize = 64;
+
+/// The VM's backtracking stack is let go of past this many frames (32
+/// bytes each) after a line, and past the second when idle.
+const LINE_FRAMES: usize = 1 << 16;
+const IDLE_FRAMES: usize = 1 << 12;
+/// When idle, what's remembered for scanners is let go of if more than
+/// this many have some (a whole text has had many; a keystroke's line a
+/// few), and the line buffer past this many bytes.
+const IDLE_SCANNERS: usize = 32;
+const IDLE_TEXT: usize = 1 << 12;
+
 /// Retokenized captures nested deeper than this are left as they are.
 const MAX_NESTING: u32 = 64;
 /// Scanners for patterns with back references filled in, kept up to this
@@ -407,6 +442,8 @@ pub(crate) struct Tokenizer<'g> {
     injected: Option<(Scopes, Vec<bool>)>,
     /// Lists for [`Tokenizer::handle_captures`], kept for the next.
     spare: Vec<Vec<(Scopes, usize)>>,
+    /// Frames popped that nothing else held, kept for the next pushed.
+    frames: Vec<Stack>,
     /// The line with its newline, kept for the next.
     text: String,
     /// Scope names, kept for matching injections' selectors.
@@ -427,6 +464,7 @@ impl<'g> Tokenizer<'g> {
             line: 0,
             injected: None,
             spare: Vec::new(),
+            frames: Vec::new(),
             text: String::new(),
             names: Vec::new(),
             whiles: Vec::new(),
@@ -464,6 +502,33 @@ impl<'g> Tokenizer<'g> {
         (tokens, stack)
     }
 
+    /// Done with a frame: kept for the next push, if nothing else holds it
+    /// (what it holds let go).
+    fn done_with(&mut self, mut s: Stack) {
+        if self.frames.len() < FRAMES
+            && let Some(f) = Arc::get_mut(&mut s)
+        {
+            f.parent = None;
+            f.end_rule = None;
+            f.name_scopes = None;
+            f.content_scopes = None;
+            self.frames.push(s);
+        }
+    }
+
+    /// `stack` popped, the frame done with.
+    fn pop_into(&mut self, stack: &mut Stack) {
+        let parent = pop(stack);
+        let old = std::mem::replace(stack, parent);
+        self.done_with(old);
+    }
+
+    /// `stack` replaced by `next`, the frame done with.
+    fn replace(&mut self, stack: &mut Stack, next: Stack) {
+        let old = std::mem::replace(stack, next);
+        self.done_with(old);
+    }
+
     /// Tokenizes `line` (without its line break) after `prev` (`None` for
     /// the first line), into `tokens` (emptied first: a list kept from line
     /// to line doesn't allocate). The tokens cover the line and the `\n`
@@ -493,7 +558,19 @@ impl<'g> Tokenizer<'g> {
         let stack = self.tokenize_string(&text, first, 0, stack, &mut out, true, 0);
         self.text = text;
         *tokens = out.tokens;
+        // A long line can grow the VM's stack to megabytes.
+        self.cache.trim(LINE_FRAMES);
         stack
+    }
+
+    /// Lets go of the buffers kept between lines, past a small size: for a
+    /// highlighter kept while idle (a document all highlighted).
+    pub(crate) fn trim(&mut self) {
+        self.memo.trim(IDLE_SCANNERS);
+        self.cache.trim(IDLE_FRAMES);
+        if self.text.capacity() > IDLE_TEXT {
+            self.text = String::new();
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -529,7 +606,8 @@ impl<'g> Tokenizer<'g> {
             if matched == END_RULE {
                 let popped_rule = stack.rule;
                 out.produce(&stack.content_scopes, start0);
-                stack = with_content(&stack, stack.name_scopes.clone());
+                let next = with_content(&mut self.frames, &stack, stack.name_scopes.clone());
+                self.replace(&mut stack, next);
                 if let Kind::BeginEnd { end_captures, .. } = &g.rule(popped_rule).kind {
                     self.handle_captures(
                         line,
@@ -542,8 +620,8 @@ impl<'g> Tokenizer<'g> {
                     );
                 }
                 out.produce(&stack.content_scopes, end0);
-                let popped = stack.clone();
-                stack = pop(&stack);
+                let parent = pop(&stack);
+                let popped = std::mem::replace(&mut stack, parent);
                 anchor = popped.anchor(self.line);
                 if !advanced && popped.enter(self.line) == line_pos as i64 {
                     // Pushed and popped without advancing: stop.
@@ -551,12 +629,14 @@ impl<'g> Tokenizer<'g> {
                     out.produce(&stack.content_scopes, line_length);
                     return stack;
                 }
+                self.done_with(popped);
             } else {
                 let rule = g.rule(matched);
                 out.produce(&stack.content_scopes, start0);
                 let before = stack.clone();
                 let names = push_name(&stack.content_scopes, rule, line, Some(&caps));
                 stack = push(
+                    &mut self.frames,
                     &stack,
                     matched,
                     self.line,
@@ -585,13 +665,15 @@ impl<'g> Tokenizer<'g> {
                         out.produce(&stack.content_scopes, end0);
                         anchor = end0 as i64;
                         let content = push_content_name(&names, rule, line, &caps);
-                        stack = with_content(&stack, content);
+                        let next = with_content(&mut self.frames, &stack, content);
+                        self.replace(&mut stack, next);
                         if end.has_back_references {
                             let resolved = end.resolve_back_references(line, &caps);
-                            stack = with_end_rule(&stack, &resolved);
+                            let next = with_end_rule(&mut self.frames, &stack, &resolved);
+                            self.replace(&mut stack, next);
                         }
                         if !advanced && same_rule(&before, &stack, self.line) {
-                            stack = pop(&stack);
+                            self.pop_into(&mut stack);
                             out.produce(&stack.content_scopes, line_length);
                             return stack;
                         }
@@ -613,13 +695,15 @@ impl<'g> Tokenizer<'g> {
                         out.produce(&stack.content_scopes, end0);
                         anchor = end0 as i64;
                         let content = push_content_name(&names, rule, line, &caps);
-                        stack = with_content(&stack, content);
+                        let next = with_content(&mut self.frames, &stack, content);
+                        self.replace(&mut stack, next);
                         if while_.has_back_references {
                             let resolved = while_.resolve_back_references(line, &caps);
-                            stack = with_end_rule(&stack, &resolved);
+                            let next = with_end_rule(&mut self.frames, &stack, &resolved);
+                            self.replace(&mut stack, next);
                         }
                         if !advanced && same_rule(&before, &stack, self.line) {
-                            stack = pop(&stack);
+                            self.pop_into(&mut stack);
                             out.produce(&stack.content_scopes, line_length);
                             return stack;
                         }
@@ -635,16 +719,16 @@ impl<'g> Tokenizer<'g> {
                             nesting,
                         );
                         out.produce(&stack.content_scopes, end0);
-                        stack = pop(&stack);
+                        self.pop_into(&mut stack);
                         if !advanced {
-                            stack = pop(&stack);
+                            self.pop_into(&mut stack);
                             out.produce(&stack.content_scopes, line_length);
                             return stack;
                         }
                     }
                     Kind::IncludeOnly { .. } | Kind::Capture { .. } => {
                         // A scanner holds no such rule.
-                        stack = pop(&stack);
+                        self.pop_into(&mut stack);
                     }
                 }
             }
@@ -931,6 +1015,7 @@ impl<'g> Tokenizer<'g> {
                 let names = push_name(&stack.content_scopes, rule, line, Some(caps));
                 let content = push_content_name(&names, rule, line, caps);
                 let clone = push(
+                    &mut self.frames,
                     stack,
                     retokenize,
                     self.line,

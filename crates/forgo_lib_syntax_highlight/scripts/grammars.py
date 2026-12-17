@@ -8,7 +8,10 @@ scripts/fetch-vscode.sh):
 - src/textmate/builtin.rs: the grammars and languages, each behind the
   features that need it;
 - grammars/languages.json: each language's id, aliases, extensions, file
-  names and scope, for loading grammars on demand;
+  names, scope and configuration file, for loading grammars on demand;
+- grammars/configurations/<file>.json: each language's configuration
+  (VS Code's language-configuration.json: comments, brackets, indentation
+  and folding rules), minified;
 - grammars/NOTICES.md: where each grammar comes from, and the licences of
   their upstream projects (from VS Code's cgmanifest.json files and its
   ThirdPartyNotices.txt);
@@ -75,6 +78,8 @@ for ext in sorted(os.listdir(ext_root)):
                     info[dst].append(v)
         if isinstance(l.get("firstLine"), str):
             info["first_line"] = l["firstLine"]
+        if isinstance(l.get("configuration"), str):
+            info["configuration"] = os.path.normpath(os.path.join(ext, l["configuration"]))
     cg = os.path.join(ext_root, ext, "cgmanifest.json")
     if os.path.exists(cg):
         manifests[ext] = json.load(open(cg)).get("registrations", [])
@@ -189,6 +194,65 @@ PROGRAMS_DIR = os.path.join(OUT_DIR, "programs")
 os.makedirs(PROGRAMS_DIR, exist_ok=True)
 
 
+def jsonc(text):
+    """JSON with comments and trailing commas, read: comments dropped
+    (not inside strings), a comma before `}` or `]` dropped."""
+    out = []
+    comma = False
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if c.isspace():
+            i += 1
+            continue
+        if c == ",":
+            comma = True
+            i += 1
+            continue
+        if comma and c not in "}]":
+            out.append(",")
+        comma = False
+        if c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            out.append(text[i : j + 1])
+            i = j + 1
+            continue
+        out.append(c)
+        i += 1
+    return json.loads("".join(out))
+
+
+CONFIG_DIR = os.path.join(OUT_DIR, "configurations")
+os.makedirs(CONFIG_DIR, exist_ok=True)
+for name in os.listdir(CONFIG_DIR):
+    os.remove(os.path.join(CONFIG_DIR, name))
+config_file = {}  # the extension's path -> the file written
+
+
+def configuration(info):
+    """The language's configuration, written once, as a Rust expression."""
+    path = info.get("configuration")
+    if not path or not os.path.exists(os.path.join(DATA, "extensions", path)):
+        return "None"
+    if path not in config_file:
+        name = path.replace("/", ".")
+        data = jsonc(open(os.path.join(DATA, "extensions", path), encoding="utf-8").read())
+        with open(os.path.join(CONFIG_DIR, name), "w", encoding="utf-8") as f:
+            f.write(json.dumps(data, separators=(",", ":"), ensure_ascii=False))
+        config_file[path] = name
+    return 'Some(include_str!("../../grammars/configurations/%s"))' % config_file[path]
+
+
 def rust_str(s):
     out = []
     for c in s:
@@ -255,8 +319,8 @@ for lid in sorted(grammar_of):
     rs.append('    #[cfg(feature = "lang-%s")]' % lid)
     first = "Some(%s)" % rust_str(info["first_line"]) if info["first_line"] else "None"
     rs.append(
-        "    v.push(BuiltinLanguage { id: %s, aliases: %s, extensions: %s, filenames: %s, patterns: %s, first_line: %s, scope: %s });"
-        % (rust_str(lid), strs(info["aliases"]), strs(info["extensions"]), strs(info["filenames"]), strs(info["patterns"]), first, rust_str(scope))
+        "    v.push(BuiltinLanguage { id: %s, aliases: %s, extensions: %s, filenames: %s, patterns: %s, first_line: %s, scope: %s, configuration: %s });"
+        % (rust_str(lid), strs(info["aliases"]), strs(info["extensions"]), strs(info["filenames"]), strs(info["patterns"]), first, rust_str(scope), configuration(info))
     )
 rs.append("    v")
 rs.append("}")
@@ -275,6 +339,8 @@ for lid in sorted(grammar_of):
         "extensions": info["extensions"],
         "filenames": info["filenames"],
         "scope": scope,
+        # Its language configuration, in configurations/ (or null).
+        "configuration": config_file.get(info.get("configuration")),
     })
 with open(os.path.join(OUT_DIR, "languages.json"), "w", encoding="utf-8") as f:
     json.dump(manifest, f, separators=(",", ":"), ensure_ascii=False)
@@ -298,6 +364,9 @@ md.append("projects; each is listed below with the project it comes from (VS Cod
 md.append("`cgmanifest.json`), and then those projects' licence notices, as VS Code's")
 md.append("`ThirdPartyNotices.txt` gives them. Grammars without an upstream project")
 md.append("are VS Code's own.")
+md.append("")
+md.append("`configurations/` holds the languages' `language-configuration.json`")
+md.append("files from the same commit (VS Code's own, MIT), minified.")
 md.append("")
 md.append("| Grammar | VS Code extension | Upstream | Licence |")
 md.append("|---|---|---|---|")

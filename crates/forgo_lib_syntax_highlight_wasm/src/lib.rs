@@ -11,6 +11,9 @@
 //! assert!(html.contains("<span class=\"hl-constant.language.json\">true</span>"));
 //! ```
 //!
+//! [`Document`] keeps a text being edited highlighted as it changes, for an
+//! editor in the page.
+//!
 //! Grammars beyond those compiled in are added at runtime with
 //! [`add_grammar`] (the wrapper fetches them, and what they include, from
 //! the minified `grammars/` of forgo_lib_syntax_highlight).
@@ -25,11 +28,15 @@
 #[doc = include_str!("../README.md")]
 pub struct ReadmeDoctests;
 
+mod document;
 #[cfg(feature = "wasm")]
 mod js;
 
+pub use document::{Document, Keystroke};
+
 use forgo_lib_syntax_highlight::{
-    CssOptions, FontStyle, Grammars, Highlighter, Language, Render, Scope, Style, Theme, ansi, html,
+    Configuration, CssOptions, FontStyle, Grammars, Highlighter, Language, Render, Scope, Style,
+    Theme, ansi, html,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -38,7 +45,11 @@ use std::collections::HashMap;
 struct Added {
     grammars: Grammars,
     names: HashMap<String, String>,
-    languages: HashMap<String, Language>,
+    /// Each added grammar's language, made for the grammars as they were
+    /// and kept for the program's life (documents hold them).
+    languages: HashMap<String, &'static Language>,
+    /// Configurations added, by scope.
+    configurations: HashMap<String, Configuration>,
 }
 
 thread_local! {
@@ -46,31 +57,40 @@ thread_local! {
         grammars: Grammars::builtin(),
         names: HashMap::new(),
         languages: HashMap::new(),
+        configurations: HashMap::new(),
     });
 }
 
-/// Runs `f` with the language `name` names: a grammar added under that
-/// name or scope, else a built-in language by name, alias or extension.
-fn with_language<R>(name: &str, f: impl FnOnce(&Language) -> R) -> Result<R, String> {
-    let mut f = Some(f);
+/// The language `name` names: a grammar added under that name or scope,
+/// else a built-in language by name, alias or extension. An added
+/// grammar's language is made once for the grammars added so far, and kept
+/// for the program's life (adding a grammar makes it again; the one made
+/// before stays, for the documents that hold it).
+fn static_language(name: &str) -> Result<&'static Language, String> {
     let added = ADDED.with(|a| {
         let mut a = a.borrow_mut();
         let scope = a.names.get(name).cloned()?;
-        if !a.languages.contains_key(&scope) {
-            let language = a.grammars.language(&scope)?;
-            a.languages.insert(scope.clone(), language);
+        if let Some(&language) = a.languages.get(&scope) {
+            return Some(language);
         }
-        // Highlighting doesn't come back here: holding the grammars is fine.
-        let language = a.languages.get(&scope)?;
-        f.take().map(|f| f(language))
+        let mut language = a.grammars.language(&scope)?;
+        if let Some(c) = a.configurations.get(&scope) {
+            language = language.with_configuration(c.clone());
+        }
+        let language: &'static Language = Box::leak(Box::new(language));
+        a.languages.insert(scope, language);
+        Some(language)
     });
-    if let Some(r) = added {
-        return Ok(r);
+    match added {
+        Some(language) => Ok(language),
+        None => Language::find(name)
+            .ok_or_else(|| format!("no language named {name:?}: add its grammar first")),
     }
-    match (Language::find(name), f) {
-        (Some(language), Some(f)) => Ok(f(language)),
-        _ => Err(format!("no language named {name:?}: add its grammar first")),
-    }
+}
+
+/// Runs `f` with the language `name` names (see [`static_language`]).
+fn with_language<R>(name: &str, f: impl FnOnce(&Language) -> R) -> Result<R, String> {
+    Ok(f(static_language(name)?))
 }
 
 fn theme(name: &str) -> Result<&'static Theme, String> {
@@ -159,6 +179,77 @@ pub fn colors(theme_name: &str) -> Result<Vec<String>, String> {
     ])
 }
 
+/// The colours of an editor drawn with a built-in theme, as VS Code draws
+/// it: pairs of a name and a colour (`#rrggbb` or `#rrggbbaa`), the
+/// theme's or, where it sets none, VS Code's default for a light or dark
+/// theme. Then `bracket.N` for the bracket colours in turn (those not
+/// transparent).
+pub fn editor_colors(theme_name: &str) -> Result<Vec<String>, String> {
+    use forgo_lib_syntax_highlight::{Color, ThemeKind};
+    let theme = theme(theme_name)?;
+    let dark = matches!(theme.kind(), ThemeKind::Dark | ThemeKind::HighContrastDark);
+    let hex = |c: Color| c.to_string();
+    // VS Code's defaults (editorColorRegistry.ts), dark then light.
+    let defaults: [(&str, &str, &str); 9] = [
+        ("editorCursor.foreground", "#aeafad", "#000000"),
+        ("editor.selectionBackground", "#264f78", "#add6ff"),
+        ("editor.lineHighlightBackground", "#00000000", "#00000000"),
+        ("editorLineNumber.foreground", "#858585", "#237893"),
+        ("editorLineNumber.activeForeground", "#c6c6c6", "#0b216f"),
+        ("editorBracketMatch.background", "#0064001a", "#0064001a"),
+        ("editorBracketMatch.border", "#888888", "#b9b9b9"),
+        (
+            "editorBracketHighlight.unexpectedBracket.foreground",
+            "#ff1212cc",
+            "#ff1212cc",
+        ),
+        ("editorIndentGuide.background1", "#404040", "#d3d3d3"),
+    ];
+    let mut out = Vec::new();
+    for (name, d, l) in defaults {
+        out.push(name.to_string());
+        out.push(
+            theme
+                .color(name)
+                .map_or_else(|| (if dark { d } else { l }).to_string(), hex),
+        );
+    }
+    let brackets: [(&str, &str); 6] = if dark {
+        [
+            ("1", "#ffd700"),
+            ("2", "#da70d6"),
+            ("3", "#179fff"),
+            ("4", ""),
+            ("5", ""),
+            ("6", ""),
+        ]
+    } else {
+        [
+            ("1", "#0431fa"),
+            ("2", "#319331"),
+            ("3", "#7b3814"),
+            ("4", ""),
+            ("5", ""),
+            ("6", ""),
+        ]
+    };
+    let mut n = 0;
+    for (i, d) in brackets {
+        let color = theme
+            .color(&format!("editorBracketHighlight.foreground{i}"))
+            .map(hex)
+            .unwrap_or_else(|| d.to_string());
+        // Transparent ones aren't in the turn.
+        if color.is_empty() || (color.len() == 9 && color.ends_with("00")) {
+            continue;
+        }
+        out.push(format!("bracket.{n}"));
+        out.push(color);
+        n += 1;
+    }
+    Ok(out)
+}
+
 /// The built-in themes' names.
 pub fn themes() -> Vec<String> {
     Theme::builtin_names().map(String::from).collect()
@@ -177,6 +268,25 @@ pub fn add_grammar(json: &str, names: Vec<String>) -> Result<String, String> {
             a.names.insert(n, scope.clone());
         }
         Ok(scope)
+    })
+}
+
+/// Adds a language configuration (VS Code's `language-configuration.json`:
+/// comments, brackets, pairs, on-enter rules) to the grammar added under
+/// `name` (or its scope): documents made after it edit by it.
+pub fn add_configuration(name: &str, json: &str) -> Result<(), String> {
+    let configuration = Configuration::from_json(json).map_err(|e| e.to_string())?;
+    ADDED.with(|a| {
+        let mut a = a.borrow_mut();
+        let scope = a
+            .names
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("no grammar added as {name:?}: add it first"))?;
+        a.configurations.insert(scope.clone(), configuration);
+        // Made again, with it.
+        a.languages.remove(&scope);
+        Ok(())
     })
 }
 
@@ -204,19 +314,7 @@ pub struct Ranges {
 /// Custom Highlight API. Text in the theme's default colours has no range.
 /// The API styles colours and decorations, not italic or bold.
 pub fn ranges(code: &str, language: &str, theme_name: &str) -> Result<Ranges, String> {
-    let theme = theme(theme_name)?;
-    let mut r = RangeRender {
-        theme,
-        default: theme.default_style(),
-        open: Vec::new(),
-        at: 0,
-        styles: HashMap::new(),
-        out: Ranges {
-            offsets: Vec::new(),
-            names: Vec::new(),
-            css: String::new(),
-        },
-    };
+    let mut r = RangeRender::new(theme(theme_name)?);
     with_language(language, |l| Highlighter::new(l).render(code, &mut r))?;
     Ok(r.out)
 }
@@ -229,6 +327,23 @@ struct RangeRender {
     at: u32,
     styles: HashMap<Style, u32>,
     out: Ranges,
+}
+
+impl RangeRender {
+    fn new(theme: &'static Theme) -> RangeRender {
+        RangeRender {
+            theme,
+            default: theme.default_style(),
+            open: Vec::new(),
+            at: 0,
+            styles: HashMap::new(),
+            out: Ranges {
+                offsets: Vec::new(),
+                names: Vec::new(),
+                css: String::new(),
+            },
+        }
+    }
 }
 
 impl Render for RangeRender {
@@ -372,6 +487,26 @@ mod tests {
     }
 
     #[test]
+    fn configurations_added_at_runtime() {
+        add_grammar(
+            r#"{ "scopeName": "source.conf-demo", "patterns": [] }"#,
+            vec!["conf-demo".into()],
+        )
+        .unwrap();
+        assert!(add_configuration("no-such", "{}").is_err());
+        add_configuration(
+            "conf-demo",
+            r##"{ "brackets": [["{", "}"]], "comments": { "lineComment": "#" } }"##,
+        )
+        .unwrap();
+        let mut doc = Document::new("x {", "conf-demo").unwrap();
+        let k = doc.enter([0, 3], [0, 3], "  ").unwrap();
+        assert_eq!(k.text, "\n  ");
+        let k = doc.toggle_line_comment([0, 0], [0, 0]).unwrap().unwrap();
+        assert_eq!(k.text, "# x {");
+    }
+
+    #[test]
     fn ranges_count_utf16() {
         let r = ranges("[\"é😀\", true]", "json", "github-dark-default").unwrap();
         assert_eq!(r.offsets.len() % 3, 0);
@@ -384,6 +519,26 @@ mod tests {
         // The same style, the same name.
         let again = ranges("true", "json", "github-dark-default").unwrap();
         assert!(r.names.contains(&again.names[0]));
+    }
+
+    #[test]
+    fn editor_colors_with_defaults() {
+        let get = |theme: &str| {
+            let v = editor_colors(theme).unwrap();
+            v.chunks(2)
+                .map(|c| (c[0].clone(), c[1].clone()))
+                .collect::<HashMap<_, _>>()
+        };
+        let dark = get("github-dark-default");
+        assert_eq!(dark["editorCursor.foreground"], "#2f81f7");
+        // GitHub Dark sets no selection colour: VS Code's dark default.
+        assert_eq!(dark["editor.selectionBackground"], "#264f78");
+        assert_eq!(dark["bracket.0"], "#79c0ff");
+        assert!(dark.contains_key("bracket.5"));
+        // Solarized Light sets no bracket colours: VS Code's three.
+        let light = get("solarized-light");
+        assert_eq!(light["bracket.0"], "#0431fa");
+        assert!(!light.contains_key("bracket.3"));
     }
 
     #[test]

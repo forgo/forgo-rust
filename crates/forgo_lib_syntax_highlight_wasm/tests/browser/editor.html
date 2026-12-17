@@ -1,0 +1,248 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>forgo_lib_syntax_highlight_wasm's editor in a browser</title>
+<!-- Opened by scripts/test-browser.sh in a headless browser, which reads
+     the result back from #result. -->
+<div id="editor" style="width: 640px; height: 320px"></div>
+<div id="editing" style="width: 640px; height: 200px"></div>
+<div id="rules" style="width: 640px; height: 160px"></div>
+<pre id="result">running</pre>
+<script type="module">
+  import * as hl from "../../pkg/index.js";
+  import { Editor } from "../../pkg/editor.js";
+  const failures = [];
+  const check = (name, ok) => { if (!ok) failures.push(name); };
+  try {
+    await hl.load();
+    // 2,000 lines of Rust, a comment of three lines near the top.
+    const lines = ["/* a comment", "   over three lines", "*/"];
+    for (let i = 0; i < 1997; i++) lines.push(`fn f${i}(x: u32) -> u32 { x + ${i} } // é😀`);
+    const text = lines.join("\n");
+    const editor = new Editor(document.getElementById("editor"), { text, language: "rust" });
+    const root = editor.element;
+    const lh = editor.lineHeight;
+    const shown = () => root.querySelectorAll(".hl-editor-line");
+
+    check("a line height", lh > 5 && lh < 60);
+    check("only the lines on screen are in the page", shown().length > 5 && shown().length < 60);
+    check("the scroll height is every line's", Math.abs(root.querySelector(".hl-editor-sizer").offsetHeight - 2000 * lh) < 2);
+    check("lines show their text", shown()[3].textContent === lines[3]);
+    check("lines are highlighted", shown()[3].querySelector('[class^="hl-keyword"], [class^="hl-storage"]') !== null);
+    check("the comment spans its lines", shown()[1].querySelector('[class^="hl-comment.block"]') !== null);
+    check("line numbers", root.querySelector(".hl-editor-number").textContent === "1");
+
+    editor.scrollToLine(1000);
+    const { first, last } = editor.rendered;
+    check("scrolled, the lines there are rendered", first <= 1000 && last > 1010 && last - first < 80);
+    const at1000 = [...shown()].find((e) => e.textContent === lines[1000]);
+    check("line 1000 is there", at1000 !== undefined);
+
+    // The caret, set and moved by keys.
+    const input = root.querySelector("textarea");
+    editor.focus();
+    editor.setSelection({ line: 1001, column: 3 });
+    const key = (k, extra = {}) => input.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...extra }));
+    key("ArrowDown");
+    check("down", JSON.stringify(editor.selection.head) === '{"line":1002,"column":3}');
+    key("ArrowRight");
+    key("ArrowRight", { shiftKey: true });
+    key("ArrowRight", { shiftKey: true });
+    const s = editor.selection;
+    check("shift extends", s.anchor.column === 4 && s.head.column === 6 && s.head.line === 1002);
+    check("the selected text", editor.selectedText === lines[1002].slice(4, 6));
+    check("the textarea holds it, selected", input.value === editor.selectedText && input.selectionEnd - input.selectionStart === 2);
+    check("a selection is drawn", root.querySelectorAll(".hl-editor-selection > div").length === 1);
+    key("End");
+    check("end", editor.selection.head.column === lines[1002].length);
+    key("ArrowLeft");
+    check("left over a surrogate pair", editor.selection.head.column === lines[1002].length - 2);
+    key("Home");
+    check("home", editor.selection.head.column === 0);
+    const caret = root.querySelector(".hl-editor-caret");
+    check("the caret is on its line", Math.abs(parseFloat(caret.style.top) - 1002 * lh) < 1);
+
+    // A click on a character puts the caret before it.
+    const target = [...shown()].find((e) => e.textContent === lines[1005]);
+    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    let seen = 0;
+    while (seen + node.data.length <= 6) { seen += node.data.length; node = walker.nextNode(); }
+    const range = document.createRange();
+    range.setStart(node, 6 - seen);
+    range.setEnd(node, 7 - seen);
+    const r = range.getBoundingClientRect();
+    target.dispatchEvent(new MouseEvent("mousedown", { clientX: r.left + 1, clientY: r.top + r.height / 2, button: 0, detail: 1, bubbles: true, cancelable: true }));
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    check("a click places the caret", JSON.stringify(editor.selection.head) === '{"line":1005,"column":6}');
+    target.dispatchEvent(new MouseEvent("mousedown", { clientX: r.left + 1, clientY: r.top + r.height / 2, button: 0, detail: 2, bubbles: true, cancelable: true }));
+    window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    check(`a double click selects a word (${JSON.stringify(editor.selection)} ${JSON.stringify(editor.selectedText)})`, editor.selectedText === "f1002");
+
+    // Everything, for copy.
+    key("a", { metaKey: true, ctrlKey: true });
+    check("select all", editor.selectedText === text && input.value === text);
+    editor.destroy();
+    check("destroyed", !document.getElementById("editor").firstChild);
+
+    // Editing.
+    const host = document.getElementById("editing");
+    const ed = new Editor(host, { text: "fn main() {\n    let x = 1;\n}", language: "rust" });
+    const inp = ed.element.querySelector("textarea");
+    ed.focus();
+    let changes = 0;
+    ed.element.addEventListener("change", () => changes++);
+    const type = (data) => inp.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, bubbles: true, cancelable: true }));
+    const press = (k, extra = {}) => inp.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...extra }));
+    const undo = () => press("z", { metaKey: true, ctrlKey: true });
+    const redo = () => press("z", { metaKey: true, ctrlKey: true, shiftKey: true });
+    ed.setSelection({ line: 1, column: 14 });
+    for (const c of "// y") type(c);
+    check("typing inserts", ed.document.line(1) === "    let x = 1;// y");
+    check("change events", changes === 4);
+    press("Enter");
+    check("enter keeps the indentation", ed.document.line(2) === "    " && JSON.stringify(ed.selection.head) === '{"line":2,"column":4}');
+    type("z");
+    press("Backspace");
+    check("backspace", ed.document.line(2) === "    ");
+    undo();
+    check("undo", ed.document.line(2) === "    z");
+    undo();
+    undo();
+    check("undo, again", ed.text === "fn main() {\n    let x = 1;// y\n}");
+    undo();
+    check("typing is one step", ed.text === "fn main() {\n    let x = 1;\n}");
+    check("the caret goes back", JSON.stringify(ed.selection.head) === '{"line":1,"column":14}');
+    redo();
+    check("redo", ed.text === "fn main() {\n    let x = 1;// y\n}");
+
+    // Paste, cut and copy.
+    // The event's own data, written and read (Firefox copies what it's
+    // given into a new, empty DataTransfer).
+    const clip = (kind, text) => {
+      const ev = new ClipboardEvent(kind, { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
+      if (text !== undefined) ev.clipboardData.setData("text/plain", text);
+      inp.dispatchEvent(ev);
+      return ev.clipboardData.getData("text/plain");
+    };
+    ed.setSelection({ line: 0, column: 3 }, { line: 0, column: 7 });
+    clip("paste", "start\r\nup");
+    check("paste replaces the selection, breaks as \\n", ed.document.line(0) === "fn start" && ed.document.line(1) === "up() {");
+    ed.setSelection({ line: 0, column: 3 }, { line: 0, column: 8 });
+    check("cut", clip("cut") === "start" && ed.document.line(0) === "fn ");
+    ed.setSelection({ line: 1, column: 2 });
+    check("copy with nothing selected takes the line", clip("copy") === "up() {\n");
+
+    // Text dropped (or pasted on a phone) comes as input.
+    ed.setSelection({ line: 0, column: 3 });
+    inp.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertFromDrop", data: "dr", bubbles: true, cancelable: true }));
+    check("a drop inserts", ed.document.line(0) === "fn dr");
+    undo();
+
+    // Tab and Shift+Tab.
+    ed.setSelection({ line: 1, column: 0 });
+    press("Tab");
+    check("tab indents to the next stop", ed.document.line(1) === "    up() {");
+    ed.setSelection({ line: 1, column: 0 }, { line: 3, column: 1 });
+    press("Tab");
+    check("tab indents the selected lines", ed.document.line(2) === "        let x = 1;// y" && ed.document.line(3) === "    }");
+    press("Tab", { shiftKey: true });
+    check("shift+tab outdents them", ed.document.line(1) === "    up() {" && ed.document.line(3) === "}");
+
+    // An IME's composition goes in whole when it's done.
+    ed.setSelection({ line: 3, column: 1 });
+    inp.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    type("ignored while composing");
+    inp.dispatchEvent(new CompositionEvent("compositionend", { data: "é", bubbles: true }));
+    check("composition", ed.document.line(3) === "}é");
+
+    // Opening a comment highlights the lines after it at once.
+    ed.setSelection({ line: 0, column: 0 });
+    type("/");
+    type("*");
+    const shownLines = ed.element.querySelectorAll(".hl-editor-line");
+    check("a comment opened reaches the next lines", shownLines[2].querySelector('[class^="hl-comment.block"]') !== null);
+    check("the gutter counts the lines", ed.element.querySelectorAll(".hl-editor-number").length === ed.document.lineCount);
+
+    // The language's rules: pairs closed and typed over, Enter between
+    // brackets, Backspace between a pair, comments toggled.
+    const rs = new Editor(document.getElementById("rules"), { text: "fn f", language: "rust" });
+    const rin = rs.element.querySelector("textarea");
+    rs.focus();
+    const rtype = (data) => rin.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, bubbles: true, cancelable: true }));
+    const rpress = (k, extra = {}) => rin.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...extra }));
+    rs.setSelection({ line: 0, column: 4 });
+    rtype("(");
+    check("a pair closed", rs.text === "fn f()" && rs.selection.head.column === 5);
+    rtype(")");
+    check("its closing typed over", rs.text === "fn f()" && rs.selection.head.column === 6);
+    rtype(" ");
+    rtype("{");
+    check("a brace closed", rs.text === "fn f() {}");
+    rpress("Enter");
+    check("enter between braces", rs.text === "fn f() {\n    \n}" && JSON.stringify(rs.selection.head) === '{"line":1,"column":4}');
+    rtype("[");
+    rpress("Backspace");
+    check("backspace between a pair deletes both", rs.document.line(1) === "    ");
+    rtype("x");
+    rpress("/", { metaKey: true, ctrlKey: true });
+    check("a comment toggled on", rs.document.line(1) === "    // x");
+    rpress("/", { metaKey: true, ctrlKey: true });
+    check("and off", rs.document.line(1) === "    x");
+    rpress("z", { metaKey: true, ctrlKey: true });
+    check("undo a toggle", rs.document.line(1) === "    // x");
+    // Brackets: coloured by depth (not in strings), the pair at the caret boxed.
+    rs.setText("fn g(a: [u8; 2]) { \"(\" }");
+    rs.setSelection({ line: 0, column: 5 });
+    const brackets = [...rs.element.querySelectorAll('.hl-editor-line [class^="hl-editor.bracket."]')];
+    check("brackets marked, not in strings", brackets.map((b) => b.textContent).join("") === "([])" + "{}");
+    check("by depth", brackets[1].className === "hl-editor.bracket.1" && brackets[0].className === "hl-editor.bracket.0");
+    check("coloured by the theme", getComputedStyle(brackets[0]).color !== getComputedStyle(brackets[1]).color);
+    check("the pair at the caret boxed", rs.element.querySelectorAll(".hl-bracket-match").length === 2);
+    check("the caret's line", rs.element.querySelectorAll(".hl-current-line").length === 1);
+    // Folding: VS Code's ranges, lines hidden and shown again, the caret kept out.
+    rs.setText("fn a() {\n    if x {\n        y();\n    }\n}\nfn b() {}\n");
+    rs.setSelection({ line: 0, column: 0 });
+    check("folding ranges", JSON.stringify(rs.foldingRanges) === '[{"start":0,"end":3},{"start":1,"end":2}]');
+    const shownCount = () => rs.element.querySelectorAll(".hl-editor-line").length;
+    const before = shownCount();
+    rs.fold(1);
+    check("a fold hides its lines", shownCount() === before - 1 && rs.folded.join() === "1");
+    check("a folded line is marked", rs.element.querySelector(".hl-editor-folded-marker") !== null);
+    rs.setSelection({ line: 1, column: 0 });
+    rpress("ArrowDown");
+    check("down skips folded lines", rs.selection.head.line === 3);
+    rs.fold(0);
+    check("an outer fold (its closing line stays shown)", shownCount() === before - 3 && rs.selection.head.line === 0);
+    rs.setSelection({ line: 2, column: 0 });
+    check("a caret into a fold unfolds it", rs.folded.length === 0 && shownCount() === before);
+    rpress("[", { metaKey: true, altKey: true, ctrlKey: true, shiftKey: true, code: "BracketLeft" });
+    check("fold by key", rs.folded.join() === "1");
+    rs.setSelection({ line: 0, column: 0 });
+    rpress("Enter");
+    check("folds move with their lines", rs.folded.join() === "2" && rs.document.line(2) === "    if x {");
+    rs.unfoldAll();
+    rs.destroy();
+
+    // Sticky scroll: the blocks around the top line, pinned.
+    const body = Array.from({ length: 60 }, (_, i) => `        let v${i} = ${i};`).join("\n");
+    const st = new Editor(document.getElementById("rules"), { text: `mod m {\n    fn f() {\n${body}\n    }\n}\n` , language: "rust" });
+    st.foldingRanges;
+    st.scrollToLine(20);
+    check("sticky lines: the blocks around the top line", st.stickyLines.join() === "0,1");
+    check("pinned with their text", st.element.querySelector(".hl-editor-sticky").textContent.includes("fn f() {"));
+    st.scrollToLine(0);
+    check("none at the top", st.stickyLines.length === 0);
+    st.destroy();
+
+    ed.readOnly = true;
+    type("x");
+    press("Backspace");
+    check("read-only", ed.document.line(0).startsWith("/*fn"));
+    ed.destroy();
+  } catch (e) {
+    failures.push(`threw: ${e}\n${e.stack}`);
+  }
+  const result = failures.length === 0 ? "ALL PASSED" : `FAILED: ${failures.join("; ")}`;
+  document.getElementById("result").textContent = result;
+  if (location.search.includes("post")) fetch("/result", { method: "POST", body: result });
+</script>

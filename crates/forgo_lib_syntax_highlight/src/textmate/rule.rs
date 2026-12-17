@@ -573,17 +573,40 @@ thread_local! {
 /// (vscode-oniguruma's cache).
 pub(crate) struct ScanMemo {
     entries: std::collections::HashMap<u64, Vec<Option<Remembered>>, IdHash>,
-    /// Where each byte last occurs in the text of `last_epoch`.
-    last_bytes: Box<[u32; 256]>,
-    last_epoch: u64,
+    /// Where each byte last occurs in the texts last searched (a line, and
+    /// the captures in it, each its own text): (epoch, from, the table). A
+    /// table covers its text from where its first search started on (a
+    /// capture's text is the line up to the capture, and its searches start
+    /// at the capture). The one in use, and when each was last turned to:
+    /// the line's own is kept while its captures come and go.
+    tables: [(u64, usize, Box<[u32; 256]>); TABLES],
+    current: usize,
+    used: [u64; TABLES],
+    tick: u64,
+}
+
+/// The texts whose tables a [`ScanMemo`] keeps.
+const TABLES: usize = 4;
+
+impl ScanMemo {
+    /// Lets go of what's remembered for each scanner if more than `keep`
+    /// scanners have some: it's only good for the text it was found in
+    /// (a line), and is kept between lines so they don't allocate.
+    pub(crate) fn trim(&mut self, keep: usize) {
+        if self.entries.len() > keep {
+            self.entries = Default::default();
+        }
+    }
 }
 
 impl Default for ScanMemo {
     fn default() -> Self {
         ScanMemo {
             entries: Default::default(),
-            last_bytes: Box::new([0; 256]),
-            last_epoch: u64::MAX,
+            tables: std::array::from_fn(|_| (u64::MAX, 0, Box::new([0; 256]))),
+            current: 0,
+            used: [0; TABLES],
+            tick: 0,
         }
     }
 }
@@ -616,6 +639,39 @@ type Remembered = (u64, usize, usize, Option<Captures>);
 impl ScanMemo {
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
+    }
+
+    /// Ready for a search of `line` (text epoch `epoch`) from `start`.
+    #[inline]
+    fn see(&mut self, line: &str, start: usize, epoch: u64) {
+        // Mostly the text of the last search.
+        let (e, from, _) = &self.tables[self.current];
+        if *e == epoch && *from <= start {
+            return;
+        }
+        self.see_another(line, start, epoch);
+    }
+
+    #[cold]
+    fn see_another(&mut self, line: &str, start: usize, epoch: u64) {
+        self.tick += 1;
+        if let Some(i) = self
+            .tables
+            .iter()
+            .position(|(e, from, _)| *e == epoch && *from <= start)
+        {
+            self.current = i;
+            self.used[i] = self.tick;
+            return;
+        }
+        // The one longest unused.
+        let i = (0..TABLES).min_by_key(|&i| self.used[i]).unwrap_or(0);
+        self.used[i] = self.tick;
+        let t = &mut self.tables[i];
+        crate::regex::last_bytes(line, start, &mut t.2);
+        t.0 = epoch;
+        t.1 = start;
+        self.current = i;
     }
 }
 
@@ -765,11 +821,8 @@ impl Scanner {
     ) -> Option<(RuleId, Captures)> {
         let bytes = line.as_bytes();
         let n = self.patterns.len();
-        let ScanMemo {
-            entries,
-            last_bytes,
-            ..
-        } = memo;
+        let last_bytes = &memo.tables[memo.current].2;
+        let entries = &mut memo.entries;
         // What's remembered, for those searched on their own (if any).
         let remembered: &mut [Option<Remembered>] = if made.ends.is_empty() && made.big.is_empty() {
             &mut []
@@ -880,10 +933,7 @@ impl Scanner {
         if memo.entries.len() > 4096 {
             memo.clear();
         }
-        if memo.last_epoch != epoch {
-            crate::regex::last_bytes(line, &mut memo.last_bytes);
-            memo.last_epoch = epoch;
-        }
+        memo.see(line, start, epoch);
         // A scanner asked often enough asks its automaton.
         if self.patterns.len() > 1
             && (cfg!(test) || self.calls.load(std::sync::atomic::Ordering::Relaxed) >= HOT)
@@ -964,16 +1014,10 @@ impl Scanner {
         memo: &mut ScanMemo,
         epoch: u64,
     ) -> Option<(RuleId, Captures)> {
-        if memo.last_epoch != epoch {
-            crate::regex::last_bytes(line, &mut memo.last_bytes);
-            memo.last_epoch = epoch;
-        }
+        memo.see(line, start, epoch);
         let n = self.patterns.len();
-        let ScanMemo {
-            entries,
-            last_bytes,
-            ..
-        } = memo;
+        let last_bytes = &memo.tables[memo.current].2;
+        let entries = &mut memo.entries;
         let remembered = entries.entry(self.id).or_insert_with(|| vec![None; n]);
         let mut best: Option<(usize, usize)> = None;
         for i in 0..n {

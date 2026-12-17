@@ -18,4 +18,6 @@ pub(crate) struct BuiltinLanguage {
     pub(crate) patterns: &'static [&'static str],
     pub(crate) first_line: Option<&'static str>,
     pub(crate) scope: &'static str,
+    /// Its `language-configuration.json`, minified.
+    pub(crate) configuration: Option<&'static str>,
 }

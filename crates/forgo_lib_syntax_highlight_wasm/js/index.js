@@ -55,6 +55,29 @@ export function themes() {
   return wasm.themes();
 }
 
+/**
+ * An editor's colours with a theme, as VS Code draws it: `{ name: color }`
+ * (the theme's, or VS Code's defaults), with `bracket.0`, `bracket.1`, …
+ * for the bracket colours in turn.
+ */
+export function editorColors(theme = DEFAULTS.theme) {
+  const v = wasm.editorColors(theme);
+  const out = {};
+  for (let i = 0; i + 1 < v.length; i += 2) out[v[i]] = v[i + 1];
+  return out;
+}
+
+/** A theme's default text and background colours: `[color, background]` (`#rrggbb`). */
+export function colors(theme = DEFAULTS.theme) {
+  return wasm.colors(theme);
+}
+
+/** Adds a language configuration (VS Code's language-configuration.json, text or object) to a grammar added under `name`. */
+export function addConfiguration(name, configuration) {
+  const json = typeof configuration === "string" ? configuration : JSON.stringify(configuration);
+  wasm.addConfiguration(name, json);
+}
+
 /** Adds a TextMate grammar (JSON text or object): its scope name. */
 export function addGrammar(grammar, names = []) {
   const json = typeof grammar === "string" ? grammar : JSON.stringify(grammar);
@@ -90,8 +113,8 @@ let manifest;
 
 /**
  * Fetches and adds the grammar of a VS Code language by its id, alias or
- * extension ("python", "py"), from the package's grammars/: the language's
- * id, or null if there's none such.
+ * extension ("python", "py"), and its language configuration, from the
+ * package's grammars/: the language's id, or null if there's none such.
  */
 export async function loadLanguage(name, { base = GRAMMARS, fetch = globalThis.fetch } = {}) {
   manifest ??= await (await fetch(new URL("languages.json", base))).json();
@@ -105,6 +128,11 @@ export async function loadLanguage(name, { base = GRAMMARS, fetch = globalThis.f
   if (!found) return null;
   const names = [found.id, ...found.aliases, ...found.extensions.map((e) => e.slice(1))];
   await loadGrammar(found.scope, { base, names, fetch });
+  // How VS Code edits it: pairs, on-enter rules, comments.
+  if (found.configuration) {
+    const response = await fetch(new URL(`configurations/${found.configuration}`, base));
+    if (response.ok) wasm.addConfiguration(found.id, await response.text());
+  }
   return found.id;
 }
 
@@ -150,6 +178,162 @@ export function highlightElement(element, options = {}) {
     theme,
     pre: false,
   });
+}
+
+/**
+ * A text being edited, kept highlighted as it changes: for an editor in
+ * the page. Places are `{ line, column }`, from 0, columns in UTF-16 code
+ * units (as JavaScript strings count). An edit highlights its lines again,
+ * and the lines after it only as far as their highlighting changes; lines
+ * are highlighted when asked for (`lineHtml`), or a few at a time between
+ * frames (`highlight`), and `changed()` says which to paint again. Call
+ * `free()` when done with it.
+ */
+export class Document {
+  #doc;
+
+  constructor(code, language) {
+    this.#doc = new wasm.Document(code, language);
+  }
+
+  /** How many lines it has (an empty text has one). */
+  get lineCount() {
+    return this.#doc.lineCount;
+  }
+
+  /** Line `i`, without its line break. */
+  line(i) {
+    return this.#doc.line(i);
+  }
+
+  /** The whole text. */
+  get text() {
+    return this.#doc.text();
+  }
+
+  /** Replaces the text from `from` to `to` with `text`. */
+  edit(from, to, text) {
+    this.#doc.edit(from.line, from.column, to.line, to.column, text);
+  }
+
+  /** Highlights up to `lines` more lines (all by default): whether all are. */
+  highlight(lines = Infinity) {
+    return this.#doc.highlight(Math.min(lines, 0xffffffff));
+  }
+
+  /** The lines whose highlighting changed since last asked, `{ start, end }` (end not included), or null. */
+  changed() {
+    const r = this.#doc.takeChanged();
+    return r.length === 2 ? { start: r[0], end: r[1] } : null;
+  }
+
+  /**
+   * Line `i` as HTML, without its line break: scope classes by default (with
+   * `stylesheet`), or `format: "inline"` styles from `theme`, or "short".
+   */
+  lineHtml(i, { format = "classes", theme = DEFAULTS.theme, brackets = false } = {}) {
+    return brackets ? this.#doc.lineHtmlWith(i, format, theme, true) : this.#doc.lineHtml(i, format, theme);
+  }
+
+  /**
+   * The document's outline: each function, class, type and heading its
+   * grammar marks as defined, `{ name, kind, line, column, end, depth }`
+   * (`end` the last line it spans), in order.
+   */
+  symbols(tabSize = 4) {
+    const o = this.#doc.symbols(tabSize);
+    const { names, kinds, places } = o;
+    o.free();
+    return names.map((name, i) => ({
+      name,
+      kind: kinds[i],
+      line: places[4 * i],
+      column: places[4 * i + 1],
+      end: places[4 * i + 2],
+      depth: places[4 * i + 3],
+    }));
+  }
+
+  /** The ranges of lines that fold, as VS Code finds them: `[{ start, end }]` (the start line stays shown), outermost first. */
+  foldingRanges(tabSize = 4) {
+    const v = this.#doc.foldingRanges(tabSize);
+    const out = [];
+    for (let i = 0; i + 1 < v.length; i += 2) out.push({ start: v[i], end: v[i + 1] });
+    return out;
+  }
+
+  /** The bracket touching `place` and its pair: `[{ line, column, length }, …]`, or null. */
+  matchingBracket(place) {
+    const v = this.#doc.matchingBracket(place.line, place.column);
+    if (v.length !== 6) return null;
+    return [
+      { line: v[0], column: v[1], length: v[2] },
+      { line: v[3], column: v[4], length: v[5] },
+    ];
+  }
+
+  /** Line `i` as ranges for the CSS Custom Highlight API, from the line's start. */
+  lineRanges(i, theme = DEFAULTS.theme) {
+    const r = this.#doc.lineRanges(i, theme);
+    const out = { offsets: r.offsets, names: r.names, css: r.css };
+    r.free();
+    return out;
+  }
+
+  /**
+   * Types `text` with the selection from `anchor` to `head`, as VS Code
+   * types in the language: pairs closed (`(` gives `()`), closings typed
+   * over (those at `closed`, put in by the editor), selections wrapped. The
+   * edit is made: `{ from, to, text, removed, anchor, head, closed }`.
+   */
+  typing(anchor, head, text, closed = []) {
+    return keystroke(
+      this.#doc.typing(anchor.line, anchor.column, head.line, head.column, text, flat(closed)),
+    );
+  }
+
+  /** Enter, by the language's on-enter rules and brackets (`indent`: one level). The edit is made. */
+  enter(anchor, head, indent = "    ") {
+    return keystroke(this.#doc.enter(anchor.line, anchor.column, head.line, head.column, indent));
+  }
+
+  /** Backspace: a pair the editor closed deleted whole; indentation back to the last stop. The edit is made. */
+  backspace(anchor, head, closed = [], indent = 4) {
+    return keystroke(
+      this.#doc.backspace(anchor.line, anchor.column, head.line, head.column, flat(closed), indent),
+    );
+  }
+
+  /** The selected lines commented, or uncommented (null if the language has no line comment). The edit is made. */
+  toggleLineComment(anchor, head) {
+    return keystroke(this.#doc.toggleLineComment(anchor.line, anchor.column, head.line, head.column));
+  }
+
+  /** Lets go of the document's memory in the WebAssembly. */
+  free() {
+    this.#doc.free();
+  }
+}
+
+function flat(places) {
+  return places.flatMap((p) => [p.line, p.column]);
+}
+
+/** A keystroke's result from the WebAssembly, as an object. */
+function keystroke(k) {
+  if (!k) return null;
+  const p = k.places();
+  const out = {
+    from: { line: p[0], column: p[1] },
+    to: { line: p[2], column: p[3] },
+    text: k.text,
+    removed: k.removed,
+    anchor: { line: p[4], column: p[5] },
+    head: { line: p[6], column: p[7] },
+    closed: p[8] < 0 ? null : { line: p[8], column: p[9] },
+  };
+  k.free();
+  return out;
 }
 
 /** Highlights every element `selector` finds (code blocks of Markdown's HTML, by default). */

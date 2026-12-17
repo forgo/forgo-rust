@@ -72,6 +72,13 @@ impl Scope {
         Scope(interned)
     }
 
+    /// The scope's number, from 0 in the order scopes were made: small,
+    /// for tables of scopes.
+    #[inline]
+    pub(crate) fn id(self) -> u32 {
+        self.0.id
+    }
+
     /// The scope's name.
     #[inline]
     pub fn as_str(self) -> &'static str {

@@ -3,6 +3,9 @@
 //! `forgo_bench_harness::child`).
 //!
 //! `measure <section> <highlighter> <input> [threads] [--quick]`
+//!
+//! Sections: `html`, `cold`, `latency`, `memory`, `threads`, and the
+//! editor's (see [`crate::editing`]): `edit`, `open`, `document`.
 
 use crate::{Contender, FORGO, contender, input_language};
 use forgo_bench_harness::{alloc, child, sample};
@@ -141,6 +144,79 @@ fn run(args: &[String]) -> Result<Vec<f64>, String> {
                 tt.window,
             );
             Ok(vec![calls * text.len() as f64 / 1e6])
+        }
+        // A keystroke: an edit, and the 60 lines around it brought up to
+        // date and painted; the rest of the document between keystrokes.
+        "edit" => {
+            let mut s =
+                crate::editing::open(c.name, language, text).ok_or("doesn't have the language")?;
+            s.finish();
+            let (most, window) = if quick {
+                (2_000, Duration::from_secs(1))
+            } else {
+                (20_000, Duration::from_secs(5))
+            };
+            let mut keys = crate::editing::Keys::new();
+            let mut times = Vec::new();
+            let mut spent = Duration::ZERO;
+            while times.len() < most && (spent < window || times.len() < 20) {
+                let (line, column) = keys.place(&*s);
+                let screen = crate::editing::screen(line, s.line_count());
+                let start = Instant::now();
+                s.type_at(line, column, "x");
+                black_box(s.paint(screen));
+                let t = start.elapsed();
+                s.finish();
+                spent += t;
+                times.push(t.as_secs_f64() * 1e6);
+            }
+            let first = times[0];
+            times.sort_by(f64::total_cmp);
+            let at = |q: f64| times[((times.len() - 1) as f64 * q).round() as usize];
+            Ok(vec![first, at(0.5), at(0.9), at(0.99), at(0.999)])
+        }
+        // A large file opened and its first 60 lines painted, the grammar
+        // already loaded.
+        "open" => {
+            let mut s =
+                crate::editing::open(c.name, language, text).ok_or("doesn't have the language")?;
+            s.finish();
+            drop(s);
+            let secs = sample::per_call(
+                || {
+                    if let Some(mut s) = crate::editing::open(c.name, language, black_box(text)) {
+                        let lines = 0..s.line_count().min(60);
+                        black_box(s.paint(lines));
+                    }
+                },
+                t.warm,
+                t.window,
+            );
+            Ok(vec![secs * 1e3])
+        }
+        // What an open document holds, all of it highlighted (the grammar
+        // loaded before).
+        "document" => {
+            if !alloc::installed() {
+                return Err("memory needs the measure-mem binary".into());
+            }
+            // Twice first: what a highlighter builds lazily and shares
+            // between documents (forgo's automata, made at a context's
+            // 256th scan) is then made, and not counted against one.
+            for _ in 0..2 {
+                let mut s = crate::editing::open(c.name, language, text)
+                    .ok_or("doesn't have the language")?;
+                s.finish();
+            }
+            let (s, m) = alloc::measure(|| {
+                let mut s = crate::editing::open(c.name, language, text);
+                if let Some(s) = &mut s {
+                    s.finish();
+                }
+                s
+            });
+            drop(s);
+            Ok(vec![m.kept as f64, m.peak as f64, m.allocations as f64])
         }
         other => Err(format!("no section {other}")),
     }

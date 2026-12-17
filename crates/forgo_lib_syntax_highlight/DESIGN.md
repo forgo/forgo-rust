@@ -734,6 +734,322 @@ to be found too big for an automaton).
 Left: the theme (0.08 ms, built as vscode-textmate does, rule by rule);
 CSS's grammar read and its rules built.
 
+### A2: long lines
+
+A minified file is a few very long lines; a web editor meets them, and
+TextMate engines are weakest there (VS Code stops tokenizing a line past
+20,000 characters). Measured on stand-ins made here (the sandbox can't
+fetch the real minified files): Bootstrap's CSS with its whitespace
+collapsed (one line, 237 KB), jQuery without its comments on one line
+(168 KB), and twitter.json compacted (403 KB), each highlighted from
+growing prefixes. Twice the line took three to four times as long:
+
+- **The byte table.** A scanner's memo keeps where each byte last occurs
+  in the text being searched, for the required-byte prefilter. A capture
+  tokenized again is a text of its own (the line up to it), so the table
+  was made again over the whole line for each, and again on coming back.
+  Now a table covers its text from where its first search started (the
+  prefilter never asks about earlier places), and the memo keeps four,
+  replacing the one longest unused. CSS 261 ms to 34, linear.
+- **`.*` to the end of a line.** JavaScript's and TypeScript's grammars ask
+  at every `=` whether an arrow ends the line, `(?!\s*.*=>\s*$)`: `.*` ran
+  to the end a character at a time and gave back a character at a time,
+  167,000 steps at each of 482 assignments. `Inst::Rest` is `.*` (or
+  `[\s\S]*`) with no bound: it goes to the newline (or the end) at once,
+  a word at a time, and gives back to each place with the byte what
+  follows must start with, if the compiler's follow set has one. The new
+  code stays out of the VM's loop: inline, it cost Go and Python 2-3%,
+  through the loop's layout. JavaScript 455 ms to 68, near linear; CSS
+  34 to 20.
+
+JSON's fast lexer was linear already (400 MB/s). Left: JavaScript's
+arrow-function look-ahead reads far on a long line (51 tries, 90,000 steps
+each); a line of a megabyte will show more. Owed: the real minified files
+in the bench (`jquery-3.7.1.min.js`, Bootstrap 5.3.3's
+`bootstrap.min.css`), once they can be fetched.
+
+### A3: the rule stack's frames
+
+After D4, most of what a highlight allocated was the rule stack's frames:
+one for every begin rule (an `Arc`, as vscode-textmate's `StateStack`),
+freed when popped. A frame popped or replaced that nothing else holds is
+now kept by the tokenizer (what it holds let go), and its allocation used
+for the next frame pushed, up to 64. Frames still held (by the line's
+state, or a capture's stack) are left alone.
+
+Allocations of a second highlight to HTML: scanner.ts 64,318 to 31,408,
+jquery.js 64,880 to 21,534, bootstrap.css 59,212 to 14,373, argparse.py
+18,608 to 5,471, server.go 32,054 to 17,036, RELEASES.md 52,101 to
+32,939. Instructions 1.7-3.2% fewer; cycles the same, the system
+allocator being quick. What's left: captures of more than eight groups,
+frames held by line states, and automata made during the measured
+highlight.
+
+### C1: language configurations
+
+The first step of structure for every language (`EDITOR.md`, track C):
+how VS Code edits each language, from its `language-configuration.json`.
+The 56 files (for 68 languages with a grammar) come from the same pinned
+extensions as the grammars, checked by SHA-256; `scripts/grammars.py`
+reads them (JSON with comments and trailing commas), writes them minified
+to `grammars/configurations/` (44 KB in all), and each built-in language
+includes its own behind its feature. `Language::configuration` reads one
+the first time it's wanted, as VS Code's shapes have it: a line comment as
+a string or `{ "comment": … }`, pairs as arrays or `{ "open", "close" }`,
+patterns as strings or `{ "pattern", "flags" }`. What isn't understood is
+left out, as VS Code does. Using them (auto-closing, indentation on
+Enter, folding) is for the editor (track C2).
+
+### B1: the live document
+
+`Document` is layer 2 of `EDITOR.md`: a text being edited, with each
+line's text, the state at its end, and its highlighting recorded as
+events (a scope opens, scopes close, text by its length), replayed to any
+`Render`. An edit replaces its lines; the last new line keeps the old end
+state of the last line replaced, to compare with. Highlighting goes on
+from the first line out of date until a line ends in the state it ended in
+before, as VS Code's tokenizer does, so typing inside a line highlights
+that line.
+
+Which lines a converged line vouches for takes care. A line that ends as
+before vouches for the lines after it only if they were highlighted after
+it, in that state, and not edited since. Highlighting can stop anywhere
+(`highlight(n)` and `render_line` stop early), so the document keeps two
+marks: `stale`, the last line that may not match the line before it (an
+edited line, or the line after one whose end changed when highlighting
+stopped), and `reached`, the first line not highlighted since an edit
+before it. A line from `stale` on that ends as before makes everything up
+to `reached` current. Random edits in eight languages, highlighted in
+slices, line by line and whole, check every line against highlighting the
+whole new text, and an editor painting only the lines `take_changed`
+names; breaking either mark, or the jump, fails them.
+
+Memory, measured on the bench inputs: events as 16-byte enums in growing
+`Vec`s, and each line's end state cloned, held 15 to 32 times the text
+(scanner.ts 5.35 MB for 219 KB). Events are now `u32`s (a kind in the low
+bits; scopes by their interned number, kept in one table per document; a
+run of closing scopes as one), in a boxed slice of the exact length; a
+line's end state is an `Arc`, shared with the line before when they're
+equal (lines inside one construct mostly end alike); and the state is
+carried from line to line instead of cloned from the line before. A
+document now holds 5 to 12 times its text (twitter.json 12.2 to 3.4 MB,
+jquery.js 9.1 to 3.4, scanner.ts 5.4 to 2.7, of which 1.2 MB is the
+tokenizer's scan memo, the same for any highlight). Highlighting a whole
+document takes as long as `Highlighter::to_html` or less (it writes no
+HTML): twitter.json 4.0 ms, jquery.js 24, scanner.ts 16.
+
+A keystroke (an edit and 60 lines around it painted again as HTML)
+takes a median of 26 to 50 µs and a 99th percentile of 40 to 230 µs on
+the bench's files (2,700 to 16,600 lines; a quick run on a busy
+machine), mostly writing the HTML. Opening or closing a block comment
+mid-file and painting the view takes 30 to 150 µs; the rest of the file
+follows in the background (`highlight(n)`), up to 17 ms (jquery.js).
+
+Left for later: highlighting the visible lines of a file opened in the
+middle before the lines above them (VS Code guesses their state); a long
+line in pieces under a time budget; UTF-16 positions (the wasm API, B2);
+comparisons with other editors' engines (B0).
+
+### B0: the editor's measures
+
+The bench (`forgo_lib_syntax_highlight_bench`, `src/editing.rs`) keeps a
+document open in each highlighter as an editor would. It uses `Document`
+here. For syntect, it keeps each line's start state and scope operations,
+and parses again from an edit until a line ends as before. For
+tree-sitter, it edits the tree, parses again incrementally, and runs the
+highlight query over the lines on screen, as Helix, Zed and Neovim do. It
+measures three things: a keystroke until the 60 lines around it are
+painted again (p50 and p99), a file opened until its first 60 lines are
+painted, and an open document's memory. tree-sitter's C allocations now go
+through the counting allocator, so its trees count in every memory row
+(before, its rows left them out).
+
+The first quick run, at a load average of 23 to 37:
+- **Keystrokes:** a median of 15 to 31 µs, against syntect's 48 to 157 and
+  tree-sitter's 0.2 to 6.5 ms.
+- **First screen:** 0.18 to 1.1 ms, against 6 to 18 ms for tree-sitter,
+  which parses the whole file first.
+- **Memory:** less than either on most files.
+
+The losses are the long lines of minified files:
+- A keystroke on a line of 87 KB highlights the whole line again (40 ms,
+  against tree-sitter's 16).
+- Their first screen holds the whole line.
+- The VM's backtracking stack, grown on such a line, is kept (12.6 MB).
+
+The way out is the line's own convergence: keep the tokenizer's state at
+points along a long line, so that an edit is highlighted again from the
+point before it until a point ends as before, and the screen is painted
+from the points it shows.
+
+The bench also found that tree-sitter-rust 0.24.2 reads all of vec.rs as
+one ERROR node. The file has nightly syntax (`const impl`, `[const]`
+bounds), so every reparse recovers the whole file (3 ms).
+
+### A3b: working memory when idle
+
+B0 showed what an open document holds besides its lines:
+- **jquery.min.js:** the regex VM's backtracking stack, grown to 12.6 MB
+  on its line of 87 KB, and the line's tokens (1.6 MB).
+- **Go:** 1.7 MB of the tokenizer's own. Most of it is the memo: each
+  scanner used gets a slot per pattern (the epoch, two positions, and up
+  to eight groups' captures in place, about 170 bytes), and a memo slot is
+  only good for the line it was found in.
+
+Both are kept between lines so that lines don't allocate. Holding them
+while a document waits idle buys nothing.
+
+Now a `Document` that has highlighted every line has its highlighter let
+go of them, each past a small size:
+- the memo, if more than 32 scanners have slots (a keystroke's line uses
+  a few, so typing doesn't free and make them again);
+- the VM's stack, past 4,096 frames;
+- the line buffer, past 4 KB;
+- the token list, past 1,024 tokens.
+
+After any line, the VM's stack is also let go of past 65,536 frames (2 MB).
+
+The bench's document measure now warms up twice instead of once. A
+context's automaton is made at its 256th scan and shared by every
+highlighter of the grammar, so after one warm-up the measured document
+still made some, and they were counted against it. syntect and
+tree-sitter build nothing lazily, so their numbers don't move.
+
+An open document, all highlighted, with the two warm-ups:
+
+| File | Before | After |
+|---|--:|--:|
+| jquery.min.js | 16.9 MB | 1.06 MB |
+| bootstrap.min.css | 4.35 MB | 1.10 MB |
+| server.go | 2.82 MB | 1.60 MB |
+| scanner.ts | 5.47 MB | 1.33 MB |
+| jquery.js | 4.59 MB | 2.96 MB |
+
+tree-sitter holds 2.5 to 9.2 MB.
+
+Costs:
+- **Keystrokes:** unchanged (the median within noise, load average 25).
+- **Whole texts:** the same instructions, within 0.3%.
+
+### C2a: editing as VS Code edits
+
+`Document::typing`, `enter`, `backspace` and `toggle_line_comment` follow
+VS Code's editor with its default settings. The sources are
+`cursorTypeEditOperations.ts`, `onEnter.ts`, `enterAction.ts`,
+`cursorDeleteOperations.ts` and `indentationLineProcessor.ts`, at the
+pinned commit.
+
+Each returns one edit and the selection after it, because every case is
+one replacement:
+- a pair closed is `()` put in;
+- a closing typed over is `)` replacing `)`;
+- a selection wrapped is `(x)` replacing `x`;
+- Enter is a break and indentation;
+- a pair deleted is `()` taken out.
+
+Closings the editor put in are the caller's to keep and pass back, as
+VS Code keeps them per cursor.
+
+What the rules need from highlighting is a token's kind: string, comment,
+regular expression or other. That is vscode-textmate's
+`StandardTokenType`: the innermost scope whose name has
+`\b(comment|string|regex|meta\.embedded)\b`. `Document` finds it from a
+line's events, and also as it would be with a character typed:
+`kind_if_typed` highlights the line again with the character in place.
+VS Code types a neutral character this way to tell a quote that opens a
+string from one that closes it.
+
+The configurations' patterns are JavaScript's. Our engine reads them as
+Oniguruma does, which agrees, except in character classes. Without the
+`u` flag, JavaScript takes a `-` beside a class escape (`[\w-.]`) as
+itself, and a `[` inside a class as itself, where Oniguruma reads a range
+and a nested class. A small rewrite before compiling covers these, along
+with `[^]` and `[]`. Every built-in configuration's patterns compile, and a
+test keeps it so.
+
+Not yet:
+- **Indentation rules** (VS Code's "full" auto-indent): indenting after a
+  line that `increaseIndentPattern` matches without a bracket (Ruby's
+  `def`), and outdenting a line as `}` is typed.
+- **The bracket-balance check** before closing a pair: it needs the
+  bracket pairs of C3.
+- **The embedded-language slicing** of the text around Enter.
+
+### C3a: brackets, and the editor in its theme's colours
+
+`Document::brackets` and `matching_bracket` follow VS Code's bracket pair
+colorization:
+- **What counts:** the language's `colorizedBracketPairs` (else its
+  `brackets`), only in code. Text whose token kind is a string, comment
+  or regular expression is skipped.
+- **Depth:** one counter for every kind of bracket, as VS Code colours
+  them by default. A closing that doesn't close the innermost opening is
+  "unexpected".
+
+The brackets open at each line's start are kept per line and found again
+lazily from the first line edited or highlighted again. Opening a comment
+re-highlights the lines after it, and so recounts their brackets too.
+
+`matching_bracket` takes the bracket touching the caret, the one ending
+there before the one starting there. It finds the pair by counting
+brackets of the same kind, at most 2,000 lines away.
+
+**Theme colours.** The built-in themes keep their `editor…` colours (about
+40 each) for `Theme::color`. The wasm package's `editorColors` fills in
+VS Code's defaults by light or dark where a theme sets none: GitHub Dark
+has no selection colour, and Solarized none for brackets. Bracket colours
+are taken in turn, skipping transparent ones, over VS Code's 30 levels.
+So the editor draws its caret, selection, current line, line numbers,
+bracket colours and the boxes around the pair at the caret as VS Code
+draws them in that theme.
+
+### C3b: folding
+
+`Document::folding_ranges` ports VS Code's `computeRanges`
+(`indentRangeProvider.ts`), which VS Code uses when no language server
+gives ranges, as on the web. It's one pass from the last line up, keeping
+a stack of open regions:
+- **Indentation:** a line starts a range over the lines after it that are
+  indented more, blank lines within. For an off-side language (Python,
+  YAML), blank lines after a block go with the next.
+- **Markers:** the configuration's folding markers make ranges that
+  include their end line.
+
+Indentation is counted in columns, a tab to its next stop. Ranges come
+outermost first.
+
+**In the editor.** Folding makes rows differ from lines. When something
+is folded, the editor keeps the lines shown in order, and each line's row,
+and places everything by row: lines, caret, selection, brackets, clicks.
+With nothing folded, a row is its line. Ranges are found again when
+there's time after an edit, as VS Code debounces them; at once when
+something is folded, so the folds can move with their lines.
+
+### C4: outlines
+
+Without a language server, a grammar's scopes say where names are
+defined: `entity.name.function`, `entity.name.type.class` (and
+`.interface`, `.struct`, `.enum`, `.trait`, `.alias`), `entity.name.module`
+and `entity.name.namespace`, and Markdown's `entity.name.section`.
+`Document::symbols` takes those, and leaves out:
+- names in a call (inside `meta.function-call`, `meta.function.call` or
+  `meta.method-call`);
+- `entity.name.function.support`;
+- names in a `use` or an import;
+- macros called, and the `macro_rules!` keyword (the macro it defines
+  counts).
+
+A type named without its kind (Rust's `entity.name.type.rust` in
+`impl S`) is a use, not a definition. Go's grammar names a type the same
+way where it's defined, so Go's outline has its functions but not its
+types.
+
+A symbol spans the folding range that starts on its line (or the next,
+for a brace on its own line), and symbols nest by those ranges. The
+editor's sticky scroll pins symbols when there are any (VS Code's
+default outline model): a function's own line, even when its signature
+runs on. Where a language has none, it pins folding ranges.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the
