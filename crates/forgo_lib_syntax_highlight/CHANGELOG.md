@@ -126,6 +126,9 @@ The first release (not yet published).
   minified CSS (237 KB) in 20 ms instead of 261, of JavaScript (168 KB)
   in 68 ms instead of 455, as fast as the files' normal lines (CSS) or a
   third as fast (JavaScript).
+- The rule stack's frames are used again once popped: a highlight
+  allocates half as often (jquery.js 64,880 times to 21,534, argparse.py
+  18,608 to 5,471).
 - Built-in grammars' patterns are compiled ahead (`grammars/programs/`,
   2.0 MB compressed): a program's first highlight reads them instead of
   compiling. First highlights of 2 KB: CSS 9.0 to 1.9 ms, TypeScript 9.9

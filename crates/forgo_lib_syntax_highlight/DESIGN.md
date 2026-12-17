@@ -766,6 +766,23 @@ each); a line of a megabyte will show more. Owed: the real minified files
 in the bench (`jquery-3.7.1.min.js`, Bootstrap 5.3.3's
 `bootstrap.min.css`), once they can be fetched.
 
+### A3: the rule stack's frames
+
+After D4, most of what a highlight allocated was the rule stack's frames:
+one for every begin rule (an `Arc`, as vscode-textmate's `StateStack`),
+freed when popped. A frame popped or replaced that nothing else holds is
+now kept by the tokenizer (what it holds let go), and its allocation used
+for the next frame pushed, up to 64. Frames still held (by the line's
+state, or a capture's stack) are left alone.
+
+Allocations of a second highlight to HTML: scanner.ts 64,318 to 31,408,
+jquery.js 64,880 to 21,534, bootstrap.css 59,212 to 14,373, argparse.py
+18,608 to 5,471, server.go 32,054 to 17,036, RELEASES.md 52,101 to
+32,939. Instructions 1.7-3.2% fewer; cycles the same, the system
+allocator being quick. What's left: captures of more than eight groups,
+frames held by line states, and automata made during the measured
+highlight.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the
