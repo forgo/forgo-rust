@@ -82,7 +82,18 @@ editor.element.addEventListener("selectionchange", (e) => console.log(e.detail.h
 editor.element.addEventListener("change", () => save(editor.text));
 ```
 
-`index.d.ts` and `editor.d.ts` have the types. In Node, load the bytes with `loadSync`, and
+`index.d.ts` and `editor.d.ts` have the types.
+
+## Demo
+
+`demo/` is a page with the editor: VS Code's 72 languages (fetched when
+picked), the seven themes (the page takes the theme's colours), samples,
+a 20,000-line file, opening a file of your own, and what each edit costs.
+
+```sh
+scripts/build.sh
+python3 -m http.server --directory . 8000   # then open http://localhost:8000/demo/
+``` In Node, load the bytes with `loadSync`, and
 pass `loadLanguage` a `fetch` that reads files (see `tests/node.mjs`).
 
 The same functions are Rust functions too:

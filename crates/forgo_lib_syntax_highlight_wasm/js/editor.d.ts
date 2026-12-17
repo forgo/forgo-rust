@@ -37,6 +37,10 @@ export class Editor {
   readonly rendered: { first: number; last: number };
   readonly selection: Selection;
   readonly selectedText: string;
+  /** A built-in theme's name; set it to recolour. */
+  theme: string;
+  /** The language; set it (its grammar added) to highlight the text as another. */
+  language: string;
   readOnly: boolean;
   /** Replaces the selection with `text`. */
   replaceSelection(text: string): void;
