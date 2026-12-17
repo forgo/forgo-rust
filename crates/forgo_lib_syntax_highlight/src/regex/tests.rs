@@ -533,7 +533,7 @@ fn tried_after_what_look_behinds_end_with() {
 /// matches as a character at a time.
 #[test]
 fn runs_to_the_end_and_back() {
-    let cases: &[(&str, &str, Option<(usize, usize)>)] = &[
+    let cases = [
         // Given back to the last `=` before `b` (what follows starts with
         // `=`).
         ("a.*=b", "a1=b2=b3", Some((0, 7))),
@@ -554,7 +554,7 @@ fn runs_to_the_end_and_back() {
         ("(?=.*=>\\s*$)x", "x => ", Some((0, 1))),
         ("(?=.*=>\\s*$)x", "x =>y", None),
     ];
-    for &(pattern, text, found) in cases {
+    for (pattern, text, found) in cases {
         let re = Regex::new(pattern).unwrap();
         let c = re.search(text, 0, &mut Cache::default()).unwrap();
         assert_eq!(c.and_then(|c| c.get(0)), found, "{pattern} on {text:?}");
