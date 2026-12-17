@@ -143,6 +143,13 @@ The first release (not yet published).
   lines to paint again. A keystroke and 60 lines painted again take 26 to
   50 µs (median) in files of 2,700 to 16,600 lines; a document holds 5 to
   12 times its text.
+- A highlighter's working memory is let go of when it waits idle (a
+  `Document` all highlighted): what the tokenizer remembers for each
+  scanner (only good for the line it was found in), a long line's tokens
+  and text, and the regex VM's backtracking stack. The stack is also let
+  go of after any line that grew it past 2 MB. An open document, all
+  highlighted: jquery.min.js 16.9 to 1.1 MB, bootstrap.min.css 4.4 to
+  1.1, server.go 2.8 to 1.9.
 - Built-in grammars' patterns are compiled ahead (`grammars/programs/`,
   2.0 MB compressed): a program's first highlight reads them instead of
   compiling. First highlights of 2 KB: CSS 9.0 to 1.9 ms, TypeScript 9.9

@@ -831,7 +831,7 @@ fn editing(runs: &[Run]) {
             "document",
             0,
             bytes,
-            "the heap a document holds with every line highlighted, counted as the memory section counts (tree-sitter's C allocations included): the text, line states and highlighting, or the tree",
+            "the heap a document holds with every line highlighted, after two others were opened and dropped (so what a highlighter makes lazily and shares between documents isn't counted against one), counted as the memory section counts (tree-sitter's C allocations included): the text, line states and highlighting, or the tree",
         ),
     ];
     for (title, section, index, format, about) in tables {

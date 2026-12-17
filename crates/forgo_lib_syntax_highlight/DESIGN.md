@@ -884,6 +884,51 @@ The bench also found that tree-sitter-rust 0.24.2 reads all of vec.rs as
 one ERROR node. The file has nightly syntax (`const impl`, `[const]`
 bounds), so every reparse recovers the whole file (3 ms).
 
+### A3b: working memory when idle
+
+B0 showed what an open document holds besides its lines:
+- **jquery.min.js:** the regex VM's backtracking stack, grown to 12.6 MB
+  on its line of 87 KB, and the line's tokens (1.6 MB).
+- **Go:** 1.7 MB of the tokenizer's own. Most of it is the memo: each
+  scanner used gets a slot per pattern (the epoch, two positions, and up
+  to eight groups' captures in place, about 170 bytes), and a memo slot is
+  only good for the line it was found in.
+
+Both are kept between lines so that lines don't allocate. Holding them
+while a document waits idle buys nothing.
+
+Now a `Document` that has highlighted every line has its highlighter let
+go of them, each past a small size:
+- the memo, if more than 32 scanners have slots (a keystroke's line uses
+  a few, so typing doesn't free and make them again);
+- the VM's stack, past 4,096 frames;
+- the line buffer, past 4 KB;
+- the token list, past 1,024 tokens.
+
+After any line, the VM's stack is also let go of past 65,536 frames (2 MB).
+
+The bench's document measure now warms up twice instead of once. A
+context's automaton is made at its 256th scan and shared by every
+highlighter of the grammar, so after one warm-up the measured document
+still made some, and they were counted against it. syntect and
+tree-sitter build nothing lazily, so their numbers don't move.
+
+An open document, all highlighted, with the two warm-ups:
+
+| File | Before | After |
+|---|--:|--:|
+| jquery.min.js | 16.9 MB | 1.06 MB |
+| bootstrap.min.css | 4.35 MB | 1.10 MB |
+| server.go | 2.82 MB | 1.60 MB |
+| scanner.ts | 5.47 MB | 1.33 MB |
+| jquery.js | 4.59 MB | 2.96 MB |
+
+tree-sitter holds 2.5 to 9.2 MB.
+
+Costs:
+- **Keystrokes:** unchanged (the median within noise, load average 25).
+- **Whole texts:** the same instructions, within 0.3%.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

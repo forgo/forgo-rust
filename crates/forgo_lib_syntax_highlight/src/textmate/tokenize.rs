@@ -405,6 +405,16 @@ impl Tokens {
 /// Frames kept for pushing again.
 const FRAMES: usize = 64;
 
+/// The VM's backtracking stack is let go of past this many frames (32
+/// bytes each) after a line, and past the second when idle.
+const LINE_FRAMES: usize = 1 << 16;
+const IDLE_FRAMES: usize = 1 << 12;
+/// When idle, what's remembered for scanners is let go of if more than
+/// this many have some (a whole text has had many; a keystroke's line a
+/// few), and the line buffer past this many bytes.
+const IDLE_SCANNERS: usize = 32;
+const IDLE_TEXT: usize = 1 << 12;
+
 /// Retokenized captures nested deeper than this are left as they are.
 const MAX_NESTING: u32 = 64;
 /// Scanners for patterns with back references filled in, kept up to this
@@ -548,7 +558,19 @@ impl<'g> Tokenizer<'g> {
         let stack = self.tokenize_string(&text, first, 0, stack, &mut out, true, 0);
         self.text = text;
         *tokens = out.tokens;
+        // A long line can grow the VM's stack to megabytes.
+        self.cache.trim(LINE_FRAMES);
         stack
+    }
+
+    /// Lets go of the buffers kept between lines, past a small size: for a
+    /// highlighter kept while idle (a document all highlighted).
+    pub(crate) fn trim(&mut self) {
+        self.memo.trim(IDLE_SCANNERS);
+        self.cache.trim(IDLE_FRAMES);
+        if self.text.capacity() > IDLE_TEXT {
+            self.text = String::new();
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

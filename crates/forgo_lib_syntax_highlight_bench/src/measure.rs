@@ -200,10 +200,14 @@ fn run(args: &[String]) -> Result<Vec<f64>, String> {
             if !alloc::installed() {
                 return Err("memory needs the measure-mem binary".into());
             }
-            let mut s =
-                crate::editing::open(c.name, language, text).ok_or("doesn't have the language")?;
-            s.finish();
-            drop(s);
+            // Twice first: what a highlighter builds lazily and shares
+            // between documents (forgo's automata, made at a context's
+            // 256th scan) is then made, and not counted against one.
+            for _ in 0..2 {
+                let mut s = crate::editing::open(c.name, language, text)
+                    .ok_or("doesn't have the language")?;
+                s.finish();
+            }
             let (s, m) = alloc::measure(|| {
                 let mut s = crate::editing::open(c.name, language, text);
                 if let Some(s) = &mut s {
