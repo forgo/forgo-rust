@@ -8,7 +8,7 @@ scripts/fetch-vscode.sh):
 - src/textmate/builtin.rs: the grammars and languages, each behind the
   features that need it;
 - grammars/languages.json: each language's id, aliases, extensions, file
-  names and scope, for loading grammars on demand;
+  names, scope and configuration file, for loading grammars on demand;
 - grammars/configurations/<file>.json: each language's configuration
   (VS Code's language-configuration.json: comments, brackets, indentation
   and folding rules), minified;
@@ -339,6 +339,8 @@ for lid in sorted(grammar_of):
         "extensions": info["extensions"],
         "filenames": info["filenames"],
         "scope": scope,
+        # Its language configuration, in configurations/ (or null).
+        "configuration": config_file.get(info.get("configuration")),
     })
 with open(os.path.join(OUT_DIR, "languages.json"), "w", encoding="utf-8") as f:
     json.dump(manifest, f, separators=(",", ":"), ensure_ascii=False)

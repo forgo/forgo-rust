@@ -183,6 +183,30 @@ impl Language {
             .as_ref()
     }
 
+    /// The language with `configuration` as its configuration: for a
+    /// language made from grammars added at runtime ([`Grammars`]), whose
+    /// `language-configuration.json` comes separately.
+    ///
+    /// ```
+    /// use forgo_lib_syntax_highlight::{Configuration, Grammars};
+    ///
+    /// let mut grammars = Grammars::new();
+    /// grammars.add_json(r#"{ "scopeName": "source.demo", "patterns": [] }"#)?;
+    /// let demo = grammars
+    ///     .language("source.demo")
+    ///     .unwrap()
+    ///     .with_configuration(Configuration::from_json(r#"{ "comments": { "lineComment": "--" } }"#)?);
+    /// assert_eq!(demo.configuration().unwrap().line_comment(), Some("--"));
+    /// # Ok::<(), forgo_lib_syntax_highlight::Error>(())
+    /// ```
+    pub fn with_configuration(self, configuration: crate::Configuration) -> Language {
+        Language {
+            configuration: None,
+            read: OnceLock::from(Some(configuration)),
+            ..self
+        }
+    }
+
     /// The scope of all its code: `source.rust`, `text.plain`.
     pub fn scope(&self) -> Scope {
         Scope::new(&self.scope)

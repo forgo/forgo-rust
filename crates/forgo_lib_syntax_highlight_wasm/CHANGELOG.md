@@ -61,7 +61,9 @@ The first release (not yet published).
   the selection after it. The editor types, breaks lines and deletes
   through them, keeps the closings it put in (to type over and delete
   with their openings), and toggles line comments with Cmd or Ctrl + /.
-  Grammars fetched at runtime don't bring their configurations yet: the
-  languages compiled in (JSON and Rust by default) have the rules.
+  `addConfiguration(name, json)` gives a grammar added at runtime its
+  configuration, and `loadLanguage` fetches it with the grammar (the
+  package's `grammars/configurations/`, 55 files, 44 KB in all), so every
+  language edits by its rules.
 - Features: `fast-languages` (default: JSON and Rust compiled in),
   `languages` (every grammar compiled in).

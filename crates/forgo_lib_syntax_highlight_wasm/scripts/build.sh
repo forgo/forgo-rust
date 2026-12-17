@@ -24,4 +24,6 @@ mkdir -p "$out/grammars"
 cp "$here/js/"*.js "$here/js/"*.d.ts "$here/js/package.json" "$out/"
 cp "$root/crates/forgo_lib_syntax_highlight/grammars/"*.json \
     "$root/crates/forgo_lib_syntax_highlight/grammars/NOTICES.md" "$out/grammars/"
+mkdir -p "$out/grammars/configurations"
+cp "$root/crates/forgo_lib_syntax_highlight/grammars/configurations/"*.json "$out/grammars/configurations/"
 ls -l "$out/highlight_bg.wasm" | awk '{ print "pkg/highlight_bg.wasm:", $5, "bytes" }'

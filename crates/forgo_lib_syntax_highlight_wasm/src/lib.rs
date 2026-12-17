@@ -35,7 +35,8 @@ mod js;
 pub use document::{Document, Keystroke};
 
 use forgo_lib_syntax_highlight::{
-    CssOptions, FontStyle, Grammars, Highlighter, Language, Render, Scope, Style, Theme, ansi, html,
+    Configuration, CssOptions, FontStyle, Grammars, Highlighter, Language, Render, Scope, Style,
+    Theme, ansi, html,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -47,6 +48,8 @@ struct Added {
     /// Each added grammar's language, made for the grammars as they were
     /// and kept for the program's life (documents hold them).
     languages: HashMap<String, &'static Language>,
+    /// Configurations added, by scope.
+    configurations: HashMap<String, Configuration>,
 }
 
 thread_local! {
@@ -54,6 +57,7 @@ thread_local! {
         grammars: Grammars::builtin(),
         names: HashMap::new(),
         languages: HashMap::new(),
+        configurations: HashMap::new(),
     });
 }
 
@@ -69,7 +73,11 @@ fn static_language(name: &str) -> Result<&'static Language, String> {
         if let Some(&language) = a.languages.get(&scope) {
             return Some(language);
         }
-        let language: &'static Language = Box::leak(Box::new(a.grammars.language(&scope)?));
+        let mut language = a.grammars.language(&scope)?;
+        if let Some(c) = a.configurations.get(&scope) {
+            language = language.with_configuration(c.clone());
+        }
+        let language: &'static Language = Box::leak(Box::new(language));
         a.languages.insert(scope, language);
         Some(language)
     });
@@ -189,6 +197,25 @@ pub fn add_grammar(json: &str, names: Vec<String>) -> Result<String, String> {
             a.names.insert(n, scope.clone());
         }
         Ok(scope)
+    })
+}
+
+/// Adds a language configuration (VS Code's `language-configuration.json`:
+/// comments, brackets, pairs, on-enter rules) to the grammar added under
+/// `name` (or its scope): documents made after it edit by it.
+pub fn add_configuration(name: &str, json: &str) -> Result<(), String> {
+    let configuration = Configuration::from_json(json).map_err(|e| e.to_string())?;
+    ADDED.with(|a| {
+        let mut a = a.borrow_mut();
+        let scope = a
+            .names
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("no grammar added as {name:?}: add it first"))?;
+        a.configurations.insert(scope.clone(), configuration);
+        // Made again, with it.
+        a.languages.remove(&scope);
+        Ok(())
     })
 }
 
@@ -386,6 +413,26 @@ mod tests {
         );
         assert!(languages().contains(&"source.demo-toml".to_string()));
         assert!(add_grammar("[1]", vec![]).is_err());
+    }
+
+    #[test]
+    fn configurations_added_at_runtime() {
+        add_grammar(
+            r#"{ "scopeName": "source.conf-demo", "patterns": [] }"#,
+            vec!["conf-demo".into()],
+        )
+        .unwrap();
+        assert!(add_configuration("no-such", "{}").is_err());
+        add_configuration(
+            "conf-demo",
+            r##"{ "brackets": [["{", "}"]], "comments": { "lineComment": "#" } }"##,
+        )
+        .unwrap();
+        let mut doc = Document::new("x {", "conf-demo").unwrap();
+        let k = doc.enter([0, 3], [0, 3], "  ").unwrap();
+        assert_eq!(k.text, "\n  ");
+        let k = doc.toggle_line_comment([0, 0], [0, 0]).unwrap().unwrap();
+        assert_eq!(k.text, "# x {");
     }
 
     #[test]

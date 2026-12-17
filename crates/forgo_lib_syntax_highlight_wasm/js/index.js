@@ -60,6 +60,12 @@ export function colors(theme = DEFAULTS.theme) {
   return wasm.colors(theme);
 }
 
+/** Adds a language configuration (VS Code's language-configuration.json, text or object) to a grammar added under `name`. */
+export function addConfiguration(name, configuration) {
+  const json = typeof configuration === "string" ? configuration : JSON.stringify(configuration);
+  wasm.addConfiguration(name, json);
+}
+
 /** Adds a TextMate grammar (JSON text or object): its scope name. */
 export function addGrammar(grammar, names = []) {
   const json = typeof grammar === "string" ? grammar : JSON.stringify(grammar);
@@ -95,8 +101,8 @@ let manifest;
 
 /**
  * Fetches and adds the grammar of a VS Code language by its id, alias or
- * extension ("python", "py"), from the package's grammars/: the language's
- * id, or null if there's none such.
+ * extension ("python", "py"), and its language configuration, from the
+ * package's grammars/: the language's id, or null if there's none such.
  */
 export async function loadLanguage(name, { base = GRAMMARS, fetch = globalThis.fetch } = {}) {
   manifest ??= await (await fetch(new URL("languages.json", base))).json();
@@ -110,6 +116,11 @@ export async function loadLanguage(name, { base = GRAMMARS, fetch = globalThis.f
   if (!found) return null;
   const names = [found.id, ...found.aliases, ...found.extensions.map((e) => e.slice(1))];
   await loadGrammar(found.scope, { base, names, fetch });
+  // How VS Code edits it: pairs, on-enter rules, comments.
+  if (found.configuration) {
+    const response = await fetch(new URL(`configurations/${found.configuration}`, base));
+    if (response.ok) wasm.addConfiguration(found.id, await response.text());
+  }
   return found.id;
 }
 

@@ -50,6 +50,13 @@ pub fn add_grammar(json: &str, names: Vec<String>) -> Result<String, JsError> {
     js(crate::add_grammar(json, names))
 }
 
+/// Adds a language configuration to a grammar added: see
+/// [`crate::add_configuration`].
+#[wasm_bindgen(js_name = addConfiguration)]
+pub fn add_configuration(name: &str, json: &str) -> Result<(), JsError> {
+    js(crate::add_configuration(name, json))
+}
+
 /// The grammars still to add for a grammar's includes: see
 /// [`crate::missing`].
 #[wasm_bindgen]

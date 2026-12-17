@@ -138,6 +138,14 @@ async function test() {
     for (let i = 0; i < 100 && editor.language !== "typescript"; i++) await settle();
     check("a sample in a language fetched on demand", editor.language === "typescript" && languages.value === "typescript");
     check("its lines are highlighted", editor.element.querySelector('.hl-editor-line [class*="hl-storage.type"]') !== null);
+    // It edits by its configuration, fetched with it: `(` closed.
+    const end = { line: editor.document.lineCount - 1, column: 0 };
+    editor.setSelection(end);
+    editor.element.querySelector("textarea").dispatchEvent(
+      new InputEvent("beforeinput", { inputType: "insertText", data: "(", bubbles: true, cancelable: true }),
+    );
+    check("pairs close in a language fetched on demand", editor.document.line(end.line) === "()");
+    editor.undo();
     themes.value = "solarized-light";
     themes.dispatchEvent(new Event("change"));
     check("the page takes the theme's colours", getComputedStyle(document.body).backgroundColor === "rgb(253, 246, 227)");

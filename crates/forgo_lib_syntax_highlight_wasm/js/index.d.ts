@@ -28,6 +28,7 @@ export function languages(): string[];
 export function themes(): string[];
 export function colors(theme?: string): [string, string];
 export function addGrammar(grammar: string | object, names?: string[]): string;
+export function addConfiguration(name: string, configuration: string | object): void;
 
 export interface LoadOptions {
   /** Where the grammars are: the package's grammars/ by default. */
