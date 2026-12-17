@@ -1,52 +1,47 @@
 # forgo-rust
 
-Rust libraries for the formats a Rust project runs on (YAML, TOML and
-semantic versions), and the workspace's own developer tool, built on
-them. No required third-party dependencies (serde is an option), no
-`unsafe`, and each library held to its specification's official test
-suite.
+Small, exact, fast Rust libraries to build software on: the formats
+software runs on, and text, languages, highlighting and editing. No
+required third-party dependencies, no `unsafe`, each held to its
+specification's official tests and measured against the best
+alternatives. [ARCHITECTURE.md](ARCHITECTURE.md) maps how they fit.
 
 ## The libraries
 
-| Crate | What it does | Checked against | Speed |
+| Crate | What it does | Checked against | Measured |
 |---|---|---|---|
-| [forgo_lib_yaml](crates/forgo_lib_yaml) | YAML 1.2.2: parse, emit, and edit keeping a file's layout | all 402 cases of the official yaml-test-suite, plus the rules it skips | the fastest Rust YAML loader measured, with the fewest allocations |
-| [forgo_lib_toml](crates/forgo_lib_toml) | TOML 1.1 and 1.0: parse, encode, and edit keeping a file's layout | every case of toml-test for both versions, also through toml-test's own runner | reads zed's Cargo.lock at about 700 MB/s: nearly 4× `toml`, 8× `toml_edit` |
-| [forgo_lib_semver](crates/forgo_lib_semver) | Semantic Versioning 2.0.0: versions of any size, bumping, Cargo and npm requirements, exact set operations | the BNF on 80,000 inputs; node-semver's own test suite, with identical results; Cargo's requirement tests | the fastest version parsing measured |
+| [forgo_lib_yaml](crates/forgo_lib_yaml) | YAML 1.2.2: parse, emit, and edit keeping a file's layout | all 402 cases of the official yaml-test-suite | the fastest Rust YAML loader measured, with the fewest allocations |
+| [forgo_lib_toml](crates/forgo_lib_toml) | TOML 1.1 and 1.0: parse, encode, and edit keeping a file's layout | every case of toml-test for both versions | reads zed's Cargo.lock at about 700 MB/s: nearly 4× `toml`, 8× `toml_edit` |
+| [forgo_lib_json](crates/forgo_lib_json) | JSON, JSONC and JSON Lines: read, edit keeping layout and comments, parallel JSON Lines, serde | JSONTestSuite: every must-accept and must-reject case | [its benchmarks](crates/forgo_lib_json_bench) |
+| [forgo_lib_markdown](crates/forgo_lib_markdown) | CommonMark and GFM: a tree that knows where everything is written, and HTML | all 652 CommonMark examples and all of GFM's, byte for byte | HTML 9–34% faster than pulldown-cmark on real documents |
+| [forgo_lib_semver](crates/forgo_lib_semver) | Semantic Versioning 2.0.0: any size, bumping, Cargo and npm requirements | the BNF on 80,000 inputs; node-semver's tests; Cargo's | the fastest version parsing measured |
+| [forgo_lib_syntax_highlight](crates/forgo_lib_syntax_highlight) | Code coloured exactly as VS Code colours it: 72 languages, HTML or ANSI; a live document, editing as VS Code edits, brackets, folding, outlines | VS Code's colorize tests: every token and scope, and 196,910 colours | a keystroke repainted in a median of 15–31 µs; tree-sitter takes 0.2–6.5 ms ([benchmarks](crates/forgo_lib_syntax_highlight_bench/RESULTS.md)) |
+| [forgo_lib_syntax_highlight_wasm](crates/forgo_lib_syntax_highlight_wasm) | The highlighter, and an editor, in the browser | the same, in headless Chrome | |
 
-Each library has:
+Each library has a README with examples that run as tests, a
+COMPLIANCE.md (what is checked, against what, and the results), and a
+benchmark crate (`crates/<library>_bench`) whose RESULTS.md compares it with
+the alternatives, including where they win. Every public item is
+documented, and the minimum supported Rust version (1.88) is checked in CI.
 
-- a README with examples that run as tests;
-- a COMPLIANCE.md: what is checked, against what, and the results;
-- a benchmark crate (`crates/<library>_bench`) whose RESULTS.md compares
-  it with the other Rust crates for the format, including where they
-  beat it;
-- every public item documented, and a minimum supported Rust version
-  (1.88) that CI checks.
+## Tools
 
-## The developer tool: `cargo x`
-
-[forgo_dev](crates/forgo_dev) runs as `cargo x` and uses those libraries:
+- **[forgo](crates/forgo)**, the CLI: `forgo highlight` (code to HTML or a
+  terminal) and `forgo markdown render`.
+- **[forgo_dev](crates/forgo_dev)**, `cargo x`, the workspace's own tool. It
+  is built on these libraries, and keeps every list of crates in step: the
+  workspace, CI, releases and `Cargo.lock`. Each edit keeps comments and
+  layout.
 
 ```bash
-cargo x new lib forgo_lib_widgets       # a crate, listed everywhere crates are listed
-cargo x rm forgo_lib_widgets --yes      # and gone again, byte for byte
-cargo x version bump forgo_lib_toml minor   # also updates requirements and Cargo.lock
+cargo x new lib forgo_lib_widgets           # a crate, listed everywhere crates are listed
+cargo x version bump forgo_lib_toml minor   # requirements and Cargo.lock too
 cargo x toml get Cargo.toml workspace.members
 cargo x semver max '^1.2' 1.2.0 1.9.3 2.0.0
 ```
 
-It keeps every list of crates in step: the workspace members, the CI
-matrices, the release choices and `Cargo.lock`. Each edit changes only
-what it must; comments, layout and line endings elsewhere stay as they
-were. See its [README](crates/forgo_dev/README.md).
-
-## Other crates
-
-| Crate | Type | Description |
-|---|---|---|
-| [forgo](crates/forgo) | binary | A CLI tool (binary `forgo`) |
-| [forgo_lib_cli](crates/forgo_lib_cli) | library | Common CLI features, such as the OAuth device code flow |
+[forgo_lib_cli](crates/forgo_lib_cli) is a placeholder for common CLI
+features.
 
 ## No required third-party dependencies
 
@@ -78,13 +73,17 @@ forgo-rust/
 │       ├── release.yaml        # check and publish a merged version (manual)
 │       └── audit.yaml          # daily security audit of every lockfile
 └── crates/
-    ├── forgo_lib_yaml/         # and forgo_lib_yaml_bench/
-    ├── forgo_lib_toml/         # and forgo_lib_toml_bench/
-    ├── forgo_lib_semver/       # and forgo_lib_semver_bench/
-    ├── forgo_bench_harness/    # how the benchmark crates measure
-    ├── forgo_dev/              # cargo x
+    ├── forgo_lib_yaml/                     # each library has a _bench crate beside it
+    ├── forgo_lib_toml/
+    ├── forgo_lib_json/
+    ├── forgo_lib_markdown/
+    ├── forgo_lib_semver/
+    ├── forgo_lib_syntax_highlight/
+    ├── forgo_lib_syntax_highlight_wasm/    # and its JS, editor and demo
+    ├── forgo_bench_harness/                # how the benchmark crates measure
+    ├── forgo_dev/                          # cargo x
     ├── forgo_lib_cli/
-    └── forgo/
+    └── forgo/                              # the CLI
 ```
 
 ## Building and testing
@@ -111,6 +110,10 @@ committed). Without them those tests are skipped:
 crates/forgo_lib_yaml/scripts/fetch-yaml-test-suite.sh
 crates/forgo_lib_toml/scripts/fetch-toml-test.sh
 crates/forgo_lib_semver/scripts/fetch-node-semver.sh   # needs Node.js
+crates/forgo_lib_json/scripts/fetch-json-test-suite.sh
+crates/forgo_lib_markdown/scripts/fetch-commonmark-spec.sh
+crates/forgo_lib_markdown/scripts/fetch-gfm-spec.sh
+crates/forgo_lib_syntax_highlight/scripts/fetch-vscode.sh
 ```
 
 CI runs each crate's checks with cargo-make: `cargo make test-project
