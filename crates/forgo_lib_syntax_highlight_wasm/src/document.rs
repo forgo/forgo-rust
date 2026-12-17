@@ -145,6 +145,22 @@ impl Document {
         Ok(w.finish())
     }
 
+    /// The document's outline: each symbol's name, kind (`function`,
+    /// `class`, …), and `[line, column (UTF-16), last line, depth]`, flat.
+    pub fn symbols(&mut self, tab_size: usize) -> (Vec<String>, Vec<String>, Vec<usize>) {
+        let symbols = self.doc.symbols(tab_size);
+        let mut names = Vec::with_capacity(symbols.len());
+        let mut kinds = Vec::with_capacity(symbols.len());
+        let mut places = Vec::with_capacity(symbols.len() * 4);
+        for s in symbols {
+            let column = self.utf16(Position::new(s.line, s.column))[1];
+            places.extend([s.line, column, s.end, s.depth]);
+            names.push(s.name);
+            kinds.push(s.kind.name().to_string());
+        }
+        (names, kinds, places)
+    }
+
     /// The ranges of lines that fold (VS Code's indentation and folding
     /// markers), flat: `[first, last, first, last, …]`, outermost first.
     pub fn folding_ranges(&mut self, tab_size: usize) -> Vec<usize> {
@@ -470,6 +486,16 @@ mod tests {
         );
         assert_eq!(doc.take_changed(), [0, 2]);
         assert!(doc.take_changed().is_empty());
+    }
+
+    #[test]
+    fn symbols() {
+        // `f` after `é` (two bytes, one UTF-16 unit): column 11.
+        let mut doc = Document::new("/* é */ fn f() {\n    fn g() {}\n}\n", "rust").unwrap();
+        let (names, kinds, places) = doc.symbols(4);
+        assert_eq!(names, ["f", "g"]);
+        assert_eq!(kinds, ["function", "function"]);
+        assert_eq!(places, [0, 11, 1, 0, 1, 7, 1, 1]);
     }
 
     #[test]

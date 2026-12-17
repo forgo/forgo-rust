@@ -62,6 +62,7 @@ paint(themes.value);
 
 languages.addEventListener("change", async () => {
   editor.language = await ready(languages.value);
+  outline();
   editor.focus();
 });
 themes.addEventListener("change", () => {
@@ -110,17 +111,57 @@ editor.element.addEventListener("change", () => {
 });
 input.addEventListener("keyup", () => (started = 0));
 
+/** The outline: the document's functions, classes, types and headings; a click goes to one. */
+function outline() {
+  const list = $("outline");
+  const symbols = editor.symbols;
+  if (symbols.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "empty";
+    empty.textContent = "No functions, types or headings found.";
+    list.replaceChildren(empty);
+    return;
+  }
+  list.replaceChildren(
+    ...symbols.map((s) => {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.style.paddingLeft = `${14 + s.depth * 14}px`;
+      const kind = document.createElement("span");
+      kind.className = "kind";
+      kind.textContent = s.kind;
+      const name = document.createElement("span");
+      name.textContent = s.name;
+      button.append(kind, name);
+      button.addEventListener("click", () => {
+        editor.setSelection({ line: s.line, column: s.column });
+        editor.focus();
+      });
+      item.appendChild(button);
+      return item;
+    }),
+  );
+}
+let outlineTimer = 0;
+function outlineSoon() {
+  clearTimeout(outlineTimer);
+  outlineTimer = setTimeout(outline, 300);
+}
+
 function stats() {
   $("lines").textContent = editor.document.lineCount.toLocaleString("en");
   $("progress").textContent = editor.document.highlight(0) ? "All lines highlighted" : "Highlighting";
 }
 editor.element.addEventListener("change", stats);
+editor.element.addEventListener("change", outlineSoon);
 editor.element.addEventListener("selectionchange", (e) => {
   const { head } = e.detail;
   $("place").textContent = `Line ${(head.line + 1).toLocaleString("en")}, column ${head.column + 1}`;
 });
 setInterval(stats, 250);
 stats();
+outline();
 editor.focus();
 
 // `?test` (the browser test): the controls, used as a visitor would.
@@ -133,6 +174,10 @@ async function test() {
   const highlighted = () => editor.element.querySelector(".hl-editor-line [class^='hl-']") !== null;
   try {
     check("the first sample is highlighted", highlighted());
+  const names = [...$("outline").querySelectorAll("button")].map((b) => b.lastChild.textContent);
+  check("its outline", names.join() === "word_counts,main");
+  $("outline").querySelectorAll("button")[1].click();
+  check("a symbol clicked goes to it", editor.selection.head.line === 17);
     samples.value = "1";
     samples.dispatchEvent(new Event("change"));
     for (let i = 0; i < 100 && editor.language !== "typescript"; i++) await settle();

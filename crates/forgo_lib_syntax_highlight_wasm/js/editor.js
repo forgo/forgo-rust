@@ -173,6 +173,8 @@ export class Editor {
   #folded = new Set();
   /** The ranges that fold (`{ start, end }`), or null to find again. */
   #ranges = null;
+  /** The outline (`Document.symbols`), or null to find again. */
+  #symbols = null;
   /** The lines shown, in order, when some are folded (else every line). */
   #rows = null;
   /** Each line's row (-1: folded away), when some are folded. */
@@ -397,6 +399,12 @@ export class Editor {
     return this.#foldingRanges();
   }
 
+  /** The document's outline: its functions, classes, types and headings (see `Document.symbols`). */
+  get symbols() {
+    this.#symbols ??= this.#doc.symbols(this.#indent.startsWith("\t") ? 4 : this.#indent.length);
+    return this.#symbols;
+  }
+
   /** The first lines of the ranges folded. */
   get folded() {
     return [...this.#folded].sort((a, b) => a - b);
@@ -569,7 +577,7 @@ export class Editor {
     this.#numbers.replaceChildren(...numbers);
     this.#numbers.style.top = `${firstRow * lh}px`;
     // Folding ranges found when there's time (as VS Code does), for the gutter.
-    if (!this.#ranges) this.#findRangesIdle();
+    if (!this.#ranges || (!this.#symbols && this.#doc.highlight(0))) this.#findRangesIdle();
     this.#renderSticky();
     // As wide as the widest line seen.
     for (const e of lines) this.#width = Math.max(this.#width, e.scrollWidth);
@@ -610,6 +618,7 @@ export class Editor {
       const changed = this.#takeChanged(true);
       if (changed && changed.start < this.#last && changed.end > this.#first) this.#schedule();
       if (!done) this.#highlightIdle();
+      else if (!this.#symbols) this.#findRangesIdle();
     });
   }
 
@@ -631,7 +640,11 @@ export class Editor {
     const lh = this.#lineHeight;
     const topRow = Math.floor(this.#scroller.scrollTop / lh);
     const lines = [];
-    let ranges = this.#ranges;
+    // The outline's symbols when there are any (VS Code's outline model:
+    // a function's own line, even when its signature runs on), else the
+    // folding ranges.
+    const symbols = this.#symbols?.filter((s) => s.end > s.line).map((s) => ({ start: s.line, end: s.end }));
+    let ranges = symbols?.length ? symbols : this.#ranges;
     while (lines.length < 5) {
       // The line just under those pinned so far.
       const row = topRow + lines.length;
@@ -690,12 +703,23 @@ export class Editor {
     const later = globalThis.requestIdleCallback ?? ((f) => setTimeout(f, 50));
     later(() => {
       this.#rangesPending = false;
-      if (!this.#root.isConnected || this.#ranges) return;
-      this.#foldingRanges();
-      this.#elements.clear();
-      this.#schedule();
+      if (!this.#root.isConnected) return;
+      let changed = false;
+      if (!this.#ranges) {
+        // Chevrons for the gutter: the lines made again.
+        this.#foldingRanges();
+        this.#elements.clear();
+        changed = true;
+      }
+      // The outline needs every line highlighted: once they are.
+      if (!this.#symbols && this.#doc.highlight(0)) {
+        this.symbols;
+        changed = true;
+      }
+      if (changed) this.#schedule();
     });
   }
+
 
   // Positions -------------------------------------------------------------
 
@@ -936,6 +960,7 @@ export class Editor {
       this.#ranges = null;
       this.#render();
     }
+    this.#symbols = null;
     this.#highlightIdle();
     this.#root.dispatchEvent(new CustomEvent("change", { detail: { from, to, text } }));
   }

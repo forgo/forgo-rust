@@ -1023,6 +1023,31 @@ With nothing folded, a row is its line. Ranges are found again when
 there's time after an edit, as VS Code debounces them; at once when
 something is folded, so the folds can move with their lines.
 
+### C4: outlines
+
+Without a language server, a grammar's scopes say where names are
+defined: `entity.name.function`, `entity.name.type.class` (and
+`.interface`, `.struct`, `.enum`, `.trait`, `.alias`), `entity.name.module`
+and `entity.name.namespace`, and Markdown's `entity.name.section`.
+`Document::symbols` takes those, and leaves out:
+- names in a call (inside `meta.function-call`, `meta.function.call` or
+  `meta.method-call`);
+- `entity.name.function.support`;
+- names in a `use` or an import;
+- macros called, and the `macro_rules!` keyword (the macro it defines
+  counts).
+
+A type named without its kind (Rust's `entity.name.type.rust` in
+`impl S`) is a use, not a definition. Go's grammar names a type the same
+way where it's defined, so Go's outline has its functions but not its
+types.
+
+A symbol spans the folding range that starts on its line (or the next,
+for a brace on its own line), and symbols nest by those ranges. The
+editor's sticky scroll pins symbols when there are any (VS Code's
+default outline model): a function's own line, even when its signature
+runs on. Where a language has none, it pins folding ranges.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the
