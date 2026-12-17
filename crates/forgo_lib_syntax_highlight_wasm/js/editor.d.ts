@@ -9,6 +9,10 @@ export interface EditorOptions {
   language?: string;
   /** A built-in theme (`themes()`). */
   theme?: string;
+  /** Not editable (false by default). */
+  readOnly?: boolean;
+  /** What Tab inserts, and lines indent by: four spaces by default, or "\t". */
+  indent?: string;
 }
 
 /** A selection: where it started (anchor) and where the caret is (head). */
@@ -19,8 +23,9 @@ export interface Selection {
 
 /**
  * An editor over a text, filling `parent`: only the lines on screen are in
- * the page; a caret and a selection, moved by keyboard and mouse; copy.
- * Read-only for now. It fires `selectionchange` on its element.
+ * the page; a caret and a selection, moved by keyboard and mouse; typing,
+ * IME, cut, copy, paste, undo and redo. It fires `selectionchange` and
+ * `change` (`{ from, to, text }`) on its element.
  */
 export class Editor {
   constructor(parent: Element, options?: EditorOptions);
@@ -32,6 +37,15 @@ export class Editor {
   readonly rendered: { first: number; last: number };
   readonly selection: Selection;
   readonly selectedText: string;
+  readOnly: boolean;
+  /** Replaces the selection with `text`. */
+  replaceSelection(text: string): void;
+  /** Replaces the whole text (a step to undo). */
+  setText(text: string): void;
+  /** Undoes the last edit: whether there was one. */
+  undo(): boolean;
+  /** Does again the last edit undone: whether there was one. */
+  redo(): boolean;
   setSelection(anchor: Place, head?: Place): void;
   focus(): void;
   scrollToLine(line: number): void;

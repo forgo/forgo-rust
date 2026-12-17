@@ -37,5 +37,15 @@ The first release (not yet published).
   click (a word), a triple click (a line). A hidden textarea follows the
   caret, holding the selected text selected, so copying is the browser's
   own. `colors(theme)` is exported by the wrapper.
+- `Editor` edits: typing and IME composition (through the textarea's
+  `beforeinput` and composition events), Enter keeping the line's
+  indentation, Backspace and Delete (by character, word with Alt or Ctrl,
+  or to the line's start), Tab (to the next stop, or the selected lines
+  indented) and Shift+Tab, cut, copy and paste (with nothing selected, the
+  caret's line), drops, undo and redo (typing within a second one step).
+  Options `readOnly` and `indent`; `replaceSelection`, `setText`, `undo`,
+  `redo`, and a `change` event. An edit moves the lines' HTML after it and
+  makes only what changed again: a keystroke in 2,000 lines takes about
+  2 ms in Firefox.
 - Features: `fast-languages` (default: JSON and Rust compiled in),
   `languages` (every grammar compiled in).

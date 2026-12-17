@@ -4,6 +4,7 @@
 <!-- Opened by scripts/test-browser.sh in a headless browser, which reads
      the result back from #result. -->
 <div id="editor" style="width: 640px; height: 320px"></div>
+<div id="editing" style="width: 640px; height: 200px"></div>
 <pre id="result">running</pre>
 <script type="module">
   import * as hl from "../../pkg/index.js";
@@ -81,6 +82,91 @@
     check("select all", editor.selectedText === text && input.value === text);
     editor.destroy();
     check("destroyed", !document.getElementById("editor").firstChild);
+
+    // Editing.
+    const host = document.getElementById("editing");
+    const ed = new Editor(host, { text: "fn main() {\n    let x = 1;\n}", language: "rust" });
+    const inp = ed.element.querySelector("textarea");
+    ed.focus();
+    let changes = 0;
+    ed.element.addEventListener("change", () => changes++);
+    const type = (data) => inp.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, bubbles: true, cancelable: true }));
+    const press = (k, extra = {}) => inp.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...extra }));
+    const undo = () => press("z", { metaKey: true, ctrlKey: true });
+    const redo = () => press("z", { metaKey: true, ctrlKey: true, shiftKey: true });
+    ed.setSelection({ line: 1, column: 14 });
+    for (const c of "// y") type(c);
+    check("typing inserts", ed.document.line(1) === "    let x = 1;// y");
+    check("change events", changes === 4);
+    press("Enter");
+    check("enter keeps the indentation", ed.document.line(2) === "    " && JSON.stringify(ed.selection.head) === '{"line":2,"column":4}');
+    type("z");
+    press("Backspace");
+    check("backspace", ed.document.line(2) === "    ");
+    undo();
+    check("undo", ed.document.line(2) === "    z");
+    undo();
+    undo();
+    check("undo, again", ed.text === "fn main() {\n    let x = 1;// y\n}");
+    undo();
+    check("typing is one step", ed.text === "fn main() {\n    let x = 1;\n}");
+    check("the caret goes back", JSON.stringify(ed.selection.head) === '{"line":1,"column":14}');
+    redo();
+    check("redo", ed.text === "fn main() {\n    let x = 1;// y\n}");
+
+    // Paste, cut and copy.
+    // The event's own data, written and read (Firefox copies what it's
+    // given into a new, empty DataTransfer).
+    const clip = (kind, text) => {
+      const ev = new ClipboardEvent(kind, { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
+      if (text !== undefined) ev.clipboardData.setData("text/plain", text);
+      inp.dispatchEvent(ev);
+      return ev.clipboardData.getData("text/plain");
+    };
+    ed.setSelection({ line: 0, column: 3 }, { line: 0, column: 7 });
+    clip("paste", "start\r\nup");
+    check("paste replaces the selection, breaks as \\n", ed.document.line(0) === "fn start" && ed.document.line(1) === "up() {");
+    ed.setSelection({ line: 0, column: 3 }, { line: 0, column: 8 });
+    check("cut", clip("cut") === "start" && ed.document.line(0) === "fn ");
+    ed.setSelection({ line: 1, column: 2 });
+    check("copy with nothing selected takes the line", clip("copy") === "up() {\n");
+
+    // Text dropped (or pasted on a phone) comes as input.
+    ed.setSelection({ line: 0, column: 3 });
+    inp.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertFromDrop", data: "dr", bubbles: true, cancelable: true }));
+    check("a drop inserts", ed.document.line(0) === "fn dr");
+    undo();
+
+    // Tab and Shift+Tab.
+    ed.setSelection({ line: 1, column: 0 });
+    press("Tab");
+    check("tab indents to the next stop", ed.document.line(1) === "    up() {");
+    ed.setSelection({ line: 1, column: 0 }, { line: 3, column: 1 });
+    press("Tab");
+    check("tab indents the selected lines", ed.document.line(2) === "        let x = 1;// y" && ed.document.line(3) === "    }");
+    press("Tab", { shiftKey: true });
+    check("shift+tab outdents them", ed.document.line(1) === "    up() {" && ed.document.line(3) === "}");
+
+    // An IME's composition goes in whole when it's done.
+    ed.setSelection({ line: 3, column: 1 });
+    inp.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    type("ignored while composing");
+    inp.dispatchEvent(new CompositionEvent("compositionend", { data: "é", bubbles: true }));
+    check("composition", ed.document.line(3) === "}é");
+
+    // Opening a comment highlights the lines after it at once.
+    ed.setSelection({ line: 0, column: 0 });
+    type("/");
+    type("*");
+    const shownLines = ed.element.querySelectorAll(".hl-editor-line");
+    check("a comment opened reaches the next lines", shownLines[2].querySelector('[class^="hl-comment.block"]') !== null);
+    check("the gutter counts the lines", ed.element.querySelectorAll(".hl-editor-number").length === ed.document.lineCount);
+
+    ed.readOnly = true;
+    type("x");
+    press("Backspace");
+    check("read-only", ed.document.line(0).startsWith("/*fn"));
+    ed.destroy();
   } catch (e) {
     failures.push(`threw: ${e}\n${e.stack}`);
   }
