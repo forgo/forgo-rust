@@ -56,12 +56,13 @@ pub(crate) fn is_space(c: char) -> bool {
         .contains(c as u32)
 }
 
-/// Where each byte last occurs in `text`: one past its position, 0 if
-/// nowhere.
-pub(crate) fn last_bytes(text: &str, out: &mut [u32; 256]) {
+/// Where each byte last occurs in `text` from `from` on: one past its
+/// position, 0 if nowhere there (searches from `from` on need no more).
+pub(crate) fn last_bytes(text: &str, from: usize, out: &mut [u32; 256]) {
     out.fill(0);
-    for (i, &b) in text.as_bytes().iter().enumerate() {
-        out[b as usize] = i as u32 + 1;
+    let rest = text.as_bytes().get(from..).unwrap_or(&[]);
+    for (i, &b) in rest.iter().enumerate() {
+        out[b as usize] = (from + i) as u32 + 1;
     }
 }
 

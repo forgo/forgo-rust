@@ -5,6 +5,7 @@ use super::ast::{Assert, INFINITE};
 use super::charset::{CharSet, fold_full};
 use super::compile::{Inst, Literal, Literals, Prog, RUN_ANY, RUN_ANY_BUT_NEWLINE};
 use super::unicode;
+use crate::swar;
 use std::sync::OnceLock;
 
 /// No position (an unset capture).
@@ -32,6 +33,14 @@ pub(crate) struct Cache {
 
 #[derive(Clone, Copy, Debug)]
 enum Frame {
+    /// An [`Inst::Rest`] at `pos`, to give back down to `low` (`then`: the
+    /// byte what follows starts with, or [`NO_BYTE`]).
+    Rest {
+        pc: u32,
+        then: u16,
+        low: usize,
+        pos: usize,
+    },
     /// Try `pc` at `pos`.
     Choice {
         pc: u32,
@@ -160,6 +169,77 @@ fn back(text: &[u8], pos: usize) -> Option<usize> {
 }
 
 /// `\b` at `pos`.
+/// No byte, as an [`Inst::Rest`]'s `then` in a frame.
+const NO_BYTE: u16 = 256;
+
+/// An [`Inst::Rest`] from `pos`: where its least ends and where it ends,
+/// if it matches.
+#[inline(never)]
+fn rest(text: &[u8], pos: usize, newline: bool, min: u32) -> Option<(usize, usize)> {
+    let mut p = pos;
+    for _ in 0..min {
+        match decode(text, p) {
+            Some((c, len)) if !newline || c != '\n' as u32 => p += len,
+            _ => return None,
+        }
+    }
+    let end = if newline {
+        find_byte(text, p, b'\n')
+    } else {
+        text.len()
+    };
+    Some((p, end))
+}
+
+/// An [`Inst::Rest`] at `at` given back (not below `low`): a character, or
+/// to the last place before with byte `then`, if what follows starts with
+/// it (else nowhere).
+#[inline(never)]
+fn give_back(text: &[u8], low: usize, at: usize, then: u16) -> Option<usize> {
+    if then == NO_BYTE {
+        return Some(back(text, at).unwrap_or(low));
+    }
+    rfind_byte(&text[low..at], then as u8).map(|i| low + i)
+}
+
+/// Where byte `b` first occurs in `text` from `from` on (else its end), a
+/// word at a time.
+#[inline(never)]
+fn find_byte(text: &[u8], from: usize, b: u8) -> usize {
+    let mut i = from;
+    while let Some(x) = swar::word(text, i) {
+        let m = swar::eq(x, b);
+        if m != 0 {
+            return i + swar::first(m);
+        }
+        i += 8;
+    }
+    text[i.min(text.len())..]
+        .iter()
+        .position(|&x| x == b)
+        .map_or(text.len(), |k| i + k)
+}
+
+/// Where byte `b` last occurs in `text`, a word at a time from the end.
+#[inline(never)]
+fn rfind_byte(text: &[u8], b: u8) -> Option<usize> {
+    const LO: u64 = 0x0101_0101_0101_0101;
+    const LOW7: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    let mut end = text.len();
+    while end >= 8 {
+        let mut w = [0u8; 8];
+        w.copy_from_slice(&text[end - 8..end]);
+        let y = u64::from_le_bytes(w) ^ (LO * u64::from(b));
+        // Each byte of `y` that's zero, flagged exactly (no borrows).
+        let zero = !(((y & LOW7) + LOW7) | y | LOW7);
+        if zero != 0 {
+            return Some(end - 8 + (63 - zero.leading_zeros() as usize) / 8);
+        }
+        end -= 8;
+    }
+    text[..end].iter().rposition(|&x| x == b)
+}
+
 pub(super) fn boundary_at(text: &[u8], pos: usize, ascii: bool) -> bool {
     let before = back(text, pos)
         .and_then(|p| decode(text, p))
@@ -326,6 +406,22 @@ impl Run<'_> {
                         true
                     }
                 }
+                Inst::Rest { newline, min, then } => match rest(text, pos, *newline, *min) {
+                    Some((low, end)) => {
+                        if end > low {
+                            cache.stack.push(Frame::Rest {
+                                pc: pc as u32 + 1,
+                                then: then.map_or(NO_BYTE, u16::from),
+                                low,
+                                pos: end,
+                            });
+                        }
+                        pos = end;
+                        pc += 1;
+                        true
+                    }
+                    None => false,
+                },
                 Inst::AnyButNewline => match decode(text, pos) {
                     Some((c, len)) if c != '\n' as u32 => {
                         pos += len;
@@ -673,6 +769,31 @@ impl Run<'_> {
                         pos = q;
                         continue 'run;
                     }
+                    Frame::Rest {
+                        pc: p,
+                        then,
+                        low,
+                        pos: at,
+                    } => {
+                        if self.budget == 0 {
+                            return Err(Limit);
+                        }
+                        self.budget -= 1;
+                        let Some(q) = give_back(text, low, at, then) else {
+                            continue;
+                        };
+                        if q > low {
+                            cache.stack.push(Frame::Rest {
+                                pc: p,
+                                then,
+                                low,
+                                pos: q,
+                            });
+                        }
+                        pc = p as usize;
+                        pos = q;
+                        continue 'run;
+                    }
                     Frame::Slot { slot, old } => cache.slots[slot as usize] = old,
                     Frame::Counter { counter, old } => cache.counters[counter as usize] = old,
                     Frame::Empty { slot, old } => cache.empties[slot as usize] = old,
@@ -820,6 +941,7 @@ fn cut(stack: &mut Vec<Frame>) {
             Frame::Choice { .. }
                 | Frame::Literals { .. }
                 | Frame::Run { .. }
+                | Frame::Rest { .. }
                 | Frame::Behind { .. }
         ) {
             stack[w] = f;
@@ -853,6 +975,7 @@ fn unwind_to_barrier(cache: &mut Cache, keep: &mut usize) {
             Frame::Choice { .. }
             | Frame::Literals { .. }
             | Frame::Run { .. }
+            | Frame::Rest { .. }
             | Frame::Behind { .. } => {}
         }
     }

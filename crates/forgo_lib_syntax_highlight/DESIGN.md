@@ -732,6 +732,40 @@ to be found too big for an automaton).
 Left: the theme (0.08 ms, built as vscode-textmate does, rule by rule);
 CSS's grammar read and its rules built.
 
+### A2: long lines
+
+A minified file is a few very long lines; a web editor meets them, and
+TextMate engines are weakest there (VS Code stops tokenizing a line past
+20,000 characters). Measured on stand-ins made here (the sandbox can't
+fetch the real minified files): Bootstrap's CSS with its whitespace
+collapsed (one line, 237 KB), jQuery without its comments on one line
+(168 KB), and twitter.json compacted (403 KB), each highlighted from
+growing prefixes. Twice the line took three to four times as long:
+
+- **The byte table.** A scanner's memo keeps where each byte last occurs
+  in the text being searched, for the required-byte prefilter. A capture
+  tokenized again is a text of its own (the line up to it), so the table
+  was made again over the whole line for each, and again on coming back.
+  Now a table covers its text from where its first search started (the
+  prefilter never asks about earlier places), and the memo keeps four,
+  replacing the one longest unused. CSS 261 ms to 34, linear.
+- **`.*` to the end of a line.** JavaScript's and TypeScript's grammars ask
+  at every `=` whether an arrow ends the line, `(?!\s*.*=>\s*$)`: `.*` ran
+  to the end a character at a time and gave back a character at a time,
+  167,000 steps at each of 482 assignments. `Inst::Rest` is `.*` (or
+  `[\s\S]*`) with no bound: it goes to the newline (or the end) at once,
+  a word at a time, and gives back to each place with the byte what
+  follows must start with, if the compiler's follow set has one. The new
+  code stays out of the VM's loop: inline, it cost Go and Python 2-3%,
+  through the loop's layout. JavaScript 455 ms to 68, near linear; CSS
+  34 to 20.
+
+JSON's fast lexer was linear already (400 MB/s). Left: JavaScript's
+arrow-function look-ahead reads far on a long line (51 tries, 90,000 steps
+each); a line of a megabyte will show more. Owed: the real minified files
+in the bench (`jquery-3.7.1.min.js`, Bootstrap 5.3.3's
+`bootstrap.min.css`), once they can be fetched.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

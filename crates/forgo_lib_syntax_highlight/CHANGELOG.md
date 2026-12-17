@@ -122,6 +122,10 @@ The first release (not yet published).
   TypeScript, JavaScript and Go about 5% shorter. A first render of a whole
   CSS file is 19% faster, and the second and third highlights of a small
   one (when its automata are made) 6.0 ms to 3.4 and 2.6.
+- Long lines (minified files) highlight in near linear time: a line of
+  minified CSS (237 KB) in 20 ms instead of 261, of JavaScript (168 KB)
+  in 68 ms instead of 455, as fast as the files' normal lines (CSS) or a
+  third as fast (JavaScript).
 - Built-in grammars' patterns are compiled ahead (`grammars/programs/`,
   2.0 MB compressed): a program's first highlight reads them instead of
   compiling. First highlights of 2 KB: CSS 9.0 to 1.9 ms, TypeScript 9.9
