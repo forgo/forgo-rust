@@ -143,6 +143,21 @@ The first release (not yet published).
   lines to paint again. A keystroke and 60 lines painted again take 26 to
   50 µs (median) in files of 2,700 to 16,600 lines; a document holds 5 to
   12 times its text.
+- Editing as VS Code edits a language, by its configuration and its
+  highlighting (`Document::typing`, `enter`, `backspace`,
+  `toggle_line_comment`, each giving an `Edit` and the selection after
+  it, a `Typing`): pairs closed as they're typed (the longest opening,
+  `/**` and `${` too; only before a character the language closes them
+  before; not inside strings or comments the pair isn't closed in, nor a
+  quote after a word character, telling a quote that opens a string from
+  one that closes it as VS Code does, by highlighting the line with a
+  neutral character typed there); closings the editor put in typed over,
+  and deleted with their opening; selections wrapped in a pair; Enter by
+  the on-enter rules (a doc comment's ` * `, Python's `:`), then `{|}`
+  and `{|`, brackets in strings and comments not counted; Backspace in
+  indentation back to the last stop; line comments toggled at the least
+  indentation. Configurations' patterns, written for JavaScript, all
+  compile: `[\w-.]` and `[` in a class are read as JavaScript reads them.
 - A highlighter's working memory is let go of when it waits idle (a
   `Document` all highlighted): what the tokenizer remembers for each
   scanner (only good for the line it was found in), a long line's tokens

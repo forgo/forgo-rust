@@ -64,6 +64,18 @@ export interface Ranges {
   css: string;
 }
 
+/** What a keystroke did: its edit (places as the text was), and the selection after it. */
+export interface Keystroke {
+  from: Place;
+  to: Place;
+  text: string;
+  removed: string;
+  anchor: Place;
+  head: Place;
+  /** Where a closing character the editor put in is. */
+  closed: Place | null;
+}
+
 /** A text being edited, kept highlighted as it changes. */
 export class Document {
   constructor(code: string, language: string);
@@ -75,5 +87,9 @@ export class Document {
   changed(): { start: number; end: number } | null;
   lineHtml(i: number, options?: { format?: "classes" | "short" | "inline"; theme?: string }): string;
   lineRanges(i: number, theme?: string): Ranges;
+  typing(anchor: Place, head: Place, text: string, closed?: Place[]): Keystroke;
+  enter(anchor: Place, head: Place, indent?: string): Keystroke;
+  backspace(anchor: Place, head: Place, closed?: Place[], indent?: number): Keystroke;
+  toggleLineComment(anchor: Place, head: Place): Keystroke | null;
   free(): void;
 }

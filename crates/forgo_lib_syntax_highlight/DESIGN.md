@@ -929,6 +929,50 @@ Costs:
 - **Keystrokes:** unchanged (the median within noise, load average 25).
 - **Whole texts:** the same instructions, within 0.3%.
 
+### C2a: editing as VS Code edits
+
+`Document::typing`, `enter`, `backspace` and `toggle_line_comment` follow
+VS Code's editor with its default settings. The sources are
+`cursorTypeEditOperations.ts`, `onEnter.ts`, `enterAction.ts`,
+`cursorDeleteOperations.ts` and `indentationLineProcessor.ts`, at the
+pinned commit.
+
+Each returns one edit and the selection after it, because every case is
+one replacement:
+- a pair closed is `()` put in;
+- a closing typed over is `)` replacing `)`;
+- a selection wrapped is `(x)` replacing `x`;
+- Enter is a break and indentation;
+- a pair deleted is `()` taken out.
+
+Closings the editor put in are the caller's to keep and pass back, as
+VS Code keeps them per cursor.
+
+What the rules need from highlighting is a token's kind: string, comment,
+regular expression or other. That is vscode-textmate's
+`StandardTokenType`: the innermost scope whose name has
+`\b(comment|string|regex|meta\.embedded)\b`. `Document` finds it from a
+line's events, and also as it would be with a character typed:
+`kind_if_typed` highlights the line again with the character in place.
+VS Code types a neutral character this way to tell a quote that opens a
+string from one that closes it.
+
+The configurations' patterns are JavaScript's. Our engine reads them as
+Oniguruma does, which agrees, except in character classes. Without the
+`u` flag, JavaScript takes a `-` beside a class escape (`[\w-.]`) as
+itself, and a `[` inside a class as itself, where Oniguruma reads a range
+and a nested class. A small rewrite before compiling covers these, along
+with `[^]` and `[]`. Every built-in configuration's patterns compile, and a
+test keeps it so.
+
+Not yet:
+- **Indentation rules** (VS Code's "full" auto-indent): indenting after a
+  line that `increaseIndentPattern` matches without a bracket (Ruby's
+  `def`), and outdenting a line as `}` is typed.
+- **The bracket-balance check** before closing a pair: it needs the
+  bracket pairs of C3.
+- **The embedded-language slicing** of the text around Enter.
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

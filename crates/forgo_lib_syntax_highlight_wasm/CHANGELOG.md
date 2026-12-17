@@ -55,5 +55,13 @@ The first release (not yet published).
   themes (the page takes the theme's colours), samples, a 20,000-line
   file, a file of your own, the caret's place and what each edit costs.
   CI opens it in headless Chrome too.
+- `Document.typing`, `enter`, `backspace` and `toggleLineComment`: the
+  library's editing as VS Code edits the language, in UTF-16 columns,
+  each making its edit and giving it back (with the text it removed) and
+  the selection after it. The editor types, breaks lines and deletes
+  through them, keeps the closings it put in (to type over and delete
+  with their openings), and toggles line comments with Cmd or Ctrl + /.
+  Grammars fetched at runtime don't bring their configurations yet: the
+  languages compiled in (JSON and Rust by default) have the rules.
 - Features: `fast-languages` (default: JSON and Rust compiled in),
   `languages` (every grammar compiled in).

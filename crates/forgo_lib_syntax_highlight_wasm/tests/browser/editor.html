@@ -5,6 +5,7 @@
      the result back from #result. -->
 <div id="editor" style="width: 640px; height: 320px"></div>
 <div id="editing" style="width: 640px; height: 200px"></div>
+<div id="rules" style="width: 640px; height: 160px"></div>
 <pre id="result">running</pre>
 <script type="module">
   import * as hl from "../../pkg/index.js";
@@ -161,6 +162,35 @@
     const shownLines = ed.element.querySelectorAll(".hl-editor-line");
     check("a comment opened reaches the next lines", shownLines[2].querySelector('[class^="hl-comment.block"]') !== null);
     check("the gutter counts the lines", ed.element.querySelectorAll(".hl-editor-number").length === ed.document.lineCount);
+
+    // The language's rules: pairs closed and typed over, Enter between
+    // brackets, Backspace between a pair, comments toggled.
+    const rs = new Editor(document.getElementById("rules"), { text: "fn f", language: "rust" });
+    const rin = rs.element.querySelector("textarea");
+    rs.focus();
+    const rtype = (data) => rin.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, bubbles: true, cancelable: true }));
+    const rpress = (k, extra = {}) => rin.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...extra }));
+    rs.setSelection({ line: 0, column: 4 });
+    rtype("(");
+    check("a pair closed", rs.text === "fn f()" && rs.selection.head.column === 5);
+    rtype(")");
+    check("its closing typed over", rs.text === "fn f()" && rs.selection.head.column === 6);
+    rtype(" ");
+    rtype("{");
+    check("a brace closed", rs.text === "fn f() {}");
+    rpress("Enter");
+    check("enter between braces", rs.text === "fn f() {\n    \n}" && JSON.stringify(rs.selection.head) === '{"line":1,"column":4}');
+    rtype("[");
+    rpress("Backspace");
+    check("backspace between a pair deletes both", rs.document.line(1) === "    ");
+    rtype("x");
+    rpress("/", { metaKey: true, ctrlKey: true });
+    check("a comment toggled on", rs.document.line(1) === "    // x");
+    rpress("/", { metaKey: true, ctrlKey: true });
+    check("and off", rs.document.line(1) === "    x");
+    rpress("z", { metaKey: true, ctrlKey: true });
+    check("undo a toggle", rs.document.line(1) === "    // x");
+    rs.destroy();
 
     ed.readOnly = true;
     type("x");

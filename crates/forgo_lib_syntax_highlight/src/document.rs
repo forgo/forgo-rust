@@ -376,6 +376,152 @@ impl<'l> Document<'l> {
     }
 }
 
+/// What a piece of text is, for editing (VS Code's `StandardTokenType`):
+/// pairs aren't closed, or brackets counted, inside strings, comments and
+/// regular expressions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TokenKind {
+    Other,
+    Comment,
+    String,
+    Regex,
+}
+
+impl TokenKind {
+    /// The kind of a token in `scopes` (outermost first): that of the
+    /// innermost scope whose name says one, as vscode-textmate finds it
+    /// (`\b(comment|string|regex|meta\.embedded)\b`, the first in the
+    /// name; `meta.embedded` is code again).
+    pub(crate) fn of<'s>(scopes: impl IntoIterator<Item = &'s Scope>) -> TokenKind {
+        let mut kind = TokenKind::Other;
+        for s in scopes {
+            if let Some(k) = TokenKind::named(s.as_str()) {
+                kind = k;
+            }
+        }
+        kind
+    }
+
+    fn named(name: &str) -> Option<TokenKind> {
+        let word = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+        let bytes = name.as_bytes();
+        let mut best: Option<(usize, TokenKind)> = None;
+        for (w, kind) in [
+            ("comment", TokenKind::Comment),
+            ("string", TokenKind::String),
+            ("regex", TokenKind::Regex),
+            ("meta.embedded", TokenKind::Other),
+        ] {
+            let mut from = 0;
+            while let Some(i) = name[from..].find(w).map(|i| i + from) {
+                let end = i + w.len();
+                if !word(i.checked_sub(1).and_then(|j| bytes.get(j))) && !word(bytes.get(end)) {
+                    if best.is_none_or(|(b, _)| i < b) {
+                        best = Some((i, kind));
+                    }
+                    break;
+                }
+                from = i + 1;
+            }
+        }
+        best.map(|(_, k)| k)
+    }
+}
+
+/// A [`Render`] that finds the kind of text at a byte of a line.
+struct KindAt {
+    open: Vec<Scope>,
+    at: usize,
+    byte: usize,
+    kind: Option<TokenKind>,
+}
+
+impl Render for KindAt {
+    fn push(&mut self, scope: Scope) {
+        self.open.push(scope);
+    }
+
+    fn pop(&mut self) {
+        self.open.pop();
+    }
+
+    fn text(&mut self, text: &str) {
+        if self.kind.is_none() && self.at <= self.byte && self.byte < self.at + text.len() {
+            self.kind = Some(TokenKind::of(&self.open));
+        }
+        self.at += text.len();
+    }
+}
+
+impl Document<'_> {
+    /// Line `i`'s pieces of text (byte ranges, its line break left out),
+    /// each with its kind, highlighting the lines up to it first.
+    pub(crate) fn kinds(&mut self, i: usize) -> Vec<(Range<usize>, TokenKind)> {
+        while self.valid <= i {
+            self.highlight_next();
+        }
+        let mut open: Vec<Scope> = match i {
+            0 => Vec::new(),
+            _ => self.lines[i - 1]
+                .end
+                .as_ref()
+                .map_or_else(Vec::new, |s| s.scopes.clone()),
+        };
+        let length = self.line(i).len();
+        let mut out = Vec::new();
+        let mut at = 0;
+        for &e in self.lines[i].events.iter() {
+            let n = (e >> 2) as usize;
+            match e & 3 {
+                TEXT => {
+                    let end = (at + n).min(length);
+                    if end > at {
+                        out.push((at..end, TokenKind::of(&open)));
+                    }
+                    at += n;
+                }
+                POP => {
+                    for _ in 0..n {
+                        open.pop();
+                    }
+                }
+                _ => open.extend(self.scopes[n]),
+            }
+        }
+        out
+    }
+
+    /// The kind `text` would be, typed at byte `byte` of line `i`: the line
+    /// highlighted again with it there (as VS Code asks, to tell a quote
+    /// that opens a string from one that closes it).
+    pub(crate) fn kind_if_typed(&mut self, i: usize, byte: usize, text: &str) -> TokenKind {
+        while self.valid <= i {
+            self.highlight_next();
+        }
+        let mut state = match i {
+            0 => self.highlighter.language().start(),
+            _ => self.lines[i - 1]
+                .end
+                .as_deref()
+                .cloned()
+                .unwrap_or_default(),
+        };
+        let line = &self.lines[i].text;
+        let mut typed = String::with_capacity(line.len() + text.len());
+        typed.push_str(&line[..byte]);
+        typed.push_str(text);
+        typed.push_str(&line[byte..]);
+        let mut k = KindAt {
+            open: state.scopes.clone(),
+            at: 0,
+            byte,
+            kind: None,
+        };
+        self.highlighter.line(&mut state, &typed, &mut k);
+        k.kind.unwrap_or(TokenKind::Other)
+    }
+}
+
 /// `text` in lines, each with its line break (an empty last line after a
 /// final break, as an editor shows it).
 fn split(text: &str) -> Vec<Line> {

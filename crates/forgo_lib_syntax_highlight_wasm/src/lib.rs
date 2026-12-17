@@ -32,7 +32,7 @@ mod document;
 #[cfg(feature = "wasm")]
 mod js;
 
-pub use document::Document;
+pub use document::{Document, Keystroke};
 
 use forgo_lib_syntax_highlight::{
     CssOptions, FontStyle, Grammars, Highlighter, Language, Render, Scope, Style, Theme, ansi, html,
