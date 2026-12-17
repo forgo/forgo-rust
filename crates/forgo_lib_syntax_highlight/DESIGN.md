@@ -783,6 +783,21 @@ allocator being quick. What's left: captures of more than eight groups,
 frames held by line states, and automata made during the measured
 highlight.
 
+### C1: language configurations
+
+The first step of structure for every language (`EDITOR.md`, track C):
+how VS Code edits each language, from its `language-configuration.json`.
+The 56 files (for 68 languages with a grammar) come from the same pinned
+extensions as the grammars, checked by SHA-256; `scripts/grammars.py`
+reads them (JSON with comments and trailing commas), writes them minified
+to `grammars/configurations/` (44 KB in all), and each built-in language
+includes its own behind its feature. `Language::configuration` reads one
+the first time it's wanted, as VS Code's shapes have it: a line comment as
+a string or `{ "comment": … }`, pairs as arrays or `{ "open", "close" }`,
+patterns as strings or `{ "pattern", "flags" }`. What isn't understood is
+left out, as VS Code does. Using them (auto-closing, indentation on
+Enter, folding) is for the editor (track C2).
+
 ### What H4a settled
 
 The tokenizer is a port of vscode-textmate, so its output is VS Code's: the

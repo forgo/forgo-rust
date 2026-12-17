@@ -203,6 +203,13 @@ grammar's scopes on every Rust file of this repository (354 files,
   extensions contribute. Each is a feature, `lang-<id>`, which also turns
   on the grammars it needs that have no language of their own (those it
   includes, and those injected into it).
+- **Configurations:** each language's `language-configuration.json`
+  (comments, brackets, auto-closing and surrounding pairs, indentation,
+  on-enter and folding rules, the word pattern), minified into
+  `grammars/configurations/` (comments and trailing commas dropped,
+  nothing else changed), for the 68 languages with one. VS Code's own,
+  MIT. `Language::configuration` reads one as VS Code's shapes have it,
+  leaving out what it doesn't understand.
 - **Lookups:** `Language::for_path` as VS Code guesses a language from a
   file: its whole name, then a name pattern, then its longest extension,
   ignoring case; `for_first_line` by the languages' first-line patterns.

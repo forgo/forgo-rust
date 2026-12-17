@@ -8,6 +8,9 @@ projects; each is listed below with the project it comes from (VS Code's
 `ThirdPartyNotices.txt` gives them. Grammars without an upstream project
 are VS Code's own.
 
+`configurations/` holds the languages' `language-configuration.json`
+files from the same commit (VS Code's own, MIT), minified.
+
 | Grammar | VS Code extension | Upstream | Licence |
 |---|---|---|---|
 | `documentation.injection.js.jsx` | typescript-basics | https://github.com/microsoft/TypeScript-TmLanguage (`48f6086`) | MIT |
