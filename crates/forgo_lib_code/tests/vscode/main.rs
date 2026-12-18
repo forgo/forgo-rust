@@ -10,3 +10,4 @@ mod cursor;
 mod cursor_move;
 mod editing;
 mod undo_stops;
+mod words;

@@ -55,6 +55,7 @@ mod editor;
 mod edits;
 mod moves;
 mod outline;
+mod words;
 
 pub use document::{Bracket, Document};
 pub use editing::Typing;
@@ -63,6 +64,7 @@ pub use edits::Clipboard;
 pub use forgo_lib_syntax_highlight::{Language, Render, Scope};
 pub use forgo_lib_text::{Cursor, Cursors, Edit, Position, Selection, Text};
 pub use outline::{Symbol, SymbolKind};
+pub use words::Stop;
 
 // Everything public can be shared and sent between threads.
 const _: () = {
