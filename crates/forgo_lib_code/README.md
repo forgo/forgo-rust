@@ -51,6 +51,9 @@ editing rules). In the browser it runs as
 [forgo_lib_syntax_highlight_wasm](../forgo_lib_syntax_highlight_wasm)'s
 `Document`.
 
+How it works, and where it's going (many cursors and VS Code's command
+set): [DESIGN.md](DESIGN.md).
+
 ## Install
 
 Not yet on crates.io: use it from this repository.
