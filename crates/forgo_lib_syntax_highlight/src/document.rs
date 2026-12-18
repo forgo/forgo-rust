@@ -5,24 +5,9 @@ use crate::highlight::Highlighter;
 use crate::language::{Language, State};
 use crate::render::Render;
 use crate::scope::Scope;
+use forgo_lib_text::{Change, Position, Text};
 use std::ops::Range;
 use std::sync::Arc;
-
-/// A place in a [`Document`]: a line (from 0) and a byte in it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Position {
-    /// The line, from 0.
-    pub line: usize,
-    /// The byte in the line, from 0 (at a character's start).
-    pub column: usize,
-}
-
-impl Position {
-    /// Line `line`, byte `column`.
-    pub fn new(line: usize, column: usize) -> Position {
-        Position { line, column }
-    }
-}
 
 /// A text being edited, its highlighting kept up to date line by line, as
 /// an editor needs it.
@@ -62,6 +47,8 @@ impl Position {
 /// ```
 pub struct Document<'l> {
     highlighter: Highlighter<'l>,
+    text: Text,
+    /// Each line's highlighting, as `text`'s lines.
     lines: Vec<Line>,
     /// The lines before this are highlighted as their text now is.
     valid: usize,
@@ -88,9 +75,8 @@ pub struct Document<'l> {
     scratch: Vec<u32>,
 }
 
+#[derive(Default)]
 struct Line {
-    /// The line with its line break (the last has none).
-    text: String,
     /// The state at its end, once highlighted (beyond `valid`, from before
     /// an edit); the line before's, when it's the same.
     end: Option<Arc<State>>,
@@ -150,9 +136,11 @@ impl Render for Recorder<'_> {
 impl<'l> Document<'l> {
     /// A document of `text` in `language`, not yet highlighted.
     pub fn new(language: &'l Language, text: &str) -> Document<'l> {
+        let text = Text::new(text);
         Document {
             highlighter: Highlighter::new(language),
-            lines: split(text),
+            lines: (0..text.line_count()).map(|_| Line::default()).collect(),
+            text,
             valid: 0,
             stale: 0,
             reached: 0,
@@ -176,15 +164,19 @@ impl<'l> Document<'l> {
 
     /// Line `i` (from 0), without its line break.
     pub fn line(&self, i: usize) -> &str {
-        let t = &self.lines[i].text;
-        t.strip_suffix("\r\n")
-            .or_else(|| t.strip_suffix('\n'))
-            .unwrap_or(t)
+        self.text.line(i)
     }
 
     /// The whole text.
     pub fn text(&self) -> String {
-        self.lines.iter().map(|l| l.text.as_str()).collect()
+        (0..self.text.line_count())
+            .map(|i| self.text.line_with_break(i))
+            .collect()
+    }
+
+    /// The text, as lines.
+    pub fn as_text(&self) -> &Text {
+        &self.text
     }
 
     /// Replaces the text from `from` to `to` (not after it) with `text`.
@@ -197,32 +189,18 @@ impl<'l> Document<'l> {
     /// break not counted) or not at a character's start, or `to` is before
     /// `from`.
     pub fn edit(&mut self, from: Position, to: Position, text: &str) {
-        assert!(from <= to, "an edit from {from:?} to {to:?}");
-        for p in [from, to] {
-            let line = self.line(p.line);
-            assert!(
-                line.is_char_boundary(p.column),
-                "{p:?} is past its line's end or inside a character",
-            );
-        }
-        let (a, b) = (from.line, to.line);
-        let last = &self.lines[b].text;
-        let mut joined = String::with_capacity(from.column + text.len() + last.len() - to.column);
-        joined.push_str(&self.lines[a].text[..from.column]);
-        joined.push_str(text);
-        joined.push_str(&last[to.column..]);
-        let mut new = split(&joined);
-        if b + 1 < self.lines.len() {
-            // `joined` ends with the last replaced line's break: the line
-            // after it is the next one, not a new empty one.
-            new.pop();
-        }
+        let Change {
+            start: a,
+            removed,
+            inserted: m,
+        } = self.text.edit(from, to, text);
+        let b = a + removed - 1;
+        let mut new: Vec<Line> = (0..m).map(|_| Line::default()).collect();
         // The last new line ends where the last replaced line ended: its
         // state from before is what to compare the new one with.
         if let Some(l) = new.last_mut() {
             l.end = self.lines[b].end.take();
         }
-        let (m, removed) = (new.len(), b - a + 1);
         self.lines.splice(a..=b, new);
         self.next = None;
         // Where a line from before is now: one after the edit moves, a
@@ -297,12 +275,13 @@ impl<'l> Document<'l> {
             out.push(s);
         }
         let line = &self.lines[i];
+        let text = self.text.line_with_break(i);
         let mut at = 0;
         for &e in &line.events {
             let n = (e >> 2) as usize;
             match e & 3 {
                 TEXT => {
-                    out.text(&line.text[at..at + n]);
+                    out.text(&text[at..at + n]);
                     at += n;
                 }
                 POP => (0..n).for_each(|_| out.pop()),
@@ -333,7 +312,7 @@ impl<'l> Document<'l> {
         self.scratch.clear();
         self.highlighter.line(
             &mut state,
-            &self.lines[i].text,
+            self.text.line_with_break(i),
             &mut Recorder {
                 events: &mut self.scratch,
                 scopes: &mut self.scopes,
@@ -556,7 +535,7 @@ impl Document<'_> {
                 .cloned()
                 .unwrap_or_default(),
         };
-        let line = &self.lines[i].text;
+        let line = self.text.line_with_break(i);
         let mut typed = String::with_capacity(line.len() + text.len());
         typed.push_str(&line[..byte]);
         typed.push_str(text);
@@ -861,27 +840,6 @@ fn indent_level(line: &str, tab: usize) -> isize {
     -1
 }
 
-/// `text` in lines, each with its line break (an empty last line after a
-/// final break, as an editor shows it).
-fn split(text: &str) -> Vec<Line> {
-    let mut lines: Vec<Line> = text
-        .split_inclusive('\n')
-        .map(|t| Line {
-            text: t.to_string(),
-            end: None,
-            events: Box::default(),
-        })
-        .collect();
-    if text.is_empty() || text.ends_with('\n') {
-        lines.push(Line {
-            text: String::new(),
-            end: None,
-            events: Box::default(),
-        });
-    }
-    lines
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -902,11 +860,11 @@ mod tests {
     fn fresh(language: &Language, text: &str) -> Vec<String> {
         let mut h = Highlighter::new(language);
         let mut state = language.start();
-        split(text)
-            .iter()
-            .map(|l| {
+        let text = Text::new(text);
+        (0..text.line_count())
+            .map(|i| {
                 let mut w = html::Writer::new(&html::Options::scopes().with_pre(false));
-                h.render_line(&mut state, &l.text, &mut w);
+                h.render_line(&mut state, text.line_with_break(i), &mut w);
                 w.finish()
             })
             .collect()

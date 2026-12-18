@@ -11,6 +11,7 @@ members = [
     "crates/forgo_lib_semver",
     "crates/forgo_lib_syntax_highlight",
     "crates/forgo_lib_syntax_highlight_wasm",
+    "crates/forgo_lib_text",
     "crates/forgo_lib_toml",
     "crates/forgo_lib_yaml",
 ]

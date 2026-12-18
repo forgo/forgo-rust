@@ -14,6 +14,7 @@ forgo_lib_json = { path = "../forgo_lib_json" }
 forgo_lib_languages = { path = "../forgo_lib_languages", default-features = false }
 forgo_lib_markdown = { path = "../forgo_lib_markdown", optional = true }
 forgo_lib_regex = { path = "../forgo_lib_regex" }
+forgo_lib_text = { path = "../forgo_lib_text" }
 
 [features]
 default = ["themes", "languages", "fast"]

@@ -7,20 +7,9 @@
 //! default settings, auto-indenting at the "advanced" level: on-enter rules
 //! and brackets, not yet the indentation rules ("full").
 
-use crate::document::{Document, Position, TokenKind};
+use crate::document::{Document, TokenKind};
 use forgo_lib_languages::{AutoClosingPair, Configuration, Indent};
-
-/// A change to a document's text: from `from` to `to` (as the text was)
-/// replaced with `text`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Edit {
-    /// Where the replaced text starts.
-    pub from: Position,
-    /// Where it ends (not included).
-    pub to: Position,
-    /// What replaces it.
-    pub text: String,
-}
+use forgo_lib_text::{Edit, Position};
 
 /// What a keystroke does: one edit, and the selection after it.
 #[derive(Clone, Debug, PartialEq, Eq)]
