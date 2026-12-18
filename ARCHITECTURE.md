@@ -43,10 +43,10 @@ work is going. Each crate's README is its front door.
 | Tools | `forgo` | The CLI: `forgo highlight`, `forgo markdown render` |
 | | `forgo_dev` | `cargo x`: the workspace's own tool (new crates, versions, docs) |
 
-`forgo_lib_regex`, `forgo_lib_languages` and `forgo_lib_text` are split
-out; the code layer (`Document`, editing, brackets, folding, outline) still
-lives inside `forgo_lib_syntax_highlight` until [the roadmap](#roadmap)
-splits it out.
+`forgo_lib_regex`, `forgo_lib_languages`, `forgo_lib_text` and
+`forgo_lib_code` are split out; the browser's engine still lives inside
+`forgo_lib_syntax_highlight_wasm` until [the roadmap](#roadmap) splits it
+out.
 
 ```text
             forgo (CLI)        forgo-ui  <forgo-code-editor>, <forgo-code>
@@ -155,8 +155,8 @@ benchmarks prove it.
       configurations.
    3. `forgo_lib_text` (done, #112): `Document`'s text, positions and
       edits.
-   4. `forgo_lib_code`: the document, editing rules, brackets, folding and
-      outline.
+   4. `forgo_lib_code` (done, #113): the document, editing rules,
+      brackets, folding and outline.
    5. `forgo_lib_code_wasm`, split from `forgo_lib_syntax_highlight_wasm`.
 3. **Many selections** in `forgo_lib_text` and `forgo_lib_code`, with VS
    Code's command set. VS Code's cursor and editing tests serve as
