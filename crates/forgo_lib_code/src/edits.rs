@@ -445,6 +445,58 @@ impl Editor<'_> {
         self.execute(plans, Kind::DeletingRight, stop, false)
     }
 
+    /// A word deleted at every cursor (VS Code's `DeleteWordCommand`): a
+    /// selection, or to where the word move would stop. A step of its own.
+    pub(crate) fn delete_word(
+        &mut self,
+        left: bool,
+        stop: crate::words::Stop,
+        blanks: bool,
+    ) -> bool {
+        let text = self.document.as_text();
+        let separators = &self.options.word_separators;
+        let plans = self
+            .cursors
+            .selections()
+            .into_iter()
+            .map(|s| {
+                let range = if !s.is_empty() {
+                    Some((s.start(), s.end()))
+                } else if left {
+                    crate::words::delete_left(text, s.head, stop, blanks, separators)
+                } else {
+                    crate::words::delete_right(text, s.head, stop, blanks, separators)
+                };
+                match range {
+                    Some((from, to)) => Plan::new(s, from, to, ""),
+                    None => Plan::none(s),
+                }
+            })
+            .collect();
+        self.execute(plans, Kind::Other, true, true)
+    }
+
+    /// The word at every caret deleted (VS Code's `deleteInsideWord`). A
+    /// step of its own.
+    pub(crate) fn delete_inside_word(&mut self, only_word: bool) -> bool {
+        let text = self.document.as_text();
+        let separators = &self.options.word_separators;
+        let plans = self
+            .cursors
+            .selections()
+            .into_iter()
+            .map(|s| {
+                let (from, to) = if s.is_empty() {
+                    crate::words::delete_inside(text, s.head, only_word, separators)
+                } else {
+                    (s.start(), s.end())
+                };
+                Plan::new(s, from, to, "")
+            })
+            .collect();
+        self.execute(plans, Kind::Other, true, true)
+    }
+
     /// What copying puts on the clipboard (VS Code's `getPlainTextToCopy`):
     /// the selections' text, in the text's order; with only carets, their
     /// whole lines; with both, the carets' lines and the selections' text.

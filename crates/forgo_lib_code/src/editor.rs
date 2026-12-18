@@ -4,6 +4,7 @@
 use crate::document::Document;
 use crate::edits::Kind;
 use crate::moves;
+use crate::words::{self, Stop};
 use forgo_lib_syntax_highlight::Language;
 use forgo_lib_text::{Batch, Cursor, Cursors, Editable, History, Position, Selection, Text};
 
@@ -182,6 +183,49 @@ pub enum Command {
         select: bool,
         /// The first and last line on screen.
         visible: (usize, usize),
+    },
+    /// A word left, stopping as `stop` says (`cursorWordLeft`:
+    /// `StartFast`; `cursorWordStartLeft`, `cursorWordEndLeft`,
+    /// `cursorWordAccessibilityLeft`; and their `Select`s). From the
+    /// caret, a selection or not.
+    WordLeft {
+        /// Where words stop it.
+        stop: Stop,
+        /// Move the head only.
+        select: bool,
+    },
+    /// A word right (`cursorWordRight` and `cursorWordEndRight`: `End`;
+    /// `cursorWordStartRight`, `cursorWordAccessibilityRight`; and their
+    /// `Select`s).
+    WordRight {
+        /// Where words stop it.
+        stop: Stop,
+        /// Move the head only.
+        select: bool,
+    },
+    /// A word deleted left (`deleteWordLeft`: `Start` with `blanks`;
+    /// `deleteWordStartLeft`, `deleteWordEndLeft`): a selection, or back to
+    /// where the move would stop; with `blanks`, a run of two or more
+    /// spaces and tabs alone.
+    DeleteWordLeft {
+        /// Where words stop it.
+        stop: Stop,
+        /// Delete a run of blanks before the caret alone.
+        blanks: bool,
+    },
+    /// A word deleted right (`deleteWordRight`: `End` with `blanks`;
+    /// `deleteWordStartRight`, `deleteWordEndRight`).
+    DeleteWordRight {
+        /// Where words stop it.
+        stop: Stop,
+        /// Delete the blanks after the caret alone.
+        blanks: bool,
+    },
+    /// The word at the caret deleted with the blanks after (or before) it,
+    /// or only the word (`deleteInsideWord`).
+    DeleteInsideWord {
+        /// Leave the blanks around the word.
+        only_word: bool,
     },
     /// `text` typed at every cursor, a character at a time, each replacing
     /// the cursor's selection; a line break is Enter (`type`).
@@ -419,6 +463,21 @@ impl<'l> Editor<'l> {
                 self.cursors.keep_primary();
                 false
             }
+            WordLeft { stop, select } => {
+                let many = self.cursors.len() > 1;
+                self.each(|text, o, c| {
+                    let to =
+                        words::move_left(text, c.selection.head, stop, many, &o.word_separators);
+                    moves::moved(c, to, select, 0)
+                })
+            }
+            WordRight { stop, select } => self.each(|text, o, c| {
+                let to = words::move_right(text, c.selection.head, stop, &o.word_separators);
+                moves::moved(c, to, select, 0)
+            }),
+            DeleteWordLeft { stop, blanks } => self.delete_word(true, stop, blanks),
+            DeleteWordRight { stop, blanks } => self.delete_word(false, stop, blanks),
+            DeleteInsideWord { only_word } => self.delete_inside_word(only_word),
             Type(text) => self.type_text(&text),
             DeleteLeft => self.delete_left(),
             DeleteRight => self.delete_right(),

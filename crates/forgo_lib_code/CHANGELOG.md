@@ -31,3 +31,8 @@ The first release (not yet published).
   break (`Editor::eol`), and Enter's indentation taken out again
   (`Options::trim_auto_whitespace`). `Editor::set_options`. VS Code's
   "Undo stops" suite and 30 of its editing cases are ported.
+- Word moves and deletes at every cursor, as VS Code's: `WordLeft` and
+  `WordRight` (stopping at starts, fast starts, ends, or as the
+  accessibility moves do), `DeleteWordLeft` and `DeleteWordRight` (with
+  VS Code's blank-run rules) and `DeleteInsideWord`, by `Stop`. VS Code's
+  word-operation tests are ported (53 of 56).
