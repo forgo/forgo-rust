@@ -36,3 +36,11 @@ The first release (not yet published).
   accessibility moves do), `DeleteWordLeft` and `DeleteWordRight` (with
   VS Code's blank-run rules) and `DeleteInsideWord`, by `Stop`. VS Code's
   word-operation tests are ported (53 of 56).
+- VS Code's multi-cursor commands: Cmd+D and its relatives
+  (`AddSelectionToNextFindMatch`, `…Previous…`,
+  `MoveSelectionToNextFindMatch`, `…Previous…`), select all occurrences
+  (`SelectHighlights`), cursors above and below, cursors at selected
+  lines' ends, and column selection by mouse and keyboard (`ColumnSelect`,
+  `ColumnSelectMove`, `ColumnMove`); the find options
+  (`Options::find_match_case`, `find_whole_word`). VS Code's multicursor
+  tests and its column-select cases are ported.

@@ -93,8 +93,9 @@ ported cases read as they do in VS Code.
      language;
    - the word moves and deletes (done). Ported: VS Code's
      word-operation tests.
-3. **Many cursors**: Cmd+D and its relatives, select all occurrences,
-   cursors above and below, Escape. Ported: VS Code's multicursor tests.
+3. **Many cursors** (done): Cmd+D and its relatives, select all
+   occurrences, cursors above and below and at lines' ends, column
+   selection, Escape. Ported: VS Code's multicursor tests.
 4. **Lines**: move, copy, delete, insert, join, indent, sort. Ported: VS
    Code's line-operation tests.
 5. **The language's rules at every cursor**: pairs, surrounding, Enter and
