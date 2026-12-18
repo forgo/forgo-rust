@@ -43,9 +43,10 @@ work is going. Each crate's README is its front door.
 | Tools | `forgo` | The CLI: `forgo highlight`, `forgo markdown render` |
 | | `forgo_dev` | `cargo x`: the workspace's own tool (new crates, versions, docs) |
 
-`forgo_lib_regex` and `forgo_lib_languages` are split out; text and code
-still live inside `forgo_lib_syntax_highlight` until
-[the roadmap](#roadmap) splits them out.
+`forgo_lib_regex`, `forgo_lib_languages` and `forgo_lib_text` are split
+out; the code layer (`Document`, editing, brackets, folding, outline) still
+lives inside `forgo_lib_syntax_highlight` until [the roadmap](#roadmap)
+splits it out.
 
 ```text
             forgo (CLI)        forgo-ui  <forgo-code-editor>, <forgo-code>
@@ -152,7 +153,8 @@ benchmarks prove it.
       one.
    2. `forgo_lib_languages` (done, #111): the registry, grammars and
       configurations.
-   3. `forgo_lib_text`: `Document`'s text, positions and edits.
+   3. `forgo_lib_text` (done, #112): `Document`'s text, positions and
+      edits.
    4. `forgo_lib_code`: the document, editing rules, brackets, folding and
       outline.
    5. `forgo_lib_code_wasm`, split from `forgo_lib_syntax_highlight_wasm`.

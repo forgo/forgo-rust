@@ -16,6 +16,7 @@ alternatives. [ARCHITECTURE.md](ARCHITECTURE.md) maps how they fit.
 | [forgo_lib_markdown](crates/forgo_lib_markdown) | CommonMark and GFM: a tree that knows where everything is written, and HTML | all 652 CommonMark examples and all of GFM's, byte for byte | HTML 9–34% faster than pulldown-cmark on real documents |
 | [forgo_lib_semver](crates/forgo_lib_semver) | Semantic Versioning 2.0.0: any size, bumping, Cargo and npm requirements | the BNF on 80,000 inputs; node-semver's tests; Cargo's | the fastest version parsing measured |
 | [forgo_lib_regex](crates/forgo_lib_regex) | Regular expressions with Oniguruma's syntax and meaning: lookaround, back references, Unicode; lazy DFAs and pattern sets | the real Oniguruma on every pattern of VS Code's grammars (161,672 searches, identical); Oniguruma's own tests | what lets the highlighter tokenize ahead of tree-sitter |
+| [forgo_lib_text](crates/forgo_lib_text) | Text being edited: lines kept with their breaks, edits that say which lines they replaced, columns in bytes or UTF-16 | 6,000 random edits against plain string replacement | |
 | [forgo_lib_languages](crates/forgo_lib_languages) | VS Code's languages: 72 found by name, file or first line, their TextMate grammars and their editing rules, one feature each | the language VS Code colours each of its 109 colorize fixtures as | a first lookup in 7 µs |
 | [forgo_lib_syntax_highlight](crates/forgo_lib_syntax_highlight) | Code coloured exactly as VS Code colours it: 72 languages, HTML or ANSI; a live document, editing as VS Code edits, brackets, folding, outlines | VS Code's colorize tests: every token and scope, and 196,910 colours | a keystroke repainted in a median of 15–31 µs; tree-sitter takes 0.2–6.5 ms ([benchmarks](crates/forgo_lib_syntax_highlight_bench/RESULTS.md)) |
 | [forgo_lib_syntax_highlight_wasm](crates/forgo_lib_syntax_highlight_wasm) | The highlighter, and an editor, in the browser | the same, in headless Chrome | |
@@ -81,6 +82,7 @@ forgo-rust/
     ├── forgo_lib_markdown/
     ├── forgo_lib_semver/
     ├── forgo_lib_regex/
+    ├── forgo_lib_text/
     ├── forgo_lib_languages/
     ├── forgo_lib_syntax_highlight/
     ├── forgo_lib_syntax_highlight_wasm/    # and its JS, editor and demo
