@@ -108,5 +108,6 @@ assert_eq!(html, "<span style=\"color:#d19a66\">true</span>");
 ## Licence
 
 MIT. The themes and grammars keep their own licences (all permissive):
-see forgo_lib_syntax_highlight's `THIRD-PARTY.md` and
-`grammars/NOTICES.md` (copied into `pkg/grammars/`).
+see forgo_lib_syntax_highlight's and forgo_lib_languages' `THIRD-PARTY.md`,
+and forgo_lib_languages' `grammars/NOTICES.md` (copied into
+`pkg/grammars/`).

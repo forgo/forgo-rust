@@ -59,7 +59,6 @@
 pub struct ReadmeDoctests;
 
 pub mod ansi;
-mod configuration;
 mod document;
 mod editing;
 mod error;
@@ -93,12 +92,12 @@ mod swar;
 mod textmate;
 mod theme;
 
-pub use configuration::{
-    AutoClosingPair, Configuration, Indent, IndentationRules, OnEnterRule, Pattern,
-};
 pub use document::{Bracket, Document, Position};
 pub use editing::{Edit, Typing};
 pub use error::{Error, ErrorKind, Result};
+pub use forgo_lib_languages::{
+    AutoClosingPair, Configuration, Indent, IndentationRules, OnEnterRule, Pattern,
+};
 pub use highlight::Highlighter;
 pub use language::{Grammars, Language, State};
 pub use outline::{Symbol, SymbolKind};

@@ -594,22 +594,24 @@ fn limit() {
 }
 
 /// Every pattern of VS Code's grammars (fetched by
-/// `scripts/fetch-vscode.sh`): `match`, `begin`, `end` and `while`, the
+/// forgo_lib_languages' `scripts/fetch-vscode.sh`): `match`, `begin`, `end` and `while`, the
 /// back references in `end` and `while` filled in as vscode-textmate fills
 /// them. Each compiles, and searches a line of code without hitting the
 /// limit.
 #[test]
 fn vscode_grammars() {
-    let dir = highlighter().join("vscode-data");
-    let Ok(list) = std::fs::read_to_string(highlighter().join("scripts/vscode.sha256")) else {
+    let dir = languages().join("vscode-data");
+    let Ok(list) = std::fs::read_to_string(languages().join("scripts/vscode.sha256")) else {
         panic!("scripts/vscode.sha256 is missing");
     };
     if !dir.join(".pinned-commit").exists() {
         assert!(
             std::env::var_os("VSCODE_DATA_REQUIRED").is_none(),
-            "vscode-data/ is missing: run scripts/fetch-vscode.sh"
+            "vscode-data/ is missing: run crates/forgo_lib_languages/scripts/fetch-vscode.sh"
         );
-        eprintln!("skipped: run scripts/fetch-vscode.sh to compile VS Code's grammars' patterns");
+        eprintln!(
+            "skipped: run crates/forgo_lib_languages/scripts/fetch-vscode.sh to compile VS Code's grammars' patterns"
+        );
         return;
     }
     let mut patterns = Vec::new();
@@ -648,15 +650,15 @@ fn vscode_grammars() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The highlighter's crate: VS Code's grammars, fetched (`vscode-data/`, by
-/// its `scripts/fetch-vscode.sh`) and built in (`grammars/`), are the corpus
-/// these tests search with.
-fn highlighter() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../forgo_lib_syntax_highlight")
+/// forgo_lib_languages' crate: VS Code's grammars, fetched (`vscode-data/`,
+/// by its `scripts/fetch-vscode.sh`) and built in (`grammars/`), are the
+/// corpus these tests search with.
+fn languages() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../forgo_lib_languages")
 }
 
 /// Every `match`, `begin`, `end` and `while` pattern of the built-in
-/// grammars (committed, minified, in the highlighter's `grammars/`), as
+/// grammars (committed, minified, in forgo_lib_languages' `grammars/`), as
 /// written.
 pub(crate) fn builtin_patterns() -> std::collections::BTreeSet<String> {
     fn walk(v: forgo_lib_json::Value<'_>, out: &mut std::collections::BTreeSet<String>) {
@@ -677,9 +679,9 @@ pub(crate) fn builtin_patterns() -> std::collections::BTreeSet<String> {
         }
     }
     let mut out = std::collections::BTreeSet::new();
-    let dir = highlighter().join("grammars");
+    let dir = languages().join("grammars");
     let mut files: Vec<_> = std::fs::read_dir(&dir)
-        .expect("the highlighter's grammars/")
+        .expect("forgo_lib_languages' grammars/")
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "json") && !p.ends_with("languages.json"))
         .collect();
@@ -847,7 +849,7 @@ const LINES: &[&str] = &[
 /// the same captures.
 #[test]
 fn same_as_oniguruma() {
-    let dir = highlighter().join("vscode-data");
+    let dir = languages().join("vscode-data");
     let Some(mut oracle) = Oracle::start() else {
         assert!(
             std::env::var_os("ONIGURUMA_ORACLE_REQUIRED").is_none(),
@@ -859,12 +861,14 @@ fn same_as_oniguruma() {
     if !dir.join(".pinned-commit").exists() {
         assert!(
             std::env::var_os("VSCODE_DATA_REQUIRED").is_none(),
-            "vscode-data/ is missing: run scripts/fetch-vscode.sh"
+            "vscode-data/ is missing: run crates/forgo_lib_languages/scripts/fetch-vscode.sh"
         );
-        eprintln!("skipped: run scripts/fetch-vscode.sh to compare with Oniguruma");
+        eprintln!(
+            "skipped: run crates/forgo_lib_languages/scripts/fetch-vscode.sh to compare with Oniguruma"
+        );
         return;
     }
-    let list = std::fs::read_to_string(highlighter().join("scripts/vscode.sha256")).unwrap();
+    let list = std::fs::read_to_string(languages().join("scripts/vscode.sha256")).unwrap();
     let mut patterns = Vec::new();
     for path in grammar_paths(&list) {
         let text = std::fs::read_to_string(dir.join(path)).unwrap();

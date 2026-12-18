@@ -70,8 +70,8 @@ crates/forgo_lib_syntax_highlight/theme-data/
 
 # VS Code's grammars, colorize tests and themes, and Oniguruma's tests, at
 # pinned commits (fetched, not committed; MIT and BSD-2-Clause). To set up:
-# crates/forgo_lib_syntax_highlight/scripts/fetch-vscode.sh
+# crates/forgo_lib_languages/scripts/fetch-vscode.sh
 # crates/forgo_lib_regex/scripts/fetch-oniguruma-tests.sh
 # (scripts/build-oniguruma.sh builds Oniguruma into target/.)
-crates/forgo_lib_syntax_highlight/vscode-data/
+crates/forgo_lib_languages/vscode-data/
 crates/forgo_lib_regex/tests/oniguruma-data/
