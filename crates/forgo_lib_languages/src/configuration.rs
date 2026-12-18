@@ -1,8 +1,8 @@
 //! How VS Code edits a language: its `language-configuration.json`
 //! (comments, brackets, pairs closed as they're typed, indentation and
 //! folding rules, what a word is), read from the same pinned extensions as
-//! the grammars. The editing behavior it describes is for an editor to
-//! give (see `EDITOR.md`); this reads it.
+//! the grammars. The editing it describes is for an editor to do; this
+//! reads it.
 
 use forgo_lib_json::{Document, ParseOptions, Value};
 
@@ -10,10 +10,8 @@ use forgo_lib_json::{Document, ParseOptions, Value};
 /// see [`Language::configuration`](crate::Language::configuration).
 ///
 /// ```
-/// use forgo_lib_syntax_highlight::Language;
-///
 /// # #[cfg(feature = "lang-rust")] {
-/// let rust = Language::find("rust").unwrap().configuration().unwrap();
+/// let rust = forgo_lib_languages::find("rust").unwrap().configuration().unwrap();
 /// assert_eq!(rust.line_comment(), Some("//"));
 /// assert_eq!(rust.block_comment(), Some(("/*", "*/")));
 /// assert!(rust.brackets().contains(&("{".to_string(), "}".to_string())));
@@ -113,7 +111,7 @@ fn from_javascript(source: &str) -> String {
 
 /// A pattern compiled by the crate's engine, once, when first used.
 #[derive(Clone, Default)]
-struct Compiled(std::sync::Arc<std::sync::OnceLock<Option<crate::regex::Regex>>>);
+struct Compiled(std::sync::Arc<std::sync::OnceLock<Option<forgo_lib_regex::Regex>>>);
 
 impl PartialEq for Compiled {
     fn eq(&self, _: &Compiled) -> bool {
@@ -132,25 +130,25 @@ impl std::fmt::Debug for Compiled {
 impl Pattern {
     /// The pattern compiled (JavaScript's syntax, as these patterns use
     /// it, is Oniguruma's), or `None` if it doesn't compile.
-    pub(crate) fn regex(&self) -> Option<&crate::regex::Regex> {
+    pub fn regex(&self) -> Option<&forgo_lib_regex::Regex> {
         self.compiled
             .0
             .get_or_init(|| {
-                let options = crate::regex::Options {
+                let options = forgo_lib_regex::Options {
                     capture_group: true,
                     ignore_case: self.flags.contains('i'),
                 };
-                crate::regex::Regex::with_options(&from_javascript(&self.source), options).ok()
+                forgo_lib_regex::Regex::with_options(&from_javascript(&self.source), options).ok()
             })
             .as_ref()
     }
 
     /// Whether the pattern matches somewhere in `text` (as JavaScript's
     /// `test` does); not if it doesn't compile.
-    pub(crate) fn is_match(&self, text: &str) -> bool {
+    pub fn is_match(&self, text: &str) -> bool {
         self.regex().is_some_and(|r| {
             matches!(
-                r.search(text, 0, &mut crate::regex::Cache::default()),
+                r.search(text, 0, &mut forgo_lib_regex::Cache::default()),
                 Ok(Some(_))
             )
         })
@@ -284,9 +282,8 @@ pub enum Indent {
 impl Configuration {
     /// Reads a `language-configuration.json` (comments and trailing commas
     /// allowed). What isn't understood is left out, as VS Code does.
-    pub fn from_json(json: &str) -> crate::Result<Configuration> {
-        let doc = Document::parse_with(json, &ParseOptions::jsonc())
-            .map_err(crate::error::Error::json)?;
+    pub fn from_json(json: &str) -> Result<Configuration, crate::Error> {
+        let doc = Document::parse_with(json, &ParseOptions::jsonc()).map_err(crate::Error::json)?;
         let root = doc.root();
         let mut c = Configuration::default();
         let Some(o) = root.as_object() else {
@@ -564,7 +561,7 @@ mod tests {
     #[test]
     fn built_in_patterns_compile() {
         let mut failed = Vec::new();
-        for l in crate::Language::all() {
+        for l in crate::all().iter() {
             let Some(c) = l.configuration() else {
                 continue;
             };
@@ -587,7 +584,7 @@ mod tests {
             }
             for p in patterns {
                 if p.regex().is_none() {
-                    failed.push(format!("{}: {}", l.name(), p.source()));
+                    failed.push(format!("{}: {}", l.id(), p.source()));
                 }
             }
         }
@@ -597,7 +594,7 @@ mod tests {
     #[test]
     fn built_in_configurations() {
         let mut n = 0;
-        for l in crate::Language::all() {
+        for l in crate::all().iter() {
             if let Some(c) = l.configuration() {
                 n += 1;
                 assert!(
@@ -605,18 +602,14 @@ mod tests {
                         || c.block_comment().is_some()
                         || !c.brackets().is_empty(),
                     "{}: nothing read",
-                    l.name()
+                    l.id()
                 );
             }
         }
         #[cfg(feature = "languages")]
         {
             assert!(n >= 60, "{n} configurations");
-            let get = |name: &str| {
-                crate::Language::find(name)
-                    .and_then(|l| l.configuration())
-                    .unwrap()
-            };
+            let get = |name: &str| crate::find(name).and_then(|l| l.configuration()).unwrap();
             assert_eq!(get("typescript").line_comment(), Some("//"));
             assert!(!get("typescript").on_enter_rules().is_empty());
             assert_eq!(get("python").line_comment(), Some("#"));

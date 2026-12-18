@@ -33,5 +33,4 @@ pub(crate) use tokenize::{
     stacks_equal,
 };
 
-pub(crate) use builtin::{grammars as builtin_grammars, languages as builtin_languages};
-pub(crate) use builtin_types::BuiltinLanguage;
+pub(crate) use builtin_types::grammars as builtin_grammars;

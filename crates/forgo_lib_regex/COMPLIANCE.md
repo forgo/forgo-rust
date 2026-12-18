@@ -8,7 +8,7 @@ runs them for TextMate grammars. Two checks hold it there:
 | Regex engine against Oniguruma | every pattern of VS Code 1.150.0's 83 grammars (5,876 distinct; back references in `end` and `while` filled in), compiled by the real Oniguruma 6.9.8 (built from source as a test oracle) and by ours, then each searched over 14 lines of code from two positions | the same patterns compile, with the same groups; all 161,672 searches give the same captures |
 | Oniguruma's own tests | `test/test_utf8.c` at 6.9.8: 1,443 cases | 1,328 pass; the 115 others are listed in `tests/oniguruma_known_failures.txt`, each with why (below) |
 
-The first needs VS Code's grammars, fetched by the highlighter's
+The first needs VS Code's grammars, fetched by forgo_lib_languages'
 `scripts/fetch-vscode.sh` (the corpus), and the real Oniguruma, built by
 `scripts/build-oniguruma.sh` (the oracle); the second, Oniguruma's tests,
 fetched by `scripts/fetch-oniguruma-tests.sh`. Set `VSCODE_DATA_REQUIRED`,

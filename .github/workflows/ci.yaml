@@ -16,6 +16,7 @@ jobs:
           - forgo_dev
           - forgo_lib_cli
           - forgo_lib_json
+          - forgo_lib_languages
           - forgo_lib_markdown
           - forgo_lib_regex
           - forgo_lib_semver
@@ -82,6 +83,7 @@ jobs:
           - forgo_dev
           - forgo_lib_cli
           - forgo_lib_json
+          - forgo_lib_languages
           - forgo_lib_markdown
           - forgo_lib_regex
           - forgo_lib_semver
@@ -111,15 +113,18 @@ jobs:
         run: |
           crates/forgo_lib_markdown/scripts/fetch-commonmark-spec.sh
           crates/forgo_lib_markdown/scripts/fetch-gfm-spec.sh
+      - name: Fetch VS Code's grammars and tests
+        if: matrix.project == 'forgo_lib_languages'
+        run: crates/forgo_lib_languages/scripts/fetch-vscode.sh
       - name: Fetch the themes, and VS Code's grammars and tests
         if: matrix.project == 'forgo_lib_syntax_highlight'
         run: |
           crates/forgo_lib_syntax_highlight/scripts/fetch-themes.sh
-          crates/forgo_lib_syntax_highlight/scripts/fetch-vscode.sh
+          crates/forgo_lib_languages/scripts/fetch-vscode.sh
       - name: Fetch Oniguruma's tests and VS Code's grammars (the corpus); build Oniguruma
         if: matrix.project == 'forgo_lib_regex'
         run: |
-          crates/forgo_lib_syntax_highlight/scripts/fetch-vscode.sh
+          crates/forgo_lib_languages/scripts/fetch-vscode.sh
           crates/forgo_lib_regex/scripts/fetch-oniguruma-tests.sh
           crates/forgo_lib_regex/scripts/build-oniguruma.sh
       - name: Run tests for ${{ matrix.project }}

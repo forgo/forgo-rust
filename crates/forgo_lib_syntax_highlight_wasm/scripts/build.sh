@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the package into pkg/: the WebAssembly and its glue (wasm-bindgen,
-# `--target web`), the wrapper (js/), and the minified grammars of
-# forgo_lib_syntax_highlight, to load on demand.
+# `--target web`), the wrapper (js/), and the minified grammars and
+# language configurations of forgo_lib_languages, to load on demand.
 #
 # Needs the wasm32-unknown-unknown target and wasm-bindgen's CLI at the
 # version Cargo.lock has (scripts/install-wasm-bindgen.sh installs it into
@@ -22,8 +22,8 @@ mkdir -p "$out/grammars"
 "$bindgen" --target web --out-dir "$out" --out-name highlight \
     "$root/target/wasm32-unknown-unknown/release/forgo_lib_syntax_highlight_wasm.wasm"
 cp "$here/js/"*.js "$here/js/"*.d.ts "$here/js/package.json" "$out/"
-cp "$root/crates/forgo_lib_syntax_highlight/grammars/"*.json \
-    "$root/crates/forgo_lib_syntax_highlight/grammars/NOTICES.md" "$out/grammars/"
+cp "$root/crates/forgo_lib_languages/grammars/"*.json \
+    "$root/crates/forgo_lib_languages/grammars/NOTICES.md" "$out/grammars/"
 mkdir -p "$out/grammars/configurations"
-cp "$root/crates/forgo_lib_syntax_highlight/grammars/configurations/"*.json "$out/grammars/configurations/"
+cp "$root/crates/forgo_lib_languages/grammars/configurations/"*.json "$out/grammars/configurations/"
 ls -l "$out/highlight_bg.wasm" | awk '{ print "pkg/highlight_bg.wasm:", $5, "bytes" }'

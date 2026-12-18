@@ -175,6 +175,15 @@ The first release (not yet published).
   and oracle; this crate depends on it. No behaviour changes: the same
   instructions to within 0.8% on every bench language, with and without
   LTO.
+- The languages, their grammars and their configurations are a crate of
+  their own, [forgo_lib_languages](../forgo_lib_languages), with the
+  scripts that fetch and make them. `Language` finds languages through it,
+  and `Configuration` and its parts are its, re-exported here.
+  `Configuration::from_json`'s error is forgo_lib_languages', and `?`
+  turns it into this crate's (kind `Json`, same line and column). Nothing
+  else changes. `Language::find` makes only the language it finds, so a
+  first lookup is twice as fast (7 µs, from 16), and the WebAssembly is
+  16 KB smaller.
 - `Document::symbols`: an outline, from the names a grammar marks as
   defined (`entity.name.function`, `entity.name.type.class`, `.interface`,
   `.struct`, `.enum`, `.trait`, modules, Markdown's headings), not names
