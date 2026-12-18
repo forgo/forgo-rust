@@ -19,6 +19,8 @@ The first release (not yet published).
   overlapping cursors dropped, each edit's new place told back (`Applied`,
   `Made`, `carry`, `inverse`). `Editable`, for anything that keeps a
   `Text`. `Text::slice`.
+- `Applied::track` and `Stickiness`: a range carried through a batch as
+  VS Code's tracked ranges are.
 - `History`: undo and redo in steps, putting the selections back.
 - `chars`: grapheme clusters by VS Code's table and rules, Backspace's
   code point or emoji, visible columns with tabs, full-width characters

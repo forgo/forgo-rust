@@ -219,6 +219,79 @@ fn advance(at: Position, text: &str) -> Position {
     }
 }
 
+/// How a tracked range's ends move when text goes in right at them (VS
+/// Code's `TrackedRangeStickiness`), for [`Applied::track`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stickiness {
+    /// Text put in at either end goes inside the range.
+    AlwaysGrows,
+    /// Text put in at either end stays outside it.
+    NeverGrows,
+    /// Text put in at the start goes inside, at the end outside.
+    GrowsBefore,
+    /// Text put in at the end goes inside, at the start outside.
+    GrowsAfter,
+}
+
+/// UTF-16 code units in `s`, as VS Code counts offsets.
+fn units(s: &str) -> usize {
+    s.chars().map(char::len_utf16).sum()
+}
+
+impl Made {
+    /// Where a range's end at `p` goes when this edit is made, `stays`
+    /// before text put in right at it (VS Code's `nodeAcceptEdit`, for one
+    /// end; offsets in UTF-16 code units as VS Code's).
+    fn track(&self, p: Position, stays: bool) -> Position {
+        let (from, to) = (self.replaced_start, self.replaced_end);
+        let end = advance(from, &self.inserted);
+        if p < from {
+            return p;
+        }
+        if p > to {
+            return carried(p, to, end, end.line as isize - to.line as isize);
+        }
+        // How far into the replaced text `p` is.
+        let byte = if p.line == from.line {
+            p.column - from.column
+        } else {
+            let breaks = self.removed.match_indices('\n').nth(p.line - from.line - 1);
+            breaks.expect("a line the edit replaced").0 + 1 + p.column
+        };
+        let into = units(&self.removed[..byte]);
+        let (removed, inserted) = (units(&self.removed), units(&self.inserted));
+        let common = removed.min(inserted);
+        // As far into the new text: the place ending `into` code units of
+        // it (a character's start; not between `\r` and `\n`).
+        let at = |into: usize| {
+            let mut i = 0;
+            let mut n = 0;
+            for c in self.inserted.chars() {
+                if n + c.len_utf16() > into {
+                    break;
+                }
+                n += c.len_utf16();
+                i += c.len_utf8();
+            }
+            if self.inserted[..i].ends_with('\r') && self.inserted[i..].starts_with('\n') {
+                i -= 1;
+            }
+            advance(from, &self.inserted[..i])
+        };
+        if into == 0 {
+            // At the start of text replaced it stays; at text put in, as
+            // it sticks.
+            if removed > 0 || stays { from } else { end }
+        } else if into < common || (into == common && (removed > inserted || stays)) {
+            // In the text both have, or at its end when the edit takes
+            // text out or the end sticks.
+            at(into)
+        } else {
+            end
+        }
+    }
+}
+
 impl Applied {
     /// Cursor `cursor`'s edits, by where they were.
     pub fn edits_of(&self, cursor: usize) -> Vec<&Made> {
@@ -271,6 +344,44 @@ impl Applied {
                 carried(p, e.replaced_end, e.inserted_end, shift)
             }
         }
+    }
+
+    /// Where the range `start`..`end` of the text before the edits is now,
+    /// as VS Code moves a tracked range (`intervalTree.ts`,
+    /// `nodeAcceptEdit`). An end in text an edit replaced keeps its place
+    /// in the new text, up to the length the two texts share, and goes to
+    /// the new text's end past that. Text put in right at an end goes
+    /// inside the range or outside, as `stickiness` says.
+    ///
+    /// ```
+    /// use forgo_lib_text::{Batch, Position, Stickiness, Text};
+    ///
+    /// let mut text = Text::new("    x");
+    /// let mut batch = Batch::new();
+    /// batch.push(0, Position::new(0, 0), Position::new(0, 4), "\t");
+    /// let made = batch.apply(&mut text);
+    /// // A caret two spaces in is one character into the tab now.
+    /// let at = Position::new(0, 2);
+    /// let (start, _) = made.track(at, at, Stickiness::GrowsAfter);
+    /// assert_eq!(start, Position::new(0, 1));
+    /// ```
+    pub fn track(
+        &self,
+        start: Position,
+        end: Position,
+        stickiness: Stickiness,
+    ) -> (Position, Position) {
+        use Stickiness::*;
+        let start_stays = matches!(stickiness, AlwaysGrows | GrowsBefore);
+        let end_stays = matches!(stickiness, NeverGrows | GrowsBefore);
+        let (mut start, mut end) = (start, end);
+        // From the last edit to the first, as VS Code makes them: an
+        // edit's places are the same before and after the edits after it.
+        for e in self.edits.iter().rev() {
+            start = e.track(start, start_stays);
+            end = e.track(end, end_stays).max(start);
+        }
+        (start, end)
     }
 
     /// The edits that undo these: each one's text put back where its
@@ -380,6 +491,137 @@ mod tests {
         assert_eq!(text.to_string(), "ab\ncd");
         Applied::make(undone.inverse(), &mut text);
         assert_eq!(text.to_string(), "aXY\nZd!");
+    }
+
+    #[test]
+    fn tracking_ranges() {
+        let mut text = Text::new("éab\ncd");
+        let mut b = Batch::new();
+        b.push(0, p(0, 0), p(0, 3), "xyz");
+        b.push(1, p(1, 1), p(1, 1), "!");
+        let made = b.apply(&mut text);
+        assert_eq!(text.to_string(), "xyzb\nc!d");
+        // Into the replaced text by code units, not bytes: after `é` is one
+        // unit in.
+        let at = p(0, 2);
+        assert_eq!(
+            made.track(at, at, Stickiness::NeverGrows),
+            (p(0, 1), p(0, 1))
+        );
+        // At text put in: outside the range or inside.
+        let (s, e) = (p(1, 0), p(1, 1));
+        assert_eq!(made.track(s, e, Stickiness::NeverGrows), (p(1, 0), p(1, 1)));
+        assert_eq!(
+            made.track(s, e, Stickiness::AlwaysGrows),
+            (p(1, 0), p(1, 2))
+        );
+        let caret = p(1, 1);
+        assert_eq!(made.track(caret, caret, Stickiness::GrowsBefore).0, p(1, 1));
+        assert_eq!(made.track(caret, caret, Stickiness::GrowsAfter).0, p(1, 2));
+    }
+
+    /// VS Code's `nodeAcceptEdit` as written, on offsets: the range
+    /// `node` after `start..end` is replaced with `len` characters.
+    fn accept(
+        node: (usize, usize),
+        (start, end, len): (usize, usize, usize),
+        (start_stays, end_stays): (bool, bool),
+    ) -> (usize, usize) {
+        // `adjustMarkerBeforeColumn`; `force` is `ForceStay`.
+        let before = |m: usize, stays: bool, check: usize, force: bool| {
+            m < check || (m == check && (force || stays))
+        };
+        let deleting = end - start;
+        let common = deleting.min(len);
+        let (mut s, mut e) = node;
+        let (mut s_done, mut e_done) = (false, false);
+        s_done |= before(node.0, start_stays, start, deleting > 0);
+        e_done |= before(node.1, end_stays, start, deleting > 0);
+        if common > 0 {
+            let force = deleting > len;
+            s_done |= before(node.0, start_stays, start + common, force);
+            e_done |= before(node.1, end_stays, start + common, force);
+        }
+        if !s_done && before(node.0, start_stays, end, false) {
+            s = start + len;
+            s_done = true;
+        }
+        if !e_done && before(node.1, end_stays, end, false) {
+            e = start + len;
+            e_done = true;
+        }
+        if !s_done {
+            s = node.0 + len - deleting;
+        }
+        if !e_done {
+            e = node.1 + len - deleting;
+        }
+        (s, e.max(s))
+    }
+
+    /// Random ranges tracked through random batches: where VS Code's
+    /// interval tree puts them, each edit made from the last to the first.
+    #[test]
+    fn tracking_as_vscode() {
+        let pieces = ["", "a", "\n", "xy\nz", "abc"];
+        let sticky = [
+            Stickiness::AlwaysGrows,
+            Stickiness::NeverGrows,
+            Stickiness::GrowsBefore,
+            Stickiness::GrowsAfter,
+        ];
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let at = |s: &str, i: usize| {
+            let line = s[..i].matches('\n').count();
+            let start = s[..i].rfind('\n').map_or(0, |s| s + 1);
+            Position::new(line, i - start)
+        };
+        for _ in 0..3000 {
+            let start = "ab\ncd\n\nefgh\nij";
+            let mut text = Text::new(start);
+            let mut cuts: Vec<usize> = (0..next(5) * 2).map(|_| next(start.len() + 1)).collect();
+            cuts.sort_unstable();
+            let mut b = Batch::new();
+            let mut ranges = Vec::new();
+            for (k, pair) in cuts.chunks(2).enumerate() {
+                let piece = pieces[next(pieces.len())];
+                ranges.push((pair[0], pair[1], piece));
+                b.push(k, at(start, pair[0]), at(start, pair[1]), piece);
+            }
+            let made = b.apply(&mut text);
+            let mut after = start.to_string();
+            for &(x, y, piece) in ranges.iter().rev() {
+                after.replace_range(x..y, piece);
+            }
+            assert_eq!(text.to_string(), after);
+            let mut node = (next(start.len() + 1), next(start.len() + 1));
+            if node.0 > node.1 {
+                node = (node.1, node.0);
+            }
+            let stickiness = sticky[next(4)];
+            let stays = match stickiness {
+                Stickiness::AlwaysGrows => (true, false),
+                Stickiness::NeverGrows => (false, true),
+                Stickiness::GrowsBefore => (true, true),
+                Stickiness::GrowsAfter => (false, false),
+            };
+            let mut expected = node;
+            for &(x, y, piece) in ranges.iter().rev() {
+                expected = accept(expected, (x, y, piece.len()), stays);
+            }
+            let got = made.track(at(start, node.0), at(start, node.1), stickiness);
+            assert_eq!(
+                got,
+                (at(&after, expected.0), at(&after, expected.1)),
+                "{ranges:?} {node:?} {stickiness:?}"
+            );
+        }
     }
 
     /// Random batches: the same as each edit made on the whole string, from

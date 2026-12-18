@@ -9,6 +9,8 @@ mod harness;
 mod cursor;
 mod cursor_move;
 mod editing;
+mod lines;
 mod multicursor;
+mod shift_command;
 mod undo_stops;
 mod words;

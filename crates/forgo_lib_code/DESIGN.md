@@ -71,8 +71,8 @@ what was evidently meant, and list each in `COMPLIANCE.md`:
   it. Here, its position moves with the text.
 - Moving lines with cursors on adjacent lines makes overlapping edits, and
   VS Code drops all but one cursor. Here, the lines move as one block.
-- Two cursors on one line, indenting it, indent it twice in VS Code. Here
-  it is indented once.
+- Two cursors on one line, indenting it, indent it twice in VS Code, or
+  lose the later cursor. Here it is indented once, and both stay.
 
 ### Coordinates
 
@@ -96,8 +96,11 @@ ported cases read as they do in VS Code.
 3. **Many cursors** (done): Cmd+D and its relatives, select all
    occurrences, cursors above and below and at lines' ends, column
    selection, Escape. Ported: VS Code's multicursor tests.
-4. **Lines**: move, copy, delete, insert, join, indent, sort. Ported: VS
-   Code's line-operation tests.
+4. **Lines**:
+   - Tab, Shift+Tab and indenting lines (done). Ported: VS Code's
+     `ShiftCommand` tests and its Tab cases;
+   - move, copy, delete, insert, join, sort and the rest. Ported: VS
+     Code's line-operation tests.
 5. **The language's rules at every cursor**: pairs, surrounding, Enter and
    comments, with VS Code's all-or-nothing rule across cursors. Ported:
    the tests that need a language configuration.

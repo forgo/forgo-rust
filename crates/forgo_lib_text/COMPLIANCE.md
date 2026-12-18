@@ -11,6 +11,7 @@ doesn't, the code is followed rule by rule, and each rule is cited below.
 | Clusters | combining accents, `\r\n`, emoji joined with ZWJ, flags, skin tones, Hangul jamo, Thai's spacing marks | stepped over whole, forwards and backwards alike |
 | Batches | 500 random batches of edits at up to 6 cursors (line breaks, characters of 2 and 4 bytes), touching where they meet | the same as each edit made on the whole string; each edit's text where it says; the inverse puts the text back |
 | Undo | 100 random runs of 20 edits in random steps | undone to the start, the text at the end of every step; redone, the text at the end |
+| Tracked ranges | 3,000 random ranges, each with one of the four stickinesses, through random batches at up to 4 cursors | where VS Code's `nodeAcceptEdit`, as written, puts them on offsets |
 
 ## Characters (`chars`)
 
@@ -58,6 +59,19 @@ replacement's start stays at its start, and one at its end goes to the new
 end. Where text is put in at the place, it is left before or after it, as
 asked. A place inside a replacement goes to its start or its end, where VS
 Code keeps its offset into the new text up to the new text's length.
+
+`Applied::track` is `nodeAcceptEdit` itself, for a range's two ends:
+- each edit is taken from the last to the first, as the model makes them;
+- a place before an edit stays, and one after it moves with the text;
+- a place at the start of text replaced stays;
+- a place inside the replaced text keeps its offset into the new text, in
+  UTF-16 code units, up to the length the two texts share;
+- past that, it goes to the new text's end;
+- at a place where text is put in, or at the end of the shared length
+  when the new text is longer, it stays before the new text or goes past
+  it, as `Stickiness` says for that end.
+
+A range whose start passes its end is closed up at the start.
 
 ## Undo (`History`)
 
