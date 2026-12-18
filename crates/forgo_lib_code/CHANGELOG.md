@@ -15,3 +15,11 @@ The first release (not yet published).
   folding (`folding_ranges`) and outlines (`symbols`, `Symbol`,
   `SymbolKind`). `Language`, `Render`, `Scope`, `Position`, `Edit` and
   `Text` are re-exported.
+- `Editor`: a document with many cursors (`Cursors`) and an undo history,
+  running VS Code's commands (`Command`) at every cursor. So far: moving
+  (to a place, by characters, lines and pages keeping the visible column,
+  Home's toggle, End, the text's ends, VS Code's `cursorMove` with every
+  `to` and `by`), select all, Escape's two commands, undo and redo, and
+  edits from outside that carry the cursors (`replace`). `Options` are VS
+  Code's settings, with its defaults. VS Code's cursor and cursor-move
+  tests are ported (`tests/vscode/`).

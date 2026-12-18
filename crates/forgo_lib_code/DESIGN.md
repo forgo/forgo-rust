@@ -85,9 +85,12 @@ ported cases read as they do in VS Code.
 
 1. **`forgo_lib_text`**: characters, visible columns and words as VS Code
    has them; cursors and merging; edit batches; undo history.
-2. **`Editor`** with typing, deleting, cutting and pasting at every
-   cursor, the cursor moves and undo. Ported: VS Code's cursor tests,
-   cursor-move tests and word-operation tests that need no language.
+2. **`Editor`**:
+   - the cursor moves and undo (done). Ported: VS Code's cursor and
+     cursor-move tests;
+   - typing, deleting, cutting and pasting at every cursor, and the word
+     moves. Ported: VS Code's editing, undo-stop and word-operation tests
+     that need no language.
 3. **Many cursors**: Cmd+D and its relatives, select all occurrences,
    cursors above and below, Escape. Ported: VS Code's multicursor tests.
 4. **Lines**: move, copy, delete, insert, join, indent, sort. Ported: VS

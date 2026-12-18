@@ -26,6 +26,7 @@
 //!
 //! | To | Use |
 //! |---|---|
+//! | edit with many cursors, as VS Code does: its commands, undo | [`Editor`], [`Command`] |
 //! | keep an edited text highlighted, for a live editor | [`Document`], [`Document::edit`], [`Document::render_line`] |
 //! | edit as VS Code does in the language: pairs closed, Enter indented, comments toggled | [`Document::typing`], [`Document::enter`], [`Document::backspace`], [`Document::toggle_line_comment`] |
 //! | brackets as VS Code colours and matches them | [`Document::brackets`], [`Document::matching_bracket`] |
@@ -50,12 +51,15 @@ pub struct ReadmeDoctests;
 
 mod document;
 mod editing;
+mod editor;
+mod moves;
 mod outline;
 
 pub use document::{Bracket, Document};
 pub use editing::Typing;
+pub use editor::{Command, Direction, Editor, Options, Unit};
 pub use forgo_lib_syntax_highlight::{Language, Render, Scope};
-pub use forgo_lib_text::{Edit, Position, Text};
+pub use forgo_lib_text::{Cursor, Cursors, Edit, Position, Selection, Text};
 pub use outline::{Symbol, SymbolKind};
 
 // Everything public can be shared and sent between threads.
@@ -65,4 +69,6 @@ const _: () = {
     shareable::<Bracket>();
     shareable::<Typing>();
     shareable::<Symbol>();
+    shareable::<Editor<'static>>();
+    shareable::<Command>();
 };

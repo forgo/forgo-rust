@@ -1,0 +1,532 @@
+//! [`Editor`]: a document with many cursors and an undo history, running VS
+//! Code's editing commands at every cursor. See `DESIGN.md`.
+
+use crate::document::Document;
+use crate::moves;
+use forgo_lib_syntax_highlight::Language;
+use forgo_lib_text::{Batch, Cursor, Cursors, Editable, History, Position, Selection, Text};
+
+impl Editable for Document<'_> {
+    fn text(&self) -> &Text {
+        self.as_text()
+    }
+
+    fn replace(&mut self, from: Position, to: Position, text: &str) {
+        self.edit(from, to, text);
+    }
+}
+
+/// How an editor edits: VS Code's settings, with VS Code's defaults.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Options {
+    /// Columns between tab stops (`editor.tabSize`: 4).
+    pub tab_size: usize,
+    /// Columns an indent is (`editor.indentSize`: 4).
+    pub indent_size: usize,
+    /// Indent with spaces, not tabs (`editor.insertSpaces`: true).
+    pub insert_spaces: bool,
+    /// Characters that end words, besides spaces and tabs
+    /// (`editor.wordSeparators`).
+    pub word_separators: String,
+    /// Backspace in indentation goes back to the last tab stop
+    /// (`editor.useTabStops`: true).
+    pub use_tab_stops: bool,
+    /// Lines Page Up and Page Down move (in VS Code, the lines on screen,
+    /// less 2).
+    pub page_size: usize,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            tab_size: 4,
+            indent_size: 4,
+            insert_spaces: true,
+            word_separators: "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?".to_string(),
+            use_tab_stops: true,
+            page_size: 20,
+        }
+    }
+}
+
+/// Where VS Code's `cursorMove` command goes (its `to`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    /// `left`: by characters, or half a line.
+    Left,
+    /// `right`.
+    Right,
+    /// `up`: by lines.
+    Up,
+    /// `down`.
+    Down,
+    /// `prevBlankLine`: the start of the blank line before the text around.
+    PrevBlankLine,
+    /// `nextBlankLine`.
+    NextBlankLine,
+    /// `wrappedLineStart`: the line's start (no lines wrap here).
+    LineStart,
+    /// `wrappedLineFirstNonWhitespaceCharacter`.
+    LineFirstNonBlank,
+    /// `wrappedLineColumnCenter`: the middle of the line.
+    LineCenter,
+    /// `wrappedLineEnd`.
+    LineEnd,
+    /// `wrappedLineLastNonWhitespaceCharacter`: after the last non-blank
+    /// character.
+    LineLastNonBlank,
+    /// `viewPortTop`: the `value`th line from the top of what's visible, at
+    /// its first non-blank character; one cursor.
+    ViewportTop,
+    /// `viewPortCenter`: the middle line of what's visible; one cursor.
+    ViewportCenter,
+    /// `viewPortBottom`: the `value`th line from the bottom; one cursor.
+    ViewportBottom,
+    /// `viewPortIfOutside`: each cursor not visible brought into view.
+    ViewportIfOutside,
+}
+
+/// How far VS Code's `cursorMove` goes (its `by`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Unit {
+    /// `character` (left and right), `line` or `wrappedLine` (up and down):
+    /// `value` of them.
+    #[default]
+    Default,
+    /// `halfLine`: left or right by half the line's length.
+    HalfLine,
+}
+
+/// A command, as VS Code names it: what keys, menus and the wasm protocol
+/// ask an [`Editor`] to do. Each acts at every cursor, as one step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// One cursor at `position`, or the primary selecting to it (`_moveTo`,
+    /// `_moveToSelect`: a click, a shift-click).
+    MoveTo {
+        /// Where.
+        position: Position,
+        /// Select from the primary's anchor.
+        select: bool,
+    },
+    /// A character left; a selection collapses to its start
+    /// (`cursorLeft`, `cursorLeftSelect`).
+    Left {
+        /// Move the head only.
+        select: bool,
+    },
+    /// A character right; a selection collapses to its end (`cursorRight`,
+    /// `cursorRightSelect`).
+    Right {
+        /// Move the head only.
+        select: bool,
+    },
+    /// A line up, keeping the column (`cursorUp`, `cursorUpSelect`).
+    Up {
+        /// Move the head only.
+        select: bool,
+    },
+    /// A line down, keeping the column (`cursorDown`, `cursorDownSelect`).
+    Down {
+        /// Move the head only.
+        select: bool,
+    },
+    /// A page up (`cursorPageUp`, `cursorPageUpSelect`).
+    PageUp {
+        /// Move the head only.
+        select: bool,
+    },
+    /// A page down (`cursorPageDown`, `cursorPageDownSelect`).
+    PageDown {
+        /// Move the head only.
+        select: bool,
+    },
+    /// To the line's first non-blank character, or its start if there
+    /// already (`cursorHome`, `cursorHomeSelect`).
+    Home {
+        /// Move the head only.
+        select: bool,
+    },
+    /// To the line's end (`cursorEnd`, `cursorEndSelect`).
+    End {
+        /// Move the head only.
+        select: bool,
+    },
+    /// To the text's start (`cursorTop`, `cursorTopSelect`).
+    Top {
+        /// Move the head only.
+        select: bool,
+    },
+    /// To the text's end (`cursorBottom`, `cursorBottomSelect`).
+    Bottom {
+        /// Move the head only.
+        select: bool,
+    },
+    /// VS Code's `cursorMove` command: `to`, `by` `value` of them,
+    /// selecting or not. The viewport moves take the lines on screen,
+    /// `visible` (first and last, from 0).
+    CursorMove {
+        /// Where.
+        to: Direction,
+        /// By what.
+        by: Unit,
+        /// How many (at least 1).
+        value: usize,
+        /// Move the head only.
+        select: bool,
+        /// The first and last line on screen.
+        visible: (usize, usize),
+    },
+    /// One selection of all the text (`editor.action.selectAll`).
+    SelectAll,
+    /// Each selection collapsed to its caret (`cancelSelection`).
+    CancelSelection,
+    /// Only the primary cursor kept (`removeSecondaryCursors`).
+    RemoveSecondaryCursors,
+    /// The last step undone (`undo`).
+    Undo,
+    /// The last step undone done again (`redo`).
+    Redo,
+}
+
+/// A document with many cursors and an undo history, running VS Code's
+/// editing commands ([`Command`]) at every cursor, as VS Code does.
+///
+/// ```
+/// use forgo_lib_code::{Command, Editor, Language, Position};
+///
+/// let mut editor = Editor::new(Language::plain_text(), "one\ntwo");
+/// editor.run(Command::End { select: false });
+/// editor.run(Command::Down { select: true });
+/// assert_eq!(editor.selections()[0].head, Position::new(1, 3));
+/// ```
+pub struct Editor<'l> {
+    document: Document<'l>,
+    cursors: Cursors,
+    history: History,
+    options: Options,
+}
+
+impl<'l> Editor<'l> {
+    /// An editor of `text` in `language`, with VS Code's default options, a
+    /// caret at the start.
+    pub fn new(language: &'l Language, text: &str) -> Editor<'l> {
+        Editor::with_options(language, text, Options::default())
+    }
+
+    /// An editor with `options`.
+    pub fn with_options(language: &'l Language, text: &str, options: Options) -> Editor<'l> {
+        Editor {
+            document: Document::new(language, text),
+            cursors: Cursors::default(),
+            history: History::new(),
+            options,
+        }
+    }
+
+    /// The document: its text, highlighting, brackets, folding, outline.
+    pub fn document(&self) -> &Document<'l> {
+        &self.document
+    }
+
+    /// The document, to highlight and render (editing it through this
+    /// leaves the cursors and undo behind: use [`Editor::replace`]).
+    pub fn document_mut(&mut self) -> &mut Document<'l> {
+        &mut self.document
+    }
+
+    /// The text.
+    pub fn text(&self) -> &Text {
+        self.document.as_text()
+    }
+
+    /// The options.
+    pub fn options(&self) -> &Options {
+        &self.options
+    }
+
+    /// The cursors.
+    pub fn cursors(&self) -> &Cursors {
+        &self.cursors
+    }
+
+    /// Every cursor's selection, the primary first.
+    pub fn selections(&self) -> Vec<Selection> {
+        self.cursors.selections()
+    }
+
+    /// Makes the cursors `selections` (the first the primary), each place
+    /// made valid in the text; wanting no other columns. Not a step of its
+    /// own to undo (VS Code's `setSelections`).
+    pub fn set_selections(&mut self, selections: &[Selection]) {
+        let text = self.document.as_text();
+        let valid: Vec<Selection> = selections
+            .iter()
+            .map(|s| Selection::new(moves::valid(text, s.anchor), moves::valid(text, s.head)))
+            .collect();
+        self.cursors.set_selections(&valid);
+    }
+
+    /// Replaces `from`..`to` with `text`, as an edit from outside the
+    /// editor's commands (another view's, a formatter's): the cursors are
+    /// carried through it, a caret it puts text in front of pushed along.
+    /// A step of its own to undo.
+    pub fn replace(&mut self, from: Position, to: Position, text: &str) {
+        let before = self.cursors.selections();
+        let mut batch = Batch::new();
+        batch.push(0, from, to, text);
+        let made = batch.apply(&mut self.document);
+        let carried: Vec<Cursor> = self
+            .cursors
+            .all()
+            .iter()
+            .map(|c| {
+                let s = c.selection;
+                // As VS Code's own tracked ranges grow: both ends go after
+                // text put in at them.
+                let (start, end) = (made.carry(s.start(), false), made.carry(s.end(), true));
+                let selection = if s.is_empty() {
+                    Selection::caret(end)
+                } else {
+                    Selection::spanning(start, end, s.is_reversed())
+                };
+                Cursor::new(selection)
+            })
+            .collect();
+        self.cursors.set(carried);
+        self.history.stop();
+        self.history
+            .record(made, &before, &self.cursors.selections());
+        self.history.stop();
+    }
+
+    /// Runs `command` at every cursor; whether the text changed.
+    pub fn run(&mut self, command: Command) -> bool {
+        use Command::*;
+        match command {
+            MoveTo { position, select } => {
+                self.history.stop();
+                let at = moves::valid(self.text(), position);
+                let primary = *self.cursors.primary();
+                let cursor = moves::moved(primary, at, select, 0);
+                self.cursors.set(vec![cursor]);
+                false
+            }
+            Left { select } => self.each(|text, _, c| {
+                let s = c.selection;
+                if !select && !s.is_empty() {
+                    return Cursor::caret(s.start());
+                }
+                moves::moved(c, moves::left(text, s.head), select, 0)
+            }),
+            Right { select } => self.each(|text, _, c| {
+                let s = c.selection;
+                if !select && !s.is_empty() {
+                    return Cursor::caret(s.end());
+                }
+                moves::moved(c, moves::right(text, s.head), select, 0)
+            }),
+            Up { select } => self.vertical(1, true, select),
+            Down { select } => self.vertical(1, false, select),
+            PageUp { select } => self.vertical(self.options.page_size, true, select),
+            PageDown { select } => self.vertical(self.options.page_size, false, select),
+            Home { select } => self.each(|text, _, c| {
+                let head = c.selection.head;
+                let first = moves::first_non_blank(text, head.line);
+                let column = if head.column == first { 0 } else { first };
+                moves::moved(c, Position::new(head.line, column), select, 0)
+            }),
+            End { select } => self.each(|text, _, c| {
+                let line = c.selection.head.line;
+                moves::moved(c, Position::new(line, text.line(line).len()), select, 0)
+            }),
+            Top { select } => self.each(|_, _, c| moves::moved(c, Position::new(0, 0), select, 0)),
+            Bottom { select } => {
+                self.each(|text, _, c| moves::moved(c, moves::end_of_text(text), select, 0))
+            }
+            CursorMove {
+                to,
+                by,
+                value,
+                select,
+                visible,
+            } => self.cursor_move(to, by, value.max(1), select, visible),
+            SelectAll => {
+                self.history.stop();
+                let end = moves::end_of_text(self.text());
+                self.cursors
+                    .set(vec![Cursor::new(Selection::new(Position::new(0, 0), end))]);
+                false
+            }
+            CancelSelection => self.each(|_, _, c| Cursor::caret(c.selection.head)),
+            RemoveSecondaryCursors => {
+                self.history.stop();
+                self.cursors.keep_primary();
+                false
+            }
+            Undo => self.undo_or_redo(true),
+            Redo => self.undo_or_redo(false),
+        }
+    }
+
+    /// Moves every cursor by `f` (the text, the options, the cursor): an
+    /// undo stop first, then the cursors merged.
+    fn each(&mut self, f: impl Fn(&Text, &Options, Cursor) -> Cursor) -> bool {
+        self.history.stop();
+        let text = self.document.as_text();
+        let moved: Vec<Cursor> = self
+            .cursors
+            .all()
+            .iter()
+            .map(|&c| f(text, &self.options, c))
+            .collect();
+        self.cursors.set(moved);
+        false
+    }
+
+    /// Every cursor `count` lines up or down (VS Code's `moveUp`,
+    /// `moveDown`): without `select`, a selection moves from its start (up)
+    /// or end (down), with the head's wanted column.
+    fn vertical(&mut self, count: usize, up: bool, select: bool) -> bool {
+        let tab = self.options.tab_size;
+        self.each(|text, _, c| {
+            let s = c.selection;
+            let from = if select || s.is_empty() {
+                s.head
+            } else if up {
+                s.start()
+            } else {
+                s.end()
+            };
+            let (at, leftover) = moves::vertical(text, from, c.leftover, count, up, true, tab);
+            moves::moved(c, at, select, leftover)
+        })
+    }
+
+    /// VS Code's `cursorMove` (`CursorMoveCommands.simpleMove`,
+    /// `viewportMove`).
+    fn cursor_move(
+        &mut self,
+        to: Direction,
+        by: Unit,
+        value: usize,
+        select: bool,
+        (first, last): (usize, usize),
+    ) -> bool {
+        use Direction::*;
+        let tab = self.options.tab_size;
+        let text = self.document.as_text();
+        let lines = text.line_count();
+        let (first, last) = (first.min(lines - 1), last.min(lines - 1));
+        let to_line = |c: Cursor, line: usize, column: usize| {
+            moves::moved(
+                c,
+                moves::valid(text, Position::new(line, column)),
+                select,
+                0,
+            )
+        };
+        match to {
+            Left | Right => self.each(|text, _, c| {
+                let s = c.selection;
+                if !select && !s.is_empty() {
+                    return Cursor::caret(if to == Left { s.start() } else { s.end() });
+                }
+                // JavaScript's Math.round(length / 2): halves round up.
+                let count = match by {
+                    Unit::HalfLine => moves::len_utf16(text.line(s.head.line)).div_ceil(2),
+                    Unit::Default => value,
+                };
+                let head = if to == Left {
+                    moves::left_by(text, s.head, count)
+                } else {
+                    moves::right_by(text, s.head, count)
+                };
+                moves::moved(c, head, select, 0)
+            }),
+            Up => self.vertical(value, true, select),
+            Down => self.vertical(value, false, select),
+            PrevBlankLine | NextBlankLine => self.each(|text, _, c| {
+                let mut line = c.selection.head.line;
+                if to == PrevBlankLine {
+                    while line > 0 && moves::is_blank(text, line) {
+                        line -= 1;
+                    }
+                    while line > 0 && !moves::is_blank(text, line) {
+                        line -= 1;
+                    }
+                } else {
+                    let last = text.line_count() - 1;
+                    while line < last && moves::is_blank(text, line) {
+                        line += 1;
+                    }
+                    while line < last && !moves::is_blank(text, line) {
+                        line += 1;
+                    }
+                }
+                moves::moved(c, Position::new(line, 0), select, 0)
+            }),
+            LineStart | LineFirstNonBlank | LineCenter | LineEnd | LineLastNonBlank => {
+                self.each(|text, _, c| {
+                    let line = c.selection.head.line;
+                    let l = text.line(line);
+                    let column = match to {
+                        LineStart => 0,
+                        LineFirstNonBlank => moves::first_non_blank(text, line),
+                        LineCenter => {
+                            // VS Code's round((maxColumn + minColumn) / 2), 1-based.
+                            let center = (moves::len_utf16(l) + 2).div_ceil(2);
+                            moves::at_utf16(l, center - 1, false)
+                        }
+                        LineEnd => l.len(),
+                        _ => moves::after_last_non_blank(text, line),
+                    };
+                    moves::moved(c, Position::new(line, column), select, 0)
+                })
+            }
+            ViewportTop | ViewportCenter | ViewportBottom => {
+                let line = match to {
+                    ViewportTop => last.min(first + value - 1),
+                    ViewportBottom => first.max(last.saturating_sub(value - 1)),
+                    // round((start + end) / 2), 1-based.
+                    _ => (first + last + 2).div_ceil(2) - 1,
+                };
+                let column = moves::first_non_blank(text, line);
+                let cursor = to_line(*self.cursors.primary(), line, column);
+                self.history.stop();
+                self.cursors.set(vec![cursor]);
+                false
+            }
+            ViewportIfOutside => self.each(|text, _, c| {
+                let head = c.selection.head;
+                if first <= head.line && head.line < last {
+                    return c;
+                }
+                let target = if head.line + 1 > last {
+                    last.saturating_sub(1)
+                } else {
+                    first
+                };
+                let up = target < head.line;
+                let count = head.line.abs_diff(target);
+                let (at, leftover) = moves::vertical(text, head, c.leftover, count, up, false, tab);
+                moves::moved(c, at, select, leftover)
+            }),
+        }
+    }
+
+    fn undo_or_redo(&mut self, undo: bool) -> bool {
+        let selections = if undo {
+            self.history.undo(&mut self.document)
+        } else {
+            self.history.redo(&mut self.document)
+        };
+        match selections {
+            Some(s) => {
+                self.set_selections(&s);
+                true
+            }
+            None => false,
+        }
+    }
+}
