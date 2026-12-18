@@ -1,0 +1,108 @@
+# forgo_lib_code: design
+
+How the editor core works. This file describes the current design; the
+dated decisions that led to it are at the end.
+
+## Many selections and VS Code's commands
+
+An editor holds a document, its cursors and its undo history. It runs VS
+Code's editing commands by their command IDs (`type`, `deleteLeft`,
+`cursorDown`, `editor.action.addSelectionToNextFindMatch`), the same way
+at every cursor. VS Code's own tests are the specification. They were read
+from VS Code 1.150.0 (`src/vs/editor/common/cursor/`,
+`contrib/multicursor`, `contrib/linesOperations`, `contrib/wordOperations`)
+and are ported case by case.
+
+### Layers
+
+| Crate | Holds |
+|---|---|
+| `forgo_lib_text` | The language-free parts. `Text`. Characters as VS Code steps over them: grapheme clusters by VS Code's table and rules, a left delete by code point or emoji component. Visible columns: tabs, full-width characters and emoji. Word classes under `wordSeparators`. `Selection`, `Cursor` (a selection and the column it wants to return to), and `Cursors` (VS Code's `CursorCollection`). Edits made as one batch, with positions carried through them, and the undo `History`. |
+| `forgo_lib_code` | `Editor`: a `Document` (highlighting, brackets, folding, outline, the language's editing rules) with `Cursors` and a `History`. The commands themselves, and a `Command` named as VS Code names it, for the wasm protocol. |
+
+### Rules taken from VS Code
+
+- **Cursors** are kept in the order they were added, the primary first;
+  they are never sorted. After every command, overlapping cursors merge.
+  Touching ones merge only when one is empty. The cursor added earlier
+  survives, so the primary always does. The merged selection points the
+  way the most recently added cursor pointed.
+- **One command, one batch.** Each cursor gives its edits. They are sorted
+  and checked for overlap; when two cursors' edits overlap, the later
+  cursor's edits are dropped, with that cursor. The rest are made at once,
+  as one undo step. Each cursor then finds its new place from where its
+  own edits ended up.
+- **Undo steps** follow VS Code's rules:
+  - any cursor move ends a step;
+  - a run of typed characters is one step;
+  - a space typed after a word starts a new step, which the next word
+    joins;
+  - deleting starts a step, and so does switching between deleting left
+    and deleting right;
+  - paste, cut and every line command are steps of their own.
+
+  Undo puts back every cursor as it was before the step, and redo as it
+  was after.
+- **Moving.**
+  - Left and Right step by grapheme; with a selection, they collapse it to
+    its start or end.
+  - Home, End and the word moves act from the caret. Home toggles between
+    the first non-blank character and the line start.
+  - Up and Down keep the visible column the cursor wants, across short
+    lines and tabs.
+  - Backspace deletes a code point, or a whole emoji with its modifiers.
+- **Cmd+D** (`editor.action.addSelectionToNextFindMatch`):
+  - With an empty caret, it first selects the word there, then finds that
+    word whole and case-sensitive.
+  - With a selection, it finds the selected text anywhere, ignoring case.
+  - It searches from the selection added last, wraps around, and does
+    nothing once every occurrence is selected.
+- **Escape** with several cursors keeps only the primary, selection and
+  all; the next Escape collapses it.
+
+### Where we differ from VS Code
+
+Our principle is VS Code's behaviour, with its tests as the specification.
+Three of VS Code's behaviours are accidents that no test covers. We do
+what was evidently meant, and list each in `COMPLIANCE.md`:
+
+- After a batch, a cursor whose own command made no edit keeps its old
+  position in VS Code, even when other cursors' edits moved the text under
+  it. Here, its position moves with the text.
+- Moving lines with cursors on adjacent lines makes overlapping edits, and
+  VS Code drops all but one cursor. Here, the lines move as one block.
+- Two cursors on one line, indenting it, indent it twice in VS Code. Here
+  it is indented once.
+
+### Coordinates
+
+A `Position` is a line and a byte, from 0. The wasm protocol speaks UTF-16
+columns, as JavaScript does. The test harness reads VS Code's 1-based UTF-16
+places (`[1,1 -> 1,5]`, as VS Code's `assertCursor` prints them), so
+ported cases read as they do in VS Code.
+
+### Steps
+
+1. **`forgo_lib_text`**: characters, visible columns and words as VS Code
+   has them; cursors and merging; edit batches; undo history.
+2. **`Editor`** with typing, deleting, cutting and pasting at every
+   cursor, the cursor moves and undo. Ported: VS Code's cursor tests,
+   cursor-move tests and word-operation tests that need no language.
+3. **Many cursors**: Cmd+D and its relatives, select all occurrences,
+   cursors above and below, Escape. Ported: VS Code's multicursor tests.
+4. **Lines**: move, copy, delete, insert, join, indent, sort. Ported: VS
+   Code's line-operation tests.
+5. **The language's rules at every cursor**: pairs, surrounding, Enter and
+   comments, with VS Code's all-or-nothing rule across cursors. Ported:
+   the tests that need a language configuration.
+6. **The protocol**: `command(name, args)` in `forgo_lib_code_wasm`. The
+   page's editor moves onto it, dropping its own undo and selection code.
+
+## Decisions
+
+- **2026-12-17.**
+  - The cursor model follows VS Code's `CursorCollection` and command
+    executor.
+  - Positions stay in bytes, with UTF-16 at the boundary.
+  - VS Code's tests are ported as conformance.
+  - The three accidental behaviours above are fixed, and listed.

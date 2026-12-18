@@ -12,3 +12,14 @@ The first release (not yet published).
   the `Change` in lines), `Position` (a line and a byte), `Edit`, and
   conversions to and from columns in UTF-16 code units (`utf16_column`,
   `from_utf16`, `Utf16Error`).
+- Many cursors, as VS Code's editor keeps them: `Selection`, `Cursor`
+  (with the column it wants to come back to) and `Cursors` (in the order
+  they were added, merged as VS Code merges them).
+- `Batch`: edits from many cursors made at once, the later of two
+  overlapping cursors dropped, each edit's new place told back (`Applied`,
+  `Made`, `carry`, `inverse`). `Editable`, for anything that keeps a
+  `Text`. `Text::slice`.
+- `History`: undo and redo in steps, putting the selections back.
+- `chars`: grapheme clusters by VS Code's table and rules, Backspace's
+  code point or emoji, visible columns with tabs, full-width characters
+  and emoji, and tab stops.
