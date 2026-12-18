@@ -58,7 +58,7 @@ impl<'l> Highlighter<'l> {
         let mut state = self.language.start();
         out.push(self.language.scope());
         for line in code.split_inclusive('\n') {
-            self.line(&mut state, line, out);
+            self.render_inside(&mut state, line, out);
         }
         for _ in &state.scopes {
             out.pop();
@@ -104,16 +104,19 @@ impl<'l> Highlighter<'l> {
         for &s in &state.scopes {
             out.push(s);
         }
-        self.line(state, line, out);
+        self.render_inside(state, line, out);
         for _ in &state.scopes {
             out.pop();
         }
         out.pop();
     }
 
-    /// One line, inside the scopes `state` has open; leaves open the
-    /// scopes the line ends inside, and records them in `state`.
-    pub(crate) fn line(&mut self, state: &mut State, line: &str, out: &mut impl Render) {
+    /// One line, inside the scopes `state` has open: it doesn't open them
+    /// (nor the language's own scope) first, and leaves open the scopes the
+    /// line ends inside, recording them in `state`. For keeping each
+    /// line's events apart from the scopes around it, as an editor's
+    /// document does; [`Highlighter::render_line`] opens and closes them.
+    pub fn render_inside(&mut self, state: &mut State, line: &str, out: &mut impl Render) {
         #[cfg(feature = "fast")]
         if let Some(lexer) = self.language.fast() {
             let (content, ending) = split_ending(line);
@@ -173,7 +176,7 @@ impl<'l> Highlighter<'l> {
     /// Lets go of the buffers kept between lines past a small size (a long
     /// line's tokens, what the tokenizer remembers): for a highlighter kept
     /// while idle.
-    pub(crate) fn trim(&mut self) {
+    pub fn trim(&mut self) {
         if let Some(t) = &mut self.tokenizer {
             t.trim();
         }

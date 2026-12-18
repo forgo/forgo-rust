@@ -3,7 +3,7 @@
 //! Markdown heading's `entity.name.section`), each with the lines it spans.
 
 use crate::document::Document;
-use crate::scope::Scope;
+use forgo_lib_syntax_highlight::Scope;
 
 /// What a symbol in an outline is.
 #[non_exhaustive]
@@ -123,7 +123,7 @@ impl Document<'_> {
     /// [`folding_ranges`]: Document::folding_ranges
     ///
     /// ```
-    /// use forgo_lib_syntax_highlight::{Document, Language, SymbolKind};
+    /// use forgo_lib_code::{Document, Language, SymbolKind};
     ///
     /// let mut doc = Document::new(Language::find("python").unwrap(), "class C:\n    def m(self):\n        f()\n\ndef g():\n    pass\n");
     /// let outline: Vec<_> = doc.symbols(4).into_iter().map(|s| (s.name, s.kind, s.depth)).collect();

@@ -15,6 +15,7 @@ jobs:
           - forgo
           - forgo_dev
           - forgo_lib_cli
+          - forgo_lib_code
           - forgo_lib_json
           - forgo_lib_languages
           - forgo_lib_markdown
@@ -83,6 +84,7 @@ jobs:
           - forgo
           - forgo_dev
           - forgo_lib_cli
+          - forgo_lib_code
           - forgo_lib_json
           - forgo_lib_languages
           - forgo_lib_markdown
