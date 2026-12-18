@@ -43,8 +43,9 @@ work is going. Each crate's README is its front door.
 | Tools | `forgo` | The CLI: `forgo highlight`, `forgo markdown render` |
 | | `forgo_dev` | `cargo x`: the workspace's own tool (new crates, versions, docs) |
 
-`forgo_lib_regex` is split out; text, languages and code still live inside
-`forgo_lib_syntax_highlight` until [the roadmap](#roadmap) splits them out.
+`forgo_lib_regex` and `forgo_lib_languages` are split out; text and code
+still live inside `forgo_lib_syntax_highlight` until
+[the roadmap](#roadmap) splits them out.
 
 ```text
             forgo (CLI)        forgo-ui  <forgo-code-editor>, <forgo-code>
@@ -149,7 +150,8 @@ benchmarks prove it.
    1. `forgo_lib_regex` (done, #110), its Oniguruma conformance and oracle
       with it; a friendlier pattern-set API than `dfa` as more engines use
       one.
-   2. `forgo_lib_languages`: the registry, grammars and configurations.
+   2. `forgo_lib_languages` (done, #111): the registry, grammars and
+      configurations.
    3. `forgo_lib_text`: `Document`'s text, positions and edits.
    4. `forgo_lib_code`: the document, editing rules, brackets, folding and
       outline.
