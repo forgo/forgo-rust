@@ -99,3 +99,6 @@ The first release (not yet published).
   smaller (1.27 MB, 388 KB gzipped). For packages built on it, `language`,
   `theme`, `RangeRender` and the `js` module (`HighlightRanges`, `js`) are
   public.
+- Built with fat LTO and one codegen unit (the workspace's `wasm`
+  profile): the WebAssembly is 9% smaller (1.15 MB, 372 KB gzipped) and
+  highlights TypeScript, CSS and Python 2–3% faster in Node.

@@ -18,13 +18,13 @@ out="$here/pkg"
 bindgen="${WASM_BINDGEN:-$root/target/tools/bin/wasm-bindgen}"
 [ -x "$bindgen" ] || bindgen=wasm-bindgen
 
-cargo build --release -p forgo_lib_code_wasm \
+cargo build --profile wasm -p forgo_lib_code_wasm \
     --target wasm32-unknown-unknown ${FEATURES:+--features "$FEATURES"}
 
 rm -rf "$out"
 mkdir -p "$out/grammars/configurations"
 "$bindgen" --target web --out-dir "$out" --out-name code \
-    "$root/target/wasm32-unknown-unknown/release/forgo_lib_code_wasm.wasm"
+    "$root/target/wasm32-unknown-unknown/wasm/forgo_lib_code_wasm.wasm"
 # The highlighting's wrapper, over this package's module.
 sed 's#from "./highlight.js";#from "./code.js";#' "$highlight/js/index.js" > "$out/highlighting.js"
 grep -q 'from "./code.js";' "$out/highlighting.js"

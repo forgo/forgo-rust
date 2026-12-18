@@ -12,7 +12,8 @@ small JavaScript wrapper.
   Safari 17.2+, Firefox 140+; elsewhere it falls back to HTML).
 - **Grammars on demand.** The WebAssembly holds the engine, the seven
   themes, and the fast lexers (JSON, JSON with comments, JSON Lines,
-  Rust): 1.27 MB, 388 KB gzipped. Any other of VS Code's languages is
+  Rust): 1.15 MB, 372 KB gzipped, the whole program optimized as one
+  (fat LTO). Any other of VS Code's languages is
   fetched when first wanted, with the grammars it embeds (HTML's CSS and
   JavaScript), from the package's `grammars/`. The `languages` feature
   compiles them all in instead.

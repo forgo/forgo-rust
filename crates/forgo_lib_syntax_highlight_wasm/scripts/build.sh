@@ -14,13 +14,13 @@ out="$here/pkg"
 bindgen="${WASM_BINDGEN:-$root/target/tools/bin/wasm-bindgen}"
 [ -x "$bindgen" ] || bindgen=wasm-bindgen
 
-cargo build --release -p forgo_lib_syntax_highlight_wasm \
+cargo build --profile wasm -p forgo_lib_syntax_highlight_wasm \
     --target wasm32-unknown-unknown ${FEATURES:+--features "$FEATURES"}
 
 rm -rf "$out"
 mkdir -p "$out/grammars"
 "$bindgen" --target web --out-dir "$out" --out-name highlight \
-    "$root/target/wasm32-unknown-unknown/release/forgo_lib_syntax_highlight_wasm.wasm"
+    "$root/target/wasm32-unknown-unknown/wasm/forgo_lib_syntax_highlight_wasm.wasm"
 cp "$here/js/"*.js "$here/js/"*.d.ts "$here/js/package.json" "$out/"
 cp "$root/crates/forgo_lib_languages/grammars/"*.json \
     "$root/crates/forgo_lib_languages/grammars/NOTICES.md" "$out/grammars/"

@@ -13,3 +13,6 @@ The first release (not yet published).
   editor surface (`editor.js`) and the demo. It's built on
   forgo_lib_syntax_highlight_wasm: one WebAssembly module with both
   packages' exports, and the highlighting's wrapper as `highlighting.js`.
+- Built with fat LTO and one codegen unit (the workspace's `wasm`
+  profile): the WebAssembly is 10% smaller (1.28 MB, 417 KB gzipped), and
+  opens a document 3–9% faster; keystrokes take the same time.
