@@ -1,0 +1,11 @@
+{
+  "name": "forgo-code",
+  "version": "0.0.0",
+  "description": "A code editor's engine, from WebAssembly: a document kept highlighted as VS Code highlights it while it's edited, VS Code's editing rules, brackets, folding and an outline; the highlighting of forgo-syntax-highlight with it.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": ["index.js", "index.d.ts", "highlighting.js", "highlighting.d.ts", "document.js", "document.d.ts", "editor.js", "editor.d.ts", "code.js", "code.d.ts", "code_bg.wasm", "grammars/"]
+}

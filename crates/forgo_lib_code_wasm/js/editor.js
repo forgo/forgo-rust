@@ -1,4 +1,4 @@
-// An editor surface over forgo_lib_syntax_highlight's Document: only the
+// An editor surface over forgo_lib_code's Document: only the
 // lines on screen are in the page, highlighted as VS Code highlights them
 // as the text is edited; a caret and a selection, moved by keyboard and
 // mouse; typing, IME, cut, copy, paste, undo and redo. A hidden textarea
