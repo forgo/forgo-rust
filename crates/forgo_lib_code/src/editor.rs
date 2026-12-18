@@ -2,6 +2,7 @@
 //! Code's editing commands at every cursor. See `DESIGN.md`.
 
 use crate::document::Document;
+use crate::edits::Kind;
 use crate::moves;
 use forgo_lib_syntax_highlight::Language;
 use forgo_lib_text::{Batch, Cursor, Cursors, Editable, History, Position, Selection, Text};
@@ -34,6 +35,10 @@ pub struct Options {
     /// Lines Page Up and Page Down move (in VS Code, the lines on screen,
     /// less 2).
     pub page_size: usize,
+    /// The indentation Enter puts on a line is taken out again by the next
+    /// edit if the line is still only that (`editor.trimAutoWhitespace`:
+    /// true).
+    pub trim_auto_whitespace: bool,
 }
 
 impl Default for Options {
@@ -45,6 +50,7 @@ impl Default for Options {
             word_separators: "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?".to_string(),
             use_tab_stops: true,
             page_size: 20,
+            trim_auto_whitespace: true,
         }
     }
 }
@@ -177,6 +183,29 @@ pub enum Command {
         /// The first and last line on screen.
         visible: (usize, usize),
     },
+    /// `text` typed at every cursor, a character at a time, each replacing
+    /// the cursor's selection; a line break is Enter (`type`).
+    Type(String),
+    /// Backspace (`deleteLeft`).
+    DeleteLeft,
+    /// Delete (`deleteRight`).
+    DeleteRight,
+    /// Each selection, or a caret's whole line, cut out
+    /// (`editor.action.clipboardCutAction`; [`Editor::copy`] first gives
+    /// what goes on the clipboard).
+    Cut,
+    /// `text` pasted (`paste`, `editor.action.clipboardPasteAction`): one
+    /// piece at each cursor when `per_cursor` has one for each, or the
+    /// text has a line for each; a caret's whole line copied goes in above
+    /// a caret's line.
+    Paste {
+        /// The text.
+        text: String,
+        /// Each cursor's piece, from a copy at as many cursors.
+        per_cursor: Option<Vec<String>>,
+        /// Whether a caret's whole line was copied.
+        whole_lines: bool,
+    },
     /// One selection of all the text (`editor.action.selectAll`).
     SelectAll,
     /// Each selection collapsed to its caret (`cancelSelection`).
@@ -201,10 +230,17 @@ pub enum Command {
 /// assert_eq!(editor.selections()[0].head, Position::new(1, 3));
 /// ```
 pub struct Editor<'l> {
-    document: Document<'l>,
-    cursors: Cursors,
-    history: History,
-    options: Options,
+    pub(crate) document: Document<'l>,
+    pub(crate) cursors: Cursors,
+    pub(crate) history: History,
+    pub(crate) options: Options,
+    /// The kind of the last edit, for where undo steps go.
+    pub(crate) last: Kind,
+    /// The line break edits put in: the text's most common one.
+    pub(crate) eol: &'static str,
+    /// Lines of only the indentation Enter put in, for the next edit to
+    /// empty (VS Code's `_trimAutoWhitespaceLines`).
+    pub(crate) auto_whitespace: Vec<usize>,
 }
 
 impl<'l> Editor<'l> {
@@ -216,11 +252,21 @@ impl<'l> Editor<'l> {
 
     /// An editor with `options`.
     pub fn with_options(language: &'l Language, text: &str, options: Options) -> Editor<'l> {
+        // The line break most of the text has (`\n` for none).
+        let crlf = text.matches("\r\n").count();
+        let eol = if crlf > text.matches('\n').count() - crlf {
+            "\r\n"
+        } else {
+            "\n"
+        };
         Editor {
             document: Document::new(language, text),
             cursors: Cursors::default(),
             history: History::new(),
             options,
+            last: Kind::Other,
+            eol,
+            auto_whitespace: Vec::new(),
         }
     }
 
@@ -243,6 +289,11 @@ impl<'l> Editor<'l> {
     /// The options.
     pub fn options(&self) -> &Options {
         &self.options
+    }
+
+    /// Changes the options (VS Code's `updateOptions`).
+    pub fn set_options(&mut self, options: Options) {
+        self.options = options;
     }
 
     /// The cursors.
@@ -275,6 +326,10 @@ impl<'l> Editor<'l> {
         let before = self.cursors.selections();
         let mut batch = Batch::new();
         batch.push(0, from, to, text);
+        for (from, to) in self.trims(&before, &[(from, to, text)]) {
+            batch.push(1, from, to, "");
+        }
+        self.auto_whitespace.clear();
         let made = batch.apply(&mut self.document);
         let carried: Vec<Cursor> = self
             .cursors
@@ -364,6 +419,15 @@ impl<'l> Editor<'l> {
                 self.cursors.keep_primary();
                 false
             }
+            Type(text) => self.type_text(&text),
+            DeleteLeft => self.delete_left(),
+            DeleteRight => self.delete_right(),
+            Cut => self.cut(),
+            Paste {
+                text,
+                per_cursor,
+                whole_lines,
+            } => self.paste(&text, per_cursor.as_deref(), whole_lines),
             Undo => self.undo_or_redo(true),
             Redo => self.undo_or_redo(false),
         }
@@ -515,7 +579,15 @@ impl<'l> Editor<'l> {
         }
     }
 
+    /// The line break the editor's edits put in: the one most of the text
+    /// had (`\n` for a text without any), as VS Code's model has one.
+    pub fn eol(&self) -> &'static str {
+        self.eol
+    }
+
     fn undo_or_redo(&mut self, undo: bool) -> bool {
+        self.last = Kind::Other;
+        self.auto_whitespace.clear();
         let selections = if undo {
             self.history.undo(&mut self.document)
         } else {

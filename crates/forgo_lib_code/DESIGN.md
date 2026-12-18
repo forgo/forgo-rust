@@ -88,9 +88,11 @@ ported cases read as they do in VS Code.
 2. **`Editor`**:
    - the cursor moves and undo (done). Ported: VS Code's cursor and
      cursor-move tests;
-   - typing, deleting, cutting and pasting at every cursor, and the word
-     moves. Ported: VS Code's editing, undo-stop and word-operation tests
-     that need no language.
+   - typing, deleting, cutting and pasting at every cursor (done). Ported:
+     VS Code's undo-stop tests and its editing tests that need no
+     language;
+   - the word moves and deletes. Ported: VS Code's word-operation
+     tests.
 3. **Many cursors**: Cmd+D and its relatives, select all occurrences,
    cursors above and below, Escape. Ported: VS Code's multicursor tests.
 4. **Lines**: move, copy, delete, insert, join, indent, sort. Ported: VS
