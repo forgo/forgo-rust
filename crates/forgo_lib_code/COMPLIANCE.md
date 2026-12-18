@@ -18,7 +18,9 @@ rules behind the cursors, batches and undo are forgo_lib_text's (see
 | `multicursor.test.ts`, "Selected text occurrence matching" | 36 of 51: every one of the five commands (next, previous, move next, move previous, select all) from a selection with case and without, and from a caret (whole word, case, whatever the setting); the find options' four combinations; #18239; replacing every match; mixed-case selections; multi-line CRLF selections | 15: the Find widget's focus, option changes, regex and highlights, and replacing the editor's model |
 | `wordOperations.test.ts`, "WordOperations" | 53 of 56: every word move (to starts, fast starts, ends, and the accessibility moves with VS Code's own separators), with selections and many cursors (#169904), as one undo step (#51275); deleting words left and right, with and without the blank-run rule, across line ends (#3882, #24947); `deleteInsideWord`, with and without the blanks | 3: two segment Japanese words with `Intl.Segmenter`'s locale data (`wordSegmenterLocales`); #91855 needs a language's pairs (step 3e) |
 | `cursor.test.ts`, "Undo stops" | 10 of 11: steps between typing and deleting either way, between deleting left and right, a space after a word starting one, consecutive spaces, many cursors undone together (#93585) | 1: it changes the text's line breaks |
-| `cursor.test.ts`, "Editor Controller", editing without a language | 30 cases: undo with empty selections (#46208), cutting carets' lines (#16740, #128602), Backspace over a selection (#1140), by code point (Thai, #84897, #122914), by emoji (#99629, two), to tab stops (and with them off), pasting whole lines (#10212, #74722, #85712, #40695), pasting one piece per cursor (#4996, #16155, #43722, #46440 twice, #256039), typing an emoji (#12950), outside edits and undo (#15761, #42783), Enter's indentation (insertSpaces, #148256 twice), the indentation Enter leaves taken out (off, on, with a paste: #15118) | Tab and Shift+Tab come with the line commands; a language's rules (pairs, surrounding, indentation, on-enter) with step 3e; IME composition, word wrap, two views, read-only and change events need a view |
+| `cursor.test.ts`, "Editor Controller", editing without a language | 42 cases: undo with empty selections (#46208), cutting carets' lines (#16740, #128602), Backspace over a selection (#1140), by code point (Thai, #84897, #122914), by emoji (#99629, two), to tab stops (and with them off), pasting whole lines (#10212, #74722, #85712, #40695), pasting one piece per cursor (#4996, #16155, #43722, #46440 twice, #256039), typing an emoji (#12950), outside edits and undo (#15761, #42783), Enter's indentation (insertSpaces, #148256 twice), the indentation Enter leaves taken out (off, on twice, with a paste: #15118, after Tab: "test 1"); Tab and Shift+Tab: to the next stop in spaces (13 columns) and over spaces (#3463, #4312), a blank line given its indent (#16657), a line selected whole (monaco-editor#443), outdenting to a stop (#16815, #18293, #95591), and undo after Tab and Enter (9121, #5423) | a language's rules (pairs, surrounding, indentation, on-enter, and Tab's indentation by them: #16543, #2938, #31015, #38261) with step 3e; #3071 types from inside a change listener; IME composition, word wrap, two views, read-only and change events need a view |
+| `shiftCommand.test.ts`, "Editor Commands - ShiftCommand" | 23 of 25: indenting and outdenting with tab stops and without, a caret, a selection within a line, across lines and at the text's end, empty lines left alone in a selection of many (#1120), the selection's start kept at the line's start, leading blanks out of line (#1620, four), and #16815's 50 indentations each outdented and indented, in spaces and in tabs | 2: #348 and #1609 need a language's Enter rules (step 3e) |
+| `linesOperations.test.ts`, "Editor Contrib - Line Operations" | 3 so far: indenting lines from a caret (18276, #80736) and on an empty line | the rest come with the line commands |
 
 ## The commands so far
 
@@ -32,6 +34,8 @@ rules behind the cursors, batches and undo are forgo_lib_text's (see
 | `CursorMove` | `cursorMove` | `to`, `by` and `value` as VS Code takes them. By n columns: n − 1 UTF-16 columns, clipped to the line, then one character. |
 | `SelectAll`, `CancelSelection`, `RemoveSecondaryCursors` | `editor.action.selectAll`, `cancelSelection`, `removeSecondaryCursors` | Removing secondary cursors keeps the primary's selection. |
 | `Type` | `type` | A character (grapheme cluster) at a time, each at every cursor, replacing its selection. A line break is Enter: the line's indentation before the caret, in the editor's indent units. |
+| `Tab` | `tab` | At a caret, spaces to the next indent stop, or a tab. A caret on a blank line not starting with an indent gives it one, the indentation taken out again as Enter's is. A selection within a line is replaced the same way. A selection of whole lines, or of more than one line, indents them as `IndentLines`. |
+| `Outdent`, `IndentLines` | `outdent` (Shift+Tab) and `editor.action.outdentLines`, `editor.action.indentLines` | `ShiftCommand`: each line of each selection, but one ended at its start, to the indent stop before or after its text's start (or by one indent, `use_tab_stops` off). Empty lines are indented only by a one-line selection. A caret on a blank line goes to the end of its indentation. The selections move as VS Code's tracked ranges do, a start at or in the indentation staying put. |
 | `DeleteLeft` | `deleteLeft` | A selection; else in the indentation, back to the last indent stop; else one code point, or an emoji with its modifiers; else the line break. |
 | `DeleteRight` | `deleteRight` | A selection, the next character (grapheme cluster), or the line break. |
 | `Cut` | `editor.action.clipboardCutAction` | Each selection, or a caret's whole line (the last line's with the break before it); the cursors after it in the text's order. `Editor::copy` gives the clipboard as VS Code's `getPlainTextToCopy` does: one piece per cursor, carets' whole lines. |
@@ -49,7 +53,8 @@ Every move ends the undo step being made, as VS Code's do. Typing joins
 the step being made, but a space after a word starts one (which the next
 word joins), and so does typing after deleting. Deleting joins the step
 of the same direction's deleting unless it takes a line break. Enter
-starts a step. Cut and paste are steps of their own.
+starts a step. Cut, paste, Tab, Shift+Tab and indenting lines are steps
+of their own.
 
 Line breaks the commands put in are the text's own, its most common
 (`Editor::eol`), as VS Code's model makes every line break its one.
@@ -57,6 +62,26 @@ With `trim_auto_whitespace` (VS Code's default), the indentation Enter
 puts on a line is taken out by the next edit near the cursors, if the
 line is still only that (`_pushEditOperations`,
 `trimAutoWhitespaceLineNumbers`).
+Tab's spaces at a caret, and the indent it gives a blank line, are
+taken out the same way.
 `Editor::replace` is an edit from outside the commands. It carries the
 cursors as VS Code's tracked ranges carry them: a caret it puts text in
 front of moves along.
+
+## Where we differ from VS Code
+
+Behaviours of VS Code's that no test covers and that are evidently
+accidents (DESIGN.md):
+
+- After a batch, a cursor whose own command made no edit keeps its place
+  in VS Code even when other cursors' edits moved the text under it. Here
+  it moves with the text.
+- Two cursors on a line, or two selections sharing one: where the indent
+  goes in at the line's start (a line not yet indented, or tab stops off),
+  VS Code indents it twice; otherwise their edits overlap and VS Code
+  drops the later cursor. Here the line is shifted once and both cursors
+  stay.
+
+The language's part of Tab and indenting (the indentation a blank line
+should have, and lines its Enter rules leave out of line) comes with step
+3e. Until then these commands do what VS Code does in plain text.

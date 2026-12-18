@@ -10,7 +10,7 @@ use crate::moves;
 use forgo_lib_text::chars::{
     column_from_visible, left_delete_offset, next_tab_stop, prev_tab_stop, visible_column,
 };
-use forgo_lib_text::{Batch, Cursor, Position, Selection, Text};
+use forgo_lib_text::{Batch, Cursor, Position, Selection, Stickiness, Text};
 
 /// The kind of the last edit, for where undo steps go (VS Code's
 /// `EditOperationType`).
@@ -75,6 +75,27 @@ pub(crate) enum After {
     /// at it (`ReplaceCommandThatPreservesSelection` with
     /// `forceMoveMarkers`).
     Keep,
+    /// Its selection tracked through the edits as VS Code tracks one
+    /// (`trackSelection`, [`tracking`]); with `keep_start`, its start
+    /// doesn't move right of its column (`ShiftCommand`'s
+    /// `_selectionStartColumnStaysPut`).
+    Tracked {
+        stickiness: Stickiness,
+        keep_start: bool,
+    },
+}
+
+/// How VS Code tracks selection `s` through a command's edits
+/// (`trackSelection`): a selection doesn't grow; a caret at its line's end
+/// stays before text put in at it, any other moves past it.
+pub(crate) fn tracking(text: &Text, s: Selection) -> Stickiness {
+    if !s.is_empty() {
+        Stickiness::NeverGrows
+    } else if s.head.column == text.line(s.head.line).len() {
+        Stickiness::GrowsBefore
+    } else {
+        Stickiness::GrowsAfter
+    }
 }
 
 /// What one cursor does in a command: its edits, and where it goes.
@@ -91,7 +112,12 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
-    fn new(selection: Selection, from: Position, to: Position, text: impl Into<String>) -> Plan {
+    pub(crate) fn new(
+        selection: Selection,
+        from: Position,
+        to: Position,
+        text: impl Into<String>,
+    ) -> Plan {
         Plan {
             selection,
             edits: vec![(from, to, text.into())],
@@ -101,7 +127,7 @@ impl Plan {
     }
 
     /// A cursor that does nothing.
-    fn none(selection: Selection) -> Plan {
+    pub(crate) fn none(selection: Selection) -> Plan {
         Plan {
             selection,
             edits: Vec::new(),
@@ -220,6 +246,19 @@ impl Editor<'_> {
             let s = p.selection;
             let selection = match (mine.first(), p.after) {
                 (Some(e), After::End) => Selection::caret(e.inserted_end),
+                (
+                    _,
+                    After::Tracked {
+                        stickiness,
+                        keep_start,
+                    },
+                ) => {
+                    let (mut start, end) = made.track(s.start(), s.end(), stickiness);
+                    if keep_start && start.column > s.start().column {
+                        start.column = s.start().column;
+                    }
+                    Selection::spanning(start, end, s.is_reversed())
+                }
                 // Carried through the edits: VS Code keeps a cursor
                 // without edits where it was, unmoved (DESIGN.md).
                 _ => {

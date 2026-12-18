@@ -3,7 +3,7 @@
 //! language (see tests/README.md for the rest).
 
 use crate::harness::*;
-use forgo_lib_code::Options;
+use forgo_lib_code::{Command, Options};
 
 #[test]
 fn issue_46208_allow_empty_selections_in_the_undo_redo_stack() {
@@ -418,4 +418,267 @@ fn issue_15118_remove_auto_whitespace_when_pasting_entire_line() {
         "    function f() {\n        // I'm gonna copy this line\n        return 3;\n        // I'm gonna copy this line\n\n    }"
     );
     t.assert_cursor(&[pos(5, 1)]);
+}
+
+/// Tabs for indentation, as `createTextModel`'s `insertSpaces: false`.
+fn tabs() -> Options {
+    Options {
+        insert_spaces: false,
+        ..Options::default()
+    }
+}
+
+#[test]
+fn issue_monaco_editor_443_indentation_of_a_single_row_deletes_selected_text_in_some_cases() {
+    let mut t = with_options("Hello world!\nanother line", tabs());
+    t.set_selections(&[sel(1, 1, 1, 13)]);
+    // Indenting keeps the selection's start at column 1.
+    t.run(Command::Tab);
+    t.assert_cursor(&[sel(1, 1, 1, 14)]);
+}
+
+#[test]
+fn bug_9121_auto_indent_undo_redo_is_funky() {
+    let options = Options {
+        trim_auto_whitespace: false,
+        ..tabs()
+    };
+    let mut t = with_options("", options);
+    t.type_text("\n");
+    assert_eq!(t.value(), "\n", "assert1");
+    t.run(Command::Tab);
+    assert_eq!(t.value(), "\n\t", "assert2");
+    t.type_text("\n");
+    assert_eq!(t.value(), "\n\t\n\t", "assert3");
+    t.type_text("x");
+    assert_eq!(t.value(), "\n\t\n\tx", "assert4");
+    t.move_left(false);
+    assert_eq!(t.value(), "\n\t\n\tx", "assert5");
+    for (expected, step) in [
+        ("\n\t\nx", "assert6"),
+        ("\n\tx", "assert7"),
+        ("\nx", "assert8"),
+        ("x", "assert9"),
+    ] {
+        t.delete_left();
+        assert_eq!(t.value(), expected, "{step}");
+    }
+    for (expected, step) in [
+        ("\nx", "assert10"),
+        ("\n\t\nx", "assert11"),
+        ("\n\t\n\tx", "assert12"),
+    ] {
+        t.undo();
+        assert_eq!(t.value(), expected, "{step}");
+    }
+    for (expected, step) in [
+        ("\n\t\nx", "assert13"),
+        ("\nx", "assert14"),
+        ("x", "assert15"),
+    ] {
+        t.redo();
+        assert_eq!(t.value(), expected, "{step}");
+    }
+}
+
+/// VS Code's case gives the text a language with Enter rules, which
+/// outdenting the first line doesn't consult.
+#[test]
+fn bug_16815_shift_tab_doesnt_go_back_to_tabstop() {
+    let mut t = editor("     function baz() {");
+    t.move_to(1, 6, false);
+    t.assert_cursor(&[pos(1, 6)]);
+    t.run(Command::Outdent);
+    assert_eq!(t.line(1), "    function baz() {");
+    t.assert_cursor(&[pos(1, 5)]);
+}
+
+#[test]
+fn bug_18293_regression_editor_cant_outdent_whitespace_line() {
+    let mut t = editor("      ");
+    t.move_to(1, 7, false);
+    t.assert_cursor(&[pos(1, 7)]);
+    t.run(Command::Outdent);
+    assert_eq!(t.line(1), "    ");
+    t.assert_cursor(&[pos(1, 5)]);
+}
+
+#[test]
+fn issue_95591_unindenting_moves_cursor_to_beginning_of_line() {
+    let options = Options {
+        use_tab_stops: false,
+        ..Options::default()
+    };
+    let mut t = with_options("        ", options);
+    t.move_to(1, 9, false);
+    t.assert_cursor(&[pos(1, 9)]);
+    t.run(Command::Outdent);
+    assert_eq!(t.line(1), "    ");
+    t.assert_cursor(&[pos(1, 5)]);
+}
+
+#[test]
+fn bug_16657_tab_on_empty_line_of_zero_indentation_moves_cursor_to_position_1_1() {
+    let text = [
+        "function baz() {",
+        "\tfunction hello() { // something here",
+        "\t",
+        "",
+        "\t}",
+        "}",
+        "",
+    ];
+    let mut t = with_options(&text.join("\n"), tabs());
+    t.move_to(7, 1, false);
+    t.assert_cursor(&[pos(7, 1)]);
+    t.run(Command::Tab);
+    assert_eq!(t.line(7), "\t");
+    t.assert_cursor(&[pos(7, 2)]);
+}
+
+#[test]
+fn issue_3463_pressing_tab_adds_spaces_but_not_as_many_as_for_a_tab() {
+    let mut t = lines(&["function a() {", "\tvar a = {", "\t\tx: 3", "\t};", "}"]);
+    t.move_to(3, 2, false);
+    t.run(Command::Tab);
+    assert_eq!(t.line(3), "\t    \tx: 3");
+}
+
+#[test]
+fn issue_4312_trying_to_type_a_tab_character_over_a_sequence_of_spaces_results_in_unexpected_behaviour()
+ {
+    let text = "var foo = 123;       // this is a comment\nvar bar = 4;       // another comment";
+    let mut t = with_options(text, tabs());
+    t.move_to(1, 15, false);
+    t.move_to(1, 22, true);
+    t.run(Command::Tab);
+    assert_eq!(t.line(1), "var foo = 123;\t// this is a comment");
+}
+
+#[test]
+fn cursor_honors_insert_spaces_configuration_on_tab() {
+    let options = Options {
+        tab_size: 13,
+        indent_size: 13,
+        ..Options::default()
+    };
+    let text = [
+        "    \tMy First Line\t ",
+        "My Second Line123",
+        "    Third Line",
+        "",
+        "1",
+    ];
+    let mut t = with_options(&text.join("\n"), options);
+    for (column, expected) in [
+        (1, "             My Second Line123"),
+        (2, "M            y Second Line123"),
+        (3, "My            Second Line123"),
+        (4, "My           Second Line123"),
+        (5, "My S         econd Line123"),
+        (5, "My S         econd Line123"),
+        (13, "My Second Li ne123"),
+        (14, "My Second Lin             e123"),
+    ] {
+        assert_eq!(t.line(2), "My Second Line123");
+        t.move_to(2, column, false);
+        t.run(Command::Tab);
+        assert_eq!(t.line(2), expected, "Tab on column {column}");
+        t.undo();
+    }
+}
+
+/// VS Code's case registers a language with no rules: plain text.
+#[test]
+fn remove_auto_whitespace_on_removes_only_whitespace_the_cursor_added_2() {
+    let mut t = lines(&["    if (a) {", "        ", "", "", "    }"]);
+    let check = |t: &Ed, expected: [&str; 5]| {
+        for (i, line) in expected.iter().enumerate() {
+            assert_eq!(t.line(i + 1), *line, "line {}", i + 1);
+        }
+    };
+    t.move_to(3, 1, false);
+    t.run(Command::Tab);
+    check(&t, ["    if (a) {", "        ", "    ", "", "    }"]);
+    t.move_to(4, 1, false);
+    t.run(Command::Tab);
+    check(&t, ["    if (a) {", "        ", "", "    ", "    }"]);
+    t.move_to(5, len16(t.line(5)) + 1, false);
+    t.type_text("something");
+    check(&t, ["    if (a) {", "        ", "", "", "    }something"]);
+}
+
+#[test]
+fn remove_auto_whitespace_on_test_1() {
+    let mut t = editor("    some  line abc  ");
+    let check = |t: &Ed, expected: &[&str]| {
+        for (i, line) in expected.iter().enumerate() {
+            assert_eq!(t.line(i + 1), *line, "line {}", i + 1);
+        }
+    };
+    // At the end: a line with text isn't trimmed.
+    t.move_to(1, len16(t.line(1)) + 1, false);
+    t.type_text("\n");
+    check(&t, &["    some  line abc  ", "    "]);
+    // Enter again trims the line before.
+    t.type_text("\n");
+    check(&t, &["    some  line abc  ", "", "    "]);
+    // More blanks.
+    t.run(Command::Tab);
+    check(&t, &["    some  line abc  ", "", "        "]);
+    // Enter, and that's trimmed again.
+    t.type_text("\n");
+    check(&t, &["    some  line abc  ", "", "", "        "]);
+    // Trimmed when only text is kept.
+    t.move_to(1, 5, false);
+    t.type_text("\n");
+    check(&t, &["    ", "    some  line abc  ", "", "", ""]);
+    // And when only text is kept by a selection.
+    t.move_to(2, 5, false);
+    t.move_to(3, 1, true);
+    t.type_text("\n");
+    check(&t, &["    ", "    ", "    ", "", ""]);
+}
+
+#[test]
+fn pr_5423_auto_indent_undo_redo_is_funky() {
+    let mut t = with_options("", tabs());
+    t.type_text("\n");
+    assert_eq!(t.value(), "\n", "assert1");
+    t.run(Command::Tab);
+    assert_eq!(t.value(), "\n\t", "assert2");
+    t.type_text("y");
+    assert_eq!(t.value(), "\n\ty", "assert2");
+    t.type_text("\n");
+    assert_eq!(t.value(), "\n\ty\n\t", "assert3");
+    t.type_text("x");
+    assert_eq!(t.value(), "\n\ty\n\tx", "assert4");
+    t.move_left(false);
+    assert_eq!(t.value(), "\n\ty\n\tx", "assert5");
+    for (expected, step) in [
+        ("\n\ty\nx", "assert6"),
+        ("\n\tyx", "assert7"),
+        ("\n\tx", "assert8"),
+        ("\nx", "assert9"),
+        ("x", "assert10"),
+    ] {
+        t.delete_left();
+        assert_eq!(t.value(), expected, "{step}");
+    }
+    for (expected, step) in [
+        ("\nx", "assert11"),
+        ("\n\ty\nx", "assert12"),
+        ("\n\ty\n\tx", "assert13"),
+    ] {
+        t.undo();
+        assert_eq!(t.value(), expected, "{step}");
+    }
+    for (expected, step) in [
+        ("\n\ty\nx", "assert14"),
+        ("\nx", "assert15"),
+        ("x", "assert16"),
+    ] {
+        t.redo();
+        assert_eq!(t.value(), expected, "{step}");
+    }
 }

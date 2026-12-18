@@ -44,3 +44,8 @@ The first release (not yet published).
   `ColumnSelectMove`, `ColumnMove`); the find options
   (`Options::find_match_case`, `find_whole_word`). VS Code's multicursor
   tests and its column-select cases are ported.
+- Tab, Shift+Tab and indenting lines at every cursor, as VS Code's: `Tab`,
+  `Outdent` and `IndentLines`, with tab stops or without, the cursors
+  moved as VS Code's tracked ranges move. VS Code's `ShiftCommand` tests
+  (23 of 25), 12 of its Tab and Shift+Tab editing cases, and its
+  line-operation cases for indenting are ported.

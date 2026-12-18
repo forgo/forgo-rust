@@ -34,7 +34,7 @@ pub mod chars;
 mod history;
 mod selection;
 
-pub use batch::{Applied, Batch, Editable, Made};
+pub use batch::{Applied, Batch, Editable, Made, Stickiness};
 pub use history::History;
 pub use selection::{Cursor, Cursors, Selection};
 

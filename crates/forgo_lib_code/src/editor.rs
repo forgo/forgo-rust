@@ -279,6 +279,16 @@ pub enum Command {
     /// `text` typed at every cursor, a character at a time, each replacing
     /// the cursor's selection; a line break is Enter (`type`).
     Type(String),
+    /// Tab (`tab`): at a caret, spaces to the next indent stop (or a tab),
+    /// a blank line given one indent first; a selection within a line
+    /// replaced by the same; whole lines, or more than one, indented.
+    Tab,
+    /// Shift+Tab (`outdent`, and `editor.action.outdentLines`): each
+    /// cursor's lines back an indent stop.
+    Outdent,
+    /// Each cursor's lines on to the next indent stop
+    /// (`editor.action.indentLines`).
+    IndentLines,
     /// Backspace (`deleteLeft`).
     DeleteLeft,
     /// Delete (`deleteRight`).
@@ -575,6 +585,9 @@ impl<'l> Editor<'l> {
             DeleteWordRight { stop, blanks } => self.delete_word(false, stop, blanks),
             DeleteInsideWord { only_word } => self.delete_inside_word(only_word),
             Type(text) => self.type_text(&text),
+            Tab => self.tab(),
+            Outdent => self.shift_lines(true),
+            IndentLines => self.shift_lines(false),
             DeleteLeft => self.delete_left(),
             DeleteRight => self.delete_right(),
             Cut => self.cut(),
