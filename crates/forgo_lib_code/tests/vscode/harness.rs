@@ -1,0 +1,153 @@
+//! VS Code's test helpers, for porting its editor tests as they read: places
+//! are VS Code's, 1-based, columns in UTF-16 code units; selections print as
+//! VS Code's `Selection.toString()` does (`[1,1 -> 1,5]`, anchor first).
+
+use forgo_lib_code::{Command, Editor, Language, Options, Position, Selection};
+
+/// An editor under test.
+pub struct Ed {
+    pub e: Editor<'static>,
+}
+
+/// An editor of `text` in plain text, with VS Code's default options.
+pub fn editor(text: &str) -> Ed {
+    with_options(text, Options::default())
+}
+
+/// An editor of `lines`, joined with `\n`.
+pub fn lines(lines: &[&str]) -> Ed {
+    editor(&lines.join("\n"))
+}
+
+/// An editor of `text` with `options`.
+pub fn with_options(text: &str, options: Options) -> Ed {
+    Ed {
+        e: Editor::with_options(Language::plain_text(), text, options),
+    }
+}
+
+/// VS Code's `Selection(anchorLine, anchorColumn, headLine, headColumn)`.
+pub fn sel(al: usize, ac: usize, hl: usize, hc: usize) -> [usize; 4] {
+    [al, ac, hl, hc]
+}
+
+/// A caret at VS Code's `Position(line, column)`.
+pub fn pos(l: usize, c: usize) -> [usize; 4] {
+    [l, c, l, c]
+}
+
+impl Ed {
+    /// VS Code's place `(line, column)` as a position: past a line's end,
+    /// the end; past the last line, the line after it (for the editor to
+    /// make valid, as VS Code does).
+    pub fn at(&self, line: usize, column: usize) -> Position {
+        let text = self.e.text();
+        if line > text.line_count() {
+            return Position::new(line - 1, 0);
+        }
+        let l = text.line(line - 1);
+        let mut units = 0;
+        for (i, ch) in l.char_indices() {
+            if units >= column.saturating_sub(1) {
+                return Position::new(line - 1, i);
+            }
+            units += ch.len_utf16();
+        }
+        Position::new(line - 1, l.len())
+    }
+
+    /// A position as VS Code's `(line, column)`.
+    pub fn vs(&self, p: Position) -> (usize, usize) {
+        (p.line + 1, self.e.text().utf16_column(p) + 1)
+    }
+
+    /// The selections as VS Code prints them, the primary first.
+    pub fn cursors(&self) -> Vec<String> {
+        self.e
+            .selections()
+            .iter()
+            .map(|s| {
+                let (al, ac) = self.vs(s.anchor);
+                let (hl, hc) = self.vs(s.head);
+                format!("[{al},{ac} -> {hl},{hc}]")
+            })
+            .collect()
+    }
+
+    /// VS Code's `assertCursor`.
+    #[track_caller]
+    pub fn assert_cursor(&self, expected: &[[usize; 4]]) {
+        let expected: Vec<String> = expected
+            .iter()
+            .map(|[al, ac, hl, hc]| format!("[{al},{ac} -> {hl},{hc}]"))
+            .collect();
+        assert_eq!(self.cursors(), expected);
+    }
+
+    /// VS Code's `setSelections`.
+    pub fn set_selections(&mut self, selections: &[[usize; 4]]) {
+        let s: Vec<Selection> = selections
+            .iter()
+            .map(|&[al, ac, hl, hc]| Selection::new(self.at(al, ac), self.at(hl, hc)))
+            .collect();
+        self.e.set_selections(&s);
+    }
+
+    pub fn run(&mut self, command: Command) {
+        self.e.run(command);
+    }
+
+    // VS Code's test helpers, by name.
+
+    pub fn move_to(&mut self, line: usize, column: usize, select: bool) {
+        let position = self.at(line, column);
+        self.run(Command::MoveTo { position, select });
+    }
+
+    pub fn move_left(&mut self, select: bool) {
+        self.run(Command::Left { select });
+    }
+
+    pub fn move_right(&mut self, select: bool) {
+        self.run(Command::Right { select });
+    }
+
+    pub fn move_up(&mut self, select: bool) {
+        self.run(Command::Up { select });
+    }
+
+    pub fn move_down(&mut self, select: bool) {
+        self.run(Command::Down { select });
+    }
+
+    pub fn move_to_beginning_of_line(&mut self, select: bool) {
+        self.run(Command::Home { select });
+    }
+
+    pub fn move_to_end_of_line(&mut self, select: bool) {
+        self.run(Command::End { select });
+    }
+
+    pub fn move_to_beginning_of_buffer(&mut self, select: bool) {
+        self.run(Command::Top { select });
+    }
+
+    pub fn move_to_end_of_buffer(&mut self, select: bool) {
+        self.run(Command::Bottom { select });
+    }
+
+    /// The text, lines joined with `\n`.
+    #[allow(dead_code)]
+    pub fn value(&self) -> String {
+        let t = self.e.text();
+        (0..t.line_count())
+            .map(|i| t.line(i))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+/// UTF-16 length, as VS Code's `LINE.length`.
+pub fn len16(s: &str) -> usize {
+    s.encode_utf16().count()
+}
