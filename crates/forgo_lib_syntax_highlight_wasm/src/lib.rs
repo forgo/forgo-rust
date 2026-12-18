@@ -11,12 +11,12 @@
 //! assert!(html.contains("<span class=\"hl-constant.language.json\">true</span>"));
 //! ```
 //!
-//! [`Document`] keeps a text being edited highlighted as it changes, for an
-//! editor in the page.
-//!
 //! Grammars beyond those compiled in are added at runtime with
 //! [`add_grammar`] (the wrapper fetches them, and what they include, from
-//! the minified `grammars/` of forgo_lib_syntax_highlight).
+//! the minified `grammars/` of forgo_lib_languages). [`language`],
+//! [`theme`] and [`RangeRender`] give other packages built on this one (as
+//! forgo_lib_code_wasm, the editor's) the same languages, themes and
+//! ranges.
 
 // Our own code has no `unsafe`; what wasm-bindgen generates has.
 #![cfg_attr(not(feature = "wasm"), forbid(unsafe_code))]
@@ -28,11 +28,8 @@
 #[doc = include_str!("../README.md")]
 pub struct ReadmeDoctests;
 
-mod document;
 #[cfg(feature = "wasm")]
-mod js;
-
-pub use document::{Document, Keystroke};
+pub mod js;
 
 use forgo_lib_syntax_highlight::{
     Configuration, CssOptions, FontStyle, Grammars, Highlighter, Language, Render, Scope, Style,
@@ -66,7 +63,7 @@ thread_local! {
 /// grammar's language is made once for the grammars added so far, and kept
 /// for the program's life (adding a grammar makes it again; the one made
 /// before stays, for the documents that hold it).
-fn static_language(name: &str) -> Result<&'static Language, String> {
+pub fn language(name: &str) -> Result<&'static Language, String> {
     let added = ADDED.with(|a| {
         let mut a = a.borrow_mut();
         let scope = a.names.get(name).cloned()?;
@@ -88,12 +85,13 @@ fn static_language(name: &str) -> Result<&'static Language, String> {
     }
 }
 
-/// Runs `f` with the language `name` names (see [`static_language`]).
+/// Runs `f` with the language `name` names (see [`language`]).
 fn with_language<R>(name: &str, f: impl FnOnce(&Language) -> R) -> Result<R, String> {
-    Ok(f(static_language(name)?))
+    Ok(f(language(name)?))
 }
 
-fn theme(name: &str) -> Result<&'static Theme, String> {
+/// The built-in theme `name` names (GitHub Dark Default if it's empty).
+pub fn theme(name: &str) -> Result<&'static Theme, String> {
     let name = if name.is_empty() {
         "github-dark-default"
     } else {
@@ -316,10 +314,12 @@ pub struct Ranges {
 pub fn ranges(code: &str, language: &str, theme_name: &str) -> Result<Ranges, String> {
     let mut r = RangeRender::new(theme(theme_name)?);
     with_language(language, |l| Highlighter::new(l).render(code, &mut r))?;
-    Ok(r.out)
+    Ok(r.finish())
 }
 
-struct RangeRender {
+/// A [`Render`] that makes [`Ranges`]: what [`ranges`] uses, for text
+/// rendered any other way (a document's lines).
+pub struct RangeRender {
     theme: &'static Theme,
     default: Style,
     open: Vec<Scope>,
@@ -330,7 +330,8 @@ struct RangeRender {
 }
 
 impl RangeRender {
-    fn new(theme: &'static Theme) -> RangeRender {
+    /// Ranges in `theme`'s styles, from offset 0.
+    pub fn new(theme: &'static Theme) -> RangeRender {
         RangeRender {
             theme,
             default: theme.default_style(),
@@ -343,6 +344,11 @@ impl RangeRender {
                 css: String::new(),
             },
         }
+    }
+
+    /// The ranges made.
+    pub fn finish(self) -> Ranges {
+        self.out
     }
 }
 
@@ -499,11 +505,9 @@ mod tests {
             r##"{ "brackets": [["{", "}"]], "comments": { "lineComment": "#" } }"##,
         )
         .unwrap();
-        let mut doc = Document::new("x {", "conf-demo").unwrap();
-        let k = doc.enter([0, 3], [0, 3], "  ").unwrap();
-        assert_eq!(k.text, "\n  ");
-        let k = doc.toggle_line_comment([0, 0], [0, 0]).unwrap().unwrap();
-        assert_eq!(k.text, "# x {");
+        let c = language("conf-demo").unwrap().configuration().unwrap();
+        assert_eq!(c.line_comment(), Some("#"));
+        assert_eq!(c.brackets(), &[("{".to_string(), "}".to_string())]);
     }
 
     #[test]

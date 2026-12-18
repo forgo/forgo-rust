@@ -1,0 +1,15 @@
+# Changelog
+
+Notable changes to forgo_lib_code_wasm. Versions follow [Semantic
+Versioning](https://semver.org).
+
+## Unreleased
+
+The first release (not yet published).
+
+- The editor's half of forgo_lib_syntax_highlight_wasm, as a package of
+  its own: `Document` (forgo_lib_code's, in UTF-16 columns), `Keystroke`
+  and the outline, for JavaScript (`document.js`, `document.d.ts`), the
+  editor surface (`editor.js`) and the demo. It's built on
+  forgo_lib_syntax_highlight_wasm: one WebAssembly module with both
+  packages' exports, and the highlighting's wrapper as `highlighting.js`.

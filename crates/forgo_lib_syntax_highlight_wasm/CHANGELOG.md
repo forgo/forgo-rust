@@ -91,3 +91,11 @@ The first release (not yet published).
   outline beside the editor, a click going to a symbol.
 - Features: `fast-languages` (default: JSON and Rust compiled in),
   `languages` (every grammar compiled in).
+- The editor's half is a package of its own,
+  [forgo_lib_code_wasm](../forgo_lib_code_wasm): `Document`, `Keystroke`
+  and the outline (Rust, the exports and the JavaScript class), the
+  editor surface (`editor.js`) and the demo move there, with their tests.
+  This package keeps the highlighting, and its WebAssembly is 148 KB
+  smaller (1.27 MB, 388 KB gzipped). For packages built on it, `language`,
+  `theme`, `RangeRender` and the `js` module (`HighlightRanges`, `js`) are
+  public.
