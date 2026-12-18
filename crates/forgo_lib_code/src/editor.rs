@@ -40,6 +40,13 @@ pub struct Options {
     /// edit if the line is still only that (`editor.trimAutoWhitespace`:
     /// true).
     pub trim_auto_whitespace: bool,
+    /// Cmd+D from a selection matches case: the Find widget's Match Case
+    /// (false), as VS Code's `editor.selectedTextMatchMode` (`findOptions`)
+    /// has it.
+    pub find_match_case: bool,
+    /// Cmd+D from a selection matches whole words only: the Find widget's
+    /// Match Whole Word (false).
+    pub find_whole_word: bool,
 }
 
 impl Default for Options {
@@ -52,6 +59,8 @@ impl Default for Options {
             use_tab_stops: true,
             page_size: 20,
             trim_auto_whitespace: true,
+            find_match_case: false,
+            find_whole_word: false,
         }
     }
 }
@@ -227,6 +236,46 @@ pub enum Command {
         /// Leave the blanks around the word.
         only_word: bool,
     },
+    /// The next match of the selection added as a cursor
+    /// (`editor.action.addSelectionToNextFindMatch`, Cmd+D). From a caret,
+    /// its word is selected first and then found whole and with case;
+    /// from a selection, its text is found as the find options say. Many
+    /// cursors not on the same text have their carets' words selected
+    /// instead.
+    AddSelectionToNextFindMatch,
+    /// The previous match added (`editor.action.addSelectionToPreviousFindMatch`).
+    AddSelectionToPreviousFindMatch,
+    /// The selection added last moved to the next match
+    /// (`editor.action.moveSelectionToNextFindMatch`, Cmd+K Cmd+D).
+    MoveSelectionToNextFindMatch,
+    /// The selection added last moved to the previous match
+    /// (`editor.action.moveSelectionToPreviousFindMatch`).
+    MoveSelectionToPreviousFindMatch,
+    /// Every match of the selection selected, the one at the primary
+    /// primary (`editor.action.selectHighlights`, Cmd+Shift+L).
+    SelectHighlights,
+    /// A cursor above each (`editor.action.insertCursorAbove`).
+    InsertCursorAbove,
+    /// A cursor below each (`editor.action.insertCursorBelow`).
+    InsertCursorBelow,
+    /// A caret at the end of each line of each selection
+    /// (`editor.action.insertCursorAtEndOfEachLineSelected`).
+    InsertCursorAtEndOfEachLineSelected,
+    /// A column selection to line `line`, visible column `column` (from
+    /// 0), as a drag with Shift+Alt makes one (`columnSelect`): from where
+    /// the column selection in progress (or the primary cursor) started
+    /// with `extend`, else from that place.
+    ColumnSelect {
+        /// The line.
+        line: usize,
+        /// The visible column.
+        column: usize,
+        /// Keep the column selection's start.
+        extend: bool,
+    },
+    /// The column selection (or the primary cursor's) moved a column or
+    /// line (`cursorColumnSelectLeft` and the others).
+    ColumnSelectMove(crate::multicursor::ColumnMove),
     /// `text` typed at every cursor, a character at a time, each replacing
     /// the cursor's selection; a line break is Enter (`type`).
     Type(String),
@@ -285,6 +334,10 @@ pub struct Editor<'l> {
     /// Lines of only the indentation Enter put in, for the next edit to
     /// empty (VS Code's `_trimAutoWhitespaceLines`).
     pub(crate) auto_whitespace: Vec<usize>,
+    /// The Cmd+D run in progress, until a selection changes otherwise.
+    pub(crate) find: Option<crate::multicursor::Session>,
+    /// The column selection in progress, until another command.
+    pub(crate) column: Option<crate::multicursor::ColumnSelect>,
 }
 
 impl<'l> Editor<'l> {
@@ -311,6 +364,8 @@ impl<'l> Editor<'l> {
             last: Kind::Other,
             eol,
             auto_whitespace: Vec::new(),
+            find: None,
+            column: None,
         }
     }
 
@@ -360,6 +415,7 @@ impl<'l> Editor<'l> {
             .map(|s| Selection::new(moves::valid(text, s.anchor), moves::valid(text, s.head)))
             .collect();
         self.cursors.set_selections(&valid);
+        self.find = None;
     }
 
     /// Replaces `from`..`to` with `text`, as an edit from outside the
@@ -393,6 +449,7 @@ impl<'l> Editor<'l> {
             })
             .collect();
         self.cursors.set(carried);
+        self.find = None;
         self.history.stop();
         self.history
             .record(made, &before, &self.cursors.selections());
@@ -402,7 +459,46 @@ impl<'l> Editor<'l> {
     /// Runs `command` at every cursor; whether the text changed.
     pub fn run(&mut self, command: Command) -> bool {
         use Command::*;
+        let session = matches!(
+            command,
+            AddSelectionToNextFindMatch
+                | AddSelectionToPreviousFindMatch
+                | MoveSelectionToNextFindMatch
+                | MoveSelectionToPreviousFindMatch
+                | SelectHighlights
+        );
+        let column = matches!(command, ColumnSelect { .. } | ColumnSelectMove(_));
+        let before = self.cursors.selections();
+        let changed = self.run_command(command);
+        // A column selection goes on only through its own commands.
+        if !column {
+            self.column = None;
+        }
+        // The Cmd+D run ends when the selections or the text change
+        // otherwise (VS Code's `onDidChangeCursorSelection`).
+        if !session && (changed || self.cursors.selections() != before) {
+            self.find = None;
+        }
+        changed
+    }
+
+    fn run_command(&mut self, command: Command) -> bool {
+        use Command::*;
         match command {
+            AddSelectionToNextFindMatch => self.add_match(false, false),
+            AddSelectionToPreviousFindMatch => self.add_match(true, false),
+            MoveSelectionToNextFindMatch => self.add_match(false, true),
+            MoveSelectionToPreviousFindMatch => self.add_match(true, true),
+            SelectHighlights => self.select_highlights(),
+            InsertCursorAbove => self.insert_cursor(true),
+            InsertCursorBelow => self.insert_cursor(false),
+            InsertCursorAtEndOfEachLineSelected => self.cursors_at_line_ends(),
+            ColumnSelect {
+                line,
+                column,
+                extend,
+            } => self.column_select_to(line, column, extend),
+            ColumnSelectMove(to) => self.column_select_move(to),
             MoveTo { position, select } => {
                 self.history.stop();
                 let at = moves::valid(self.text(), position);

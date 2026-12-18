@@ -457,3 +457,163 @@ fn grapheme_breaking() {
     t.move_up(false);
     t.assert_cursor(&[pos(1, 3)]);
 }
+
+// --------- column selection
+
+use forgo_lib_code::{ColumnMove, Command};
+
+/// VS Code's `CoreNavigationCommands.ColumnSelect` with `position` on line
+/// `line`, `mouseColumn` `mouse`, `doColumnSelect` `extend`.
+fn column_select(t: &mut Ed, line: usize, mouse: usize, extend: bool) {
+    t.run(Command::ColumnSelect {
+        line: line - 1,
+        column: mouse - 1,
+        extend,
+    });
+}
+
+fn column_move(t: &mut Ed, to: ColumnMove, times: usize) {
+    for _ in 0..times {
+        t.run(Command::ColumnSelectMove(to));
+    }
+}
+
+#[test]
+fn column_select_1() {
+    let mut t = lines(&[
+        "\tprivate compute(a:number): boolean {",
+        "\t\tif (a + 3 === 0 || a + 5 === 0) {",
+        "\t\t\treturn false;",
+        "\t\t}",
+        "\t}",
+    ]);
+    t.move_to(1, 7, false);
+    t.assert_cursor(&[pos(1, 7)]);
+    column_select(&mut t, 4, 15, true);
+    t.assert_cursor(&[
+        sel(1, 7, 1, 12),
+        sel(2, 4, 2, 9),
+        sel(3, 3, 3, 6),
+        sel(4, 4, 4, 4),
+    ]);
+}
+
+const GULP: [&str; 7] = [
+    "var gulp = require(\"gulp\");",
+    "var path = require(\"path\");",
+    "var rimraf = require(\"rimraf\");",
+    "var isarray = require(\"isarray\");",
+    "var merge = require(\"merge-stream\");",
+    "var concat = require(\"gulp-concat\");",
+    "var newer = require(\"gulp-newer\");",
+];
+
+#[test]
+fn issue_4905_column_select_is_biased_to_the_right() {
+    let mut t = lines(&GULP);
+    t.move_to(1, 4, false);
+    column_select(&mut t, 4, 1, true);
+    t.assert_cursor(&[
+        sel(1, 4, 1, 1),
+        sel(2, 4, 2, 1),
+        sel(3, 4, 3, 1),
+        sel(4, 4, 4, 1),
+    ]);
+}
+
+const PROPERTIES: [&str; 10] = [
+    "<property id=\"SomeThing\" key=\"SomeKey\" value=\"000\"/>",
+    "<property id=\"SomeThing\" key=\"SomeKey\" value=\"000\"/>",
+    "<property id=\"SomeThing\" Key=\"SomeKey\" value=\"000\"/>",
+    "<property id=\"SomeThing\" key=\"SomeKey\" value=\"000\"/>",
+    "<property id=\"SomeThing\" key=\"SoMEKEy\" value=\"000\"/>",
+    "<property id=\"SomeThing\" key=\"SomeKey\" value=\"000\"/>",
+    "<property id=\"SomeThing\" key=\"SomeKey\" value=\"000\"/>",
+    "<property id=\"SomeThing\" key=\"SomeKey\" valuE=\"000\"/>",
+    "<property id=\"SomeThing\" key=\"SomeKey\" value=\"000\"/>",
+    "<property id=\"SomeThing\" key=\"SomeKey\" value=\"00X\"/>",
+];
+
+#[test]
+fn issue_20087_column_select_with_mouse() {
+    let mut t = lines(&PROPERTIES);
+    t.move_to(10, 10, false);
+    t.assert_cursor(&[pos(10, 10)]);
+    let expected: Vec<[usize; 4]> = (1..=10).rev().map(|l| sel(l, 10, l, 1)).collect();
+    column_select(&mut t, 1, 1, true);
+    t.assert_cursor(&expected);
+    column_select(&mut t, 1, 1, true);
+    t.assert_cursor(&expected);
+}
+
+#[test]
+fn issue_20087_column_select_with_keyboard() {
+    let mut t = lines(&PROPERTIES);
+    t.move_to(10, 10, false);
+    column_move(&mut t, ColumnMove::Left, 1);
+    t.assert_cursor(&[sel(10, 10, 10, 9)]);
+    column_move(&mut t, ColumnMove::Left, 1);
+    t.assert_cursor(&[sel(10, 10, 10, 8)]);
+    column_move(&mut t, ColumnMove::Right, 1);
+    t.assert_cursor(&[sel(10, 10, 10, 9)]);
+    column_move(&mut t, ColumnMove::Up, 1);
+    t.assert_cursor(&[sel(10, 10, 10, 9), sel(9, 10, 9, 9)]);
+    column_move(&mut t, ColumnMove::Down, 1);
+    t.assert_cursor(&[sel(10, 10, 10, 9)]);
+}
+
+#[test]
+fn issue_118062_column_selection_cannot_select_first_position_of_a_line() {
+    let mut t = lines(&["hello world"]);
+    t.move_to(1, 2, false);
+    column_move(&mut t, ColumnMove::Left, 1);
+    t.assert_cursor(&[sel(1, 2, 1, 1)]);
+}
+
+#[test]
+fn column_select_with_keyboard() {
+    let mut t = lines(&GULP);
+    t.move_to(1, 4, false);
+    let rows = |ends: [usize; 7], n: usize| {
+        (1..=n)
+            .map(|l| sel(l, 4, l, ends[l - 1]))
+            .collect::<Vec<_>>()
+    };
+    column_move(&mut t, ColumnMove::Right, 1);
+    t.assert_cursor(&[sel(1, 4, 1, 5)]);
+    column_move(&mut t, ColumnMove::Down, 1);
+    t.assert_cursor(&rows([5; 7], 2));
+    column_move(&mut t, ColumnMove::Down, 1);
+    t.assert_cursor(&rows([5; 7], 3));
+    column_move(&mut t, ColumnMove::Down, 4);
+    t.assert_cursor(&rows([5; 7], 7));
+    column_move(&mut t, ColumnMove::Right, 1);
+    t.assert_cursor(&rows([6; 7], 7));
+    column_move(&mut t, ColumnMove::Right, 10);
+    t.assert_cursor(&rows([16; 7], 7));
+    column_move(&mut t, ColumnMove::Right, 10);
+    t.assert_cursor(&rows([26; 7], 7));
+    // Reaching the ends of lines 1 and 2.
+    column_move(&mut t, ColumnMove::Right, 2);
+    t.assert_cursor(&rows([28; 7], 7));
+    // Of line 3.
+    column_move(&mut t, ColumnMove::Right, 4);
+    t.assert_cursor(&rows([28, 28, 32, 32, 32, 32, 32], 7));
+    // Of line 4.
+    column_move(&mut t, ColumnMove::Right, 2);
+    t.assert_cursor(&rows([28, 28, 32, 34, 34, 34, 34], 7));
+    // Of line 7.
+    column_move(&mut t, ColumnMove::Right, 1);
+    t.assert_cursor(&rows([28, 28, 32, 34, 35, 35, 35], 7));
+    // Of lines 5 and 6.
+    column_move(&mut t, ColumnMove::Right, 3);
+    t.assert_cursor(&rows([28, 28, 32, 34, 37, 37, 35], 7));
+    // Nowhere further, even insisting.
+    column_move(&mut t, ColumnMove::Right, 1);
+    t.assert_cursor(&rows([28, 28, 32, 34, 37, 37, 35], 7));
+    column_move(&mut t, ColumnMove::Right, 4);
+    t.assert_cursor(&rows([28, 28, 32, 34, 37, 37, 35], 7));
+    // Back easily.
+    column_move(&mut t, ColumnMove::Left, 1);
+    t.assert_cursor(&rows([28, 28, 32, 34, 36, 36, 35], 7));
+}

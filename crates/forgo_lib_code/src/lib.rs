@@ -53,7 +53,9 @@ mod document;
 mod editing;
 mod editor;
 mod edits;
+mod find;
 mod moves;
+mod multicursor;
 mod outline;
 mod words;
 
@@ -63,6 +65,7 @@ pub use editor::{Command, Direction, Editor, Options, Unit};
 pub use edits::Clipboard;
 pub use forgo_lib_syntax_highlight::{Language, Render, Scope};
 pub use forgo_lib_text::{Cursor, Cursors, Edit, Position, Selection, Text};
+pub use multicursor::ColumnMove;
 pub use outline::{Symbol, SymbolKind};
 pub use words::Stop;
 

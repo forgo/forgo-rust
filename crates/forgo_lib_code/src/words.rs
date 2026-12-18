@@ -48,7 +48,7 @@ pub enum Stop {
 /// VS Code's default `editor.wordSeparators`.
 pub(crate) const DEFAULT_SEPARATORS: &str = "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?";
 
-fn class(c: char, separators: &str) -> Class {
+pub(crate) fn class(c: char, separators: &str) -> Class {
     if c == ' ' || c == '\t' {
         Class::Whitespace
     } else if separators.contains(c) {
@@ -430,4 +430,15 @@ pub(crate) fn delete_inside(
         (None, Some(b)) => around(b.start, b.end),
         (None, None) => around(0, l.len()),
     }
+}
+
+/// The regular word at caret `p`: the one it's in or ends, else the one it
+/// starts (VS Code's `getWordAtPosition`).
+pub(crate) fn at(text: &Text, p: Position, separators: &str) -> Option<(usize, usize)> {
+    let l = text.line(p.line);
+    let within = |w: &Word| w.kind == Kind::Regular && w.start <= p.column && p.column <= w.end;
+    previous(l, p.column, separators)
+        .filter(within)
+        .or_else(|| next(l, p.column, separators).filter(within))
+        .map(|w| (w.start, w.end))
 }
