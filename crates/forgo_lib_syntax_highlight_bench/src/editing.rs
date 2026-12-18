@@ -4,9 +4,9 @@
 //! classes; the rest of the document is brought up to date between
 //! keystrokes, as an editor does between frames.
 //!
-//! - forgo_lib_syntax_highlight: its `Document` (each line's end state and
-//!   highlighting kept; an edit highlights lines again until one ends as
-//!   before).
+//! - forgo_lib_syntax_highlight: forgo_lib_code's `Document` on it (each
+//!   line's end state and highlighting kept; an edit highlights lines again
+//!   until one ends as before).
 //! - syntect: the same done by hand, as an editor on syntect would: each
 //!   line's start state (`ParseState` and `ScopeStack`) and its scope
 //!   operations kept; lines parsed again from an edit until one ends as
@@ -104,12 +104,12 @@ fn forgo(
     text: &str,
 ) -> Option<Box<dyn Session>> {
     Some(Box::new(Forgo {
-        doc: forgo_lib_syntax_highlight::Document::new(language, text),
+        doc: forgo_lib_code::Document::new(language, text),
     }))
 }
 
 struct Forgo {
-    doc: forgo_lib_syntax_highlight::Document<'static>,
+    doc: forgo_lib_code::Document<'static>,
 }
 
 impl Session for Forgo {
@@ -122,7 +122,7 @@ impl Session for Forgo {
     }
 
     fn type_at(&mut self, line: usize, column: usize, text: &str) {
-        use forgo_lib_syntax_highlight::Position;
+        use forgo_lib_code::Position;
         let at = Position::new(line, column);
         self.doc.edit(at, at, text);
     }

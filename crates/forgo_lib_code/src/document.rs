@@ -1,10 +1,7 @@
 //! [`Document`]: a text being edited, its highlighting kept up to date
 //! line by line (the live document of `EDITOR.md`, layer 2).
 
-use crate::highlight::Highlighter;
-use crate::language::{Language, State};
-use crate::render::Render;
-use crate::scope::Scope;
+use forgo_lib_syntax_highlight::{Highlighter, Language, Render, Scope, State};
 use forgo_lib_text::{Change, Position, Text};
 use std::ops::Range;
 use std::sync::Arc;
@@ -20,7 +17,8 @@ use std::sync::Arc;
 /// changed, to paint again, [`take_changed`](Document::take_changed) says.
 ///
 /// ```
-/// use forgo_lib_syntax_highlight::{Document, Language, Position, html};
+/// use forgo_lib_code::{Document, Language, Position};
+/// use forgo_lib_syntax_highlight::html;
 ///
 /// fn html(doc: &mut Document, i: usize) -> String {
 ///     let mut w = html::Writer::new(&html::Options::scopes().with_pre(false));
@@ -266,10 +264,7 @@ impl<'l> Document<'l> {
         out.push(language.scope());
         let start: &[Scope] = match i {
             0 => &[],
-            _ => self.lines[i - 1]
-                .end
-                .as_ref()
-                .map_or(&[], |s| s.scopes.as_slice()),
+            _ => self.lines[i - 1].end.as_ref().map_or(&[], |s| s.scopes()),
         };
         for &s in start {
             out.push(s);
@@ -289,7 +284,7 @@ impl<'l> Document<'l> {
             }
         }
         // The scopes the line ends inside are open.
-        for _ in line.end.as_ref().map_or(&[][..], |s| s.scopes.as_slice()) {
+        for _ in line.end.as_ref().map_or(&[][..], |s| s.scopes()) {
             out.pop();
         }
         out.pop();
@@ -310,7 +305,7 @@ impl<'l> Document<'l> {
                 .unwrap_or_default(),
         };
         self.scratch.clear();
-        self.highlighter.line(
+        self.highlighter.render_inside(
             &mut state,
             self.text.line_with_break(i),
             &mut Recorder {
@@ -451,7 +446,7 @@ impl Document<'_> {
             _ => self.lines[i - 1]
                 .end
                 .as_ref()
-                .map_or_else(Vec::new, |s| s.scopes.clone()),
+                .map_or_else(Vec::new, |s| s.scopes().to_vec()),
         };
         let length = self.line(i).len();
         let mut out = Vec::new();
@@ -489,7 +484,7 @@ impl Document<'_> {
             _ => self.lines[i - 1]
                 .end
                 .as_ref()
-                .map_or_else(Vec::new, |s| s.scopes.clone()),
+                .map_or_else(Vec::new, |s| s.scopes().to_vec()),
         };
         let length = self.line(i).len();
         let mut out = Vec::new();
@@ -541,12 +536,12 @@ impl Document<'_> {
         typed.push_str(text);
         typed.push_str(&line[byte..]);
         let mut k = KindAt {
-            open: state.scopes.clone(),
+            open: state.scopes().to_vec(),
             at: 0,
             byte,
             kind: None,
         };
-        self.highlighter.line(&mut state, &typed, &mut k);
+        self.highlighter.render_inside(&mut state, &typed, &mut k);
         k.kind.unwrap_or(TokenKind::Other)
     }
 }
@@ -654,7 +649,7 @@ impl<'l> Document<'l> {
     /// doesn't close the innermost open bracket is unexpected.
     ///
     /// ```
-    /// use forgo_lib_syntax_highlight::{Document, Language};
+    /// use forgo_lib_code::{Document, Language};
     ///
     /// let mut doc = Document::new(Language::find("json").unwrap(), "{\"a\": [1, \"]\"]}");
     /// let depths: Vec<_> = doc.brackets(0).iter().map(|b| (b.column, b.depth)).collect();
@@ -759,7 +754,7 @@ impl Document<'_> {
     /// tabs are `tab_size` columns.
     ///
     /// ```
-    /// use forgo_lib_syntax_highlight::{Document, Language};
+    /// use forgo_lib_code::{Document, Language};
     ///
     /// let mut doc = Document::new(Language::find("python").unwrap(), "def f():\n    x = 1\n\n    return x\n\ny = 2\n");
     /// assert_eq!(doc.folding_ranges(4), [(0, 3)]);
@@ -843,7 +838,7 @@ fn indent_level(line: &str, tab: usize) -> isize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::html;
+    use forgo_lib_syntax_highlight::html;
 
     /// Each line as a document renders it, and as highlighting the whole
     /// text line by line does.

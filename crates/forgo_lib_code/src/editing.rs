@@ -126,7 +126,7 @@ impl Document<'_> {
     /// (`(` around `x` gives `(x)`); else the text replaces the selection.
     ///
     /// ```
-    /// use forgo_lib_syntax_highlight::{Document, Language, Position};
+    /// use forgo_lib_code::{Document, Language, Position};
     ///
     /// let mut doc = Document::new(Language::find("typescript").unwrap(), "f\n");
     /// let at = Position::new(0, 1);
