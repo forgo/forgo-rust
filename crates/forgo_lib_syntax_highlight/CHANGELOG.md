@@ -184,6 +184,13 @@ The first release (not yet published).
   else changes. `Language::find` makes only the language it finds, so a
   first lookup is twice as fast (7 µs, from 16), and the WebAssembly is
   16 KB smaller.
+- A document's text is [forgo_lib_text](../forgo_lib_text)'s `Text`;
+  `Position` and `Edit` are its, re-exported here, with `Text`.
+  `Document::as_text` gives the text's lines, and the wasm package's
+  UTF-16 columns come from it. Nothing else changes: typing, first paint
+  and whole documents take the same time, and a document holds up to 10%
+  less memory (its lines' vector no longer over-allocates 48-byte
+  entries: Rust's `vec.rs`, 0.84 MB to 0.76).
 - `Document::symbols`: an outline, from the names a grammar marks as
   defined (`entity.name.function`, `entity.name.type.class`, `.interface`,
   `.struct`, `.enum`, `.trait`, modules, Markdown's headings), not names

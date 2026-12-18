@@ -150,6 +150,7 @@ dependencies = [
  "forgo_lib_json",
  "forgo_lib_languages",
  "forgo_lib_regex",
+ "forgo_lib_text",
 ]
 
 [[package]]
@@ -169,6 +170,10 @@ dependencies = [
  "tree-sitter-rust",
  "tree-sitter-typescript",
 ]
+
+[[package]]
+name = "forgo_lib_text"
+version = "0.0.0"
 
 [[package]]
 name = "hashbrown"
