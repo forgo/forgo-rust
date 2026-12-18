@@ -191,6 +191,12 @@ The first release (not yet published).
   and whole documents take the same time, and a document holds up to 10%
   less memory (its lines' vector no longer over-allocates 48-byte
   entries: Rust's `vec.rs`, 0.84 MB to 0.76).
+- The editor layer is a crate of its own,
+  [forgo_lib_code](../forgo_lib_code): `Document`, its editing rules
+  (`Typing`), brackets, folding and outlines (`Symbol`, `SymbolKind`) move
+  there, with `Position`, `Edit` and `Text`. What it needed from here is
+  public now: `Highlighter::render_inside` (a line inside the scopes its
+  state has open), `Highlighter::trim` and `Scope::id`.
 - `Document::symbols`: an outline, from the names a grammar marks as
   defined (`entity.name.function`, `entity.name.type.class`, `.interface`,
   `.struct`, `.enum`, `.trait`, modules, Markdown's headings), not names

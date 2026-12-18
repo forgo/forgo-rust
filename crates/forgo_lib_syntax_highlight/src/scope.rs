@@ -75,7 +75,7 @@ impl Scope {
     /// The scope's number, from 0 in the order scopes were made: small,
     /// for tables of scopes.
     #[inline]
-    pub(crate) fn id(self) -> u32 {
+    pub fn id(self) -> u32 {
         self.0.id
     }
 

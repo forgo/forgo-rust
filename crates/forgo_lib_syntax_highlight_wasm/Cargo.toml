@@ -30,6 +30,9 @@ languages = ["forgo_lib_syntax_highlight/languages"]
 
 [dependencies]
 # The built-in themes always: inline styles, ANSI and ranges need one.
+# The editor's document: highlighting kept as it's edited, brackets,
+# folding, outline, VS Code's editing rules.
+forgo_lib_code = { path = "../forgo_lib_code", default-features = false }
 forgo_lib_syntax_highlight = { path = "../forgo_lib_syntax_highlight", default-features = false, features = ["themes"] }
 wasm-bindgen = { version = "0.2", optional = true }
 

@@ -3,7 +3,8 @@
 //! code units).
 
 use crate::{RangeRender, Ranges, static_language, theme};
-use forgo_lib_syntax_highlight::{Position, Render, Scope, Typing, html};
+use forgo_lib_code::{Position, Typing};
+use forgo_lib_syntax_highlight::{Render, Scope, html};
 
 /// A text being edited, highlighted as it changes: forgo_lib_syntax_highlight's
 /// `Document` with columns in UTF-16 code units (as the DOM and
@@ -24,7 +25,7 @@ use forgo_lib_syntax_highlight::{Position, Render, Scope, Typing, html};
 /// assert!(html.contains("<span class=\"hl-constant.numeric.json\">1</span>"));
 /// ```
 pub struct Document {
-    doc: forgo_lib_syntax_highlight::Document<'static>,
+    doc: forgo_lib_code::Document<'static>,
 }
 
 impl Document {
@@ -32,7 +33,7 @@ impl Document {
     /// a grammar added under that name), not yet highlighted.
     pub fn new(code: &str, language: &str) -> Result<Document, String> {
         Ok(Document {
-            doc: forgo_lib_syntax_highlight::Document::new(static_language(language)?, code),
+            doc: forgo_lib_code::Document::new(static_language(language)?, code),
         })
     }
 
@@ -338,7 +339,7 @@ pub struct Keystroke {
 }
 
 /// The text of `doc` from `from` to `to`.
-fn between(doc: &forgo_lib_syntax_highlight::Document<'_>, from: Position, to: Position) -> String {
+fn between(doc: &forgo_lib_code::Document<'_>, from: Position, to: Position) -> String {
     if from.line == to.line {
         return doc.line(from.line)[from.column..to.column].to_string();
     }

@@ -257,7 +257,7 @@ Each thread highlights its own copy of the input to HTML in a loop; MB/s summed 
 
 ## Editing
 
-Each highlighter with a document open, as an editor keeps it (see `src/editing.rs`): forgo_lib_syntax_highlight's `Document`; syntect with each line's start state and scope operations kept, lines parsed again from an edit until one ends as before; tree-sitter's tree edited and parsed again incrementally, then its highlight query run over the lines on screen (as Helix, Zed and Neovim do; tree-sitter-highlight has no incremental API, and its locals and injections are left out). Lines are written as HTML with classes. Lower is better.
+Each highlighter with a document open, as an editor keeps it (see `src/editing.rs`): forgo_lib_syntax_highlight with forgo_lib_code's `Document`; syntect with each line's start state and scope operations kept, lines parsed again from an edit until one ends as before; tree-sitter's tree edited and parsed again incrementally, then its highlight query run over the lines on screen (as Helix, Zed and Neovim do; tree-sitter-highlight has no incremental API, and its locals and injections are left out). Lines are written as HTML with classes. Lower is better.
 
 **Keystroke to repaint, p50 µs** (a character typed at a random place, then the 60 lines around it brought up to date and painted; the rest of the document is brought up to date between keystrokes, untimed. The median of up to 2,000 keystrokes (20,000 in full runs) or 1 s of them (5 s)):
 

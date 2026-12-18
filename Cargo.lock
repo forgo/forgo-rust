@@ -37,6 +37,15 @@ name = "forgo_lib_cli"
 version = "0.0.0"
 
 [[package]]
+name = "forgo_lib_code"
+version = "0.0.0"
+dependencies = [
+ "forgo_lib_languages",
+ "forgo_lib_syntax_highlight",
+ "forgo_lib_text",
+]
+
+[[package]]
 name = "forgo_lib_json"
 version = "0.0.0"
 dependencies = [
@@ -83,13 +92,13 @@ dependencies = [
  "forgo_lib_languages",
  "forgo_lib_markdown",
  "forgo_lib_regex",
- "forgo_lib_text",
 ]
 
 [[package]]
 name = "forgo_lib_syntax_highlight_wasm"
 version = "0.0.0"
 dependencies = [
+ "forgo_lib_code",
  "forgo_lib_syntax_highlight",
  "wasm-bindgen",
 ]
