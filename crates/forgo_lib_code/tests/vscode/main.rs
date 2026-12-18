@@ -8,3 +8,5 @@ mod harness;
 
 mod cursor;
 mod cursor_move;
+mod editing;
+mod undo_stops;

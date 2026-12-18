@@ -23,3 +23,11 @@ The first release (not yet published).
   edits from outside that carry the cursors (`replace`). `Options` are VS
   Code's settings, with its defaults. VS Code's cursor and cursor-move
   tests are ported (`tests/vscode/`).
+- Editing at every cursor, as VS Code does: typing a character at a time
+  and Enter with the line's indentation (`Type`), Backspace to tab stops,
+  by code point or whole emoji (`DeleteLeft`), `DeleteRight`, `Cut` and
+  `Paste` (one piece per cursor, whole lines above the caret), and
+  `Editor::copy`; undo steps by VS Code's rules, the text's own line
+  break (`Editor::eol`), and Enter's indentation taken out again
+  (`Options::trim_auto_whitespace`). `Editor::set_options`. VS Code's
+  "Undo stops" suite and 30 of its editing cases are ported.

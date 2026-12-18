@@ -136,8 +136,52 @@ impl Ed {
         self.run(Command::Bottom { select });
     }
 
-    /// The text, lines joined with `\n`.
-    #[allow(dead_code)]
+    /// VS Code's `viewModel.type(text, 'keyboard')`.
+    pub fn type_text(&mut self, text: &str) {
+        self.run(Command::Type(text.to_string()));
+    }
+
+    pub fn delete_left(&mut self) {
+        self.run(Command::DeleteLeft);
+    }
+
+    pub fn delete_right(&mut self) {
+        self.run(Command::DeleteRight);
+    }
+
+    pub fn undo(&mut self) {
+        self.run(Command::Undo);
+    }
+
+    pub fn redo(&mut self) {
+        self.run(Command::Redo);
+    }
+
+    /// VS Code's `viewModel.paste(text, pasteOnNewLine, multicursorText)`.
+    pub fn paste(&mut self, text: &str, whole_lines: bool, per_cursor: Option<&[&str]>) {
+        self.run(Command::Paste {
+            text: text.to_string(),
+            per_cursor: per_cursor.map(|p| p.iter().map(|s| s.to_string()).collect()),
+            whole_lines,
+        });
+    }
+
+    /// VS Code's `viewModel.cut()`.
+    pub fn cut(&mut self) {
+        self.run(Command::Cut);
+    }
+
+    /// VS Code's `model.getLineContent(line)`.
+    pub fn line(&self, line: usize) -> &str {
+        self.e.text().line(line - 1)
+    }
+
+    /// VS Code's `model.getValue()`: the text as it is.
+    pub fn raw(&self) -> String {
+        self.e.text().to_string()
+    }
+
+    /// The text, lines joined with `\n` (VS Code's `getValue(EndOfLinePreference.LF)`).
     pub fn value(&self) -> String {
         let t = self.e.text();
         (0..t.line_count())
