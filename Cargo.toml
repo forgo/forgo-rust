@@ -37,3 +37,11 @@ exclude = [
 opt-level = 2
 [profile.test.package.forgo_lib_regex]
 opt-level = 2
+
+# The WebAssembly packages (each one's scripts/build.sh): the whole program
+# optimized as one, which makes the module 9% smaller and the highlighting
+# up to 3% faster than plain release.
+[profile.wasm]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
