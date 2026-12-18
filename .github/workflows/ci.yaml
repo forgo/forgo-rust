@@ -22,6 +22,7 @@ jobs:
           - forgo_lib_semver
           - forgo_lib_syntax_highlight
           - forgo_lib_syntax_highlight_wasm
+          - forgo_lib_text
           - forgo_lib_toml
           - forgo_lib_yaml
     steps:
@@ -89,6 +90,7 @@ jobs:
           - forgo_lib_semver
           - forgo_lib_syntax_highlight
           - forgo_lib_syntax_highlight_wasm
+          - forgo_lib_text
           - forgo_lib_toml
           - forgo_lib_yaml
     steps:

@@ -92,12 +92,13 @@ mod swar;
 mod textmate;
 mod theme;
 
-pub use document::{Bracket, Document, Position};
-pub use editing::{Edit, Typing};
+pub use document::{Bracket, Document};
+pub use editing::Typing;
 pub use error::{Error, ErrorKind, Result};
 pub use forgo_lib_languages::{
     AutoClosingPair, Configuration, Indent, IndentationRules, OnEnterRule, Pattern,
 };
+pub use forgo_lib_text::{Edit, Position, Text};
 pub use highlight::Highlighter;
 pub use language::{Grammars, Language, State};
 pub use outline::{Symbol, SymbolKind};

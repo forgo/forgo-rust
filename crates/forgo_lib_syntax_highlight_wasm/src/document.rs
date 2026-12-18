@@ -277,9 +277,7 @@ impl Document {
 
     /// A byte position as UTF-16 `[line, column]`.
     fn utf16(&self, p: Position) -> [usize; 2] {
-        let line = self.doc.line(p.line);
-        let column = line[..p.column.min(line.len())].encode_utf16().count();
-        [p.line, column]
+        [p.line, self.doc.as_text().utf16_column(p)]
     }
 
     /// The keystroke's edit made, and told in UTF-16.
@@ -312,27 +310,10 @@ impl Document {
 
     /// Line `line`, UTF-16 column `column`, as a byte position.
     fn position(&self, line: usize, column: usize) -> Result<Position, String> {
-        self.check(line)?;
-        let text = self.doc.line(line);
-        let mut units = 0;
-        for (byte, c) in text.char_indices() {
-            if units == column {
-                return Ok(Position::new(line, byte));
-            }
-            units += c.len_utf16();
-            if units > column {
-                return Err(format!(
-                    "column {column} of line {line} is inside a character"
-                ));
-            }
-        }
-        if units == column {
-            Ok(Position::new(line, text.len()))
-        } else {
-            Err(format!(
-                "column {column} is past line {line}'s end ({units})"
-            ))
-        }
+        self.doc
+            .as_text()
+            .from_utf16(line, column)
+            .map_err(|e| e.to_string())
     }
 }
 
