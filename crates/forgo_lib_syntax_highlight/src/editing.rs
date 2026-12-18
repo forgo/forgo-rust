@@ -7,8 +7,8 @@
 //! default settings, auto-indenting at the "advanced" level: on-enter rules
 //! and brackets, not yet the indentation rules ("full").
 
-use crate::configuration::{AutoClosingPair, Configuration, Indent};
 use crate::document::{Document, Position, TokenKind};
+use forgo_lib_languages::{AutoClosingPair, Configuration, Indent};
 
 /// A change to a document's text: from `from` to `to` (as the text was)
 /// replaced with `text`.

@@ -29,14 +29,12 @@ pub struct Language {
     name: String,
     aliases: Vec<String>,
     extensions: Vec<String>,
-    filenames: Vec<String>,
-    patterns: Vec<String>,
-    first_line: Option<String>,
     scope: String,
     pub(crate) grammar: Grammar,
-    /// Its configuration's JSON, and that read when first wanted.
-    configuration: Option<&'static str>,
-    read: OnceLock<Option<crate::Configuration>>,
+    /// Its entry in forgo_lib_languages, for a built-in language.
+    info: Option<&'static forgo_lib_languages::Language>,
+    /// Its configuration, when given one ([`Language::with_configuration`]).
+    own: Option<Box<crate::Configuration>>,
 }
 
 /// How a language's lines are turned into scopes.
@@ -54,18 +52,6 @@ pub(crate) enum Grammar {
         compiled: OnceLock<Option<Box<textmate::Grammar>>>,
     },
 }
-
-/// Plain text, as the built-in languages are described.
-const PLAIN: textmate::BuiltinLanguage = textmate::BuiltinLanguage {
-    id: "plaintext",
-    aliases: &["text", "plain", "txt", "Plain Text"],
-    extensions: &[".txt"],
-    filenames: &[],
-    patterns: &[],
-    first_line: None,
-    scope: "text.plain",
-    configuration: None,
-};
 
 impl Language {
     /// Plain text: no scopes but `text.plain`.
@@ -91,65 +77,21 @@ impl Language {
     /// assert_eq!(Language::find("txt").map(|l| l.name()), Some("plaintext"));
     /// ```
     pub fn find(name: &str) -> Option<&'static Language> {
-        // Found by the languages' descriptions: only the one found is made.
-        let all = &builtins().described;
-        let name = name.trim();
-        let ext = format!(".{name}");
-        all.iter()
-            .position(|l| l.id.eq_ignore_ascii_case(name))
-            .or_else(|| {
-                all.iter()
-                    .position(|l| l.aliases.iter().any(|a| a.eq_ignore_ascii_case(name)))
-            })
-            .or_else(|| {
-                all.iter()
-                    .position(|l| l.extensions.iter().any(|e| e.eq_ignore_ascii_case(&ext)))
-            })
-            .map(builtin_at)
+        // Found by the registry: only the one found is made.
+        forgo_lib_languages::find(name).map(built)
     }
 
     /// The language for a file, as VS Code picks it: by its whole name
     /// (`Dockerfile`, `Makefile`), then a name pattern, then its longest
     /// matching extension (`.d.ts` over `.ts`), ignoring case.
     pub fn for_path(path: impl AsRef<Path>) -> Option<&'static Language> {
-        let name = path.as_ref().file_name()?.to_str()?;
-        let all: Vec<&Language> = builtin().collect();
-        let lower = name.to_lowercase();
-        if let Some(&l) = all
-            .iter()
-            .find(|l| l.filenames.iter().any(|f| f.to_lowercase() == lower))
-        {
-            return Some(l);
-        }
-        if let Some(&l) = all
-            .iter()
-            .find(|l| l.patterns.iter().any(|p| glob(p, name)))
-        {
-            return Some(l);
-        }
-        let mut best: Option<(&Language, usize)> = None;
-        for l in all {
-            for e in &l.extensions {
-                if lower.ends_with(&e.to_lowercase()) && best.is_none_or(|(_, n)| e.len() > n) {
-                    best = Some((l, e.len()));
-                }
-            }
-        }
-        best.map(|(l, _)| l)
+        forgo_lib_languages::for_path(path).map(built)
     }
 
     /// The language a file's first line says it is (`#!/bin/bash`,
     /// `<?xml`), as VS Code's languages recognize them.
     pub fn for_first_line(line: &str) -> Option<&'static Language> {
-        let mut cache = crate::regex::Cache::default();
-        builtin().find(|l| {
-            l.first_line.as_deref().is_some_and(|f| {
-                crate::regex::Regex::new(f)
-                    .ok()
-                    .and_then(|re| re.search(line, 0, &mut cache).ok().flatten())
-                    .is_some()
-            })
-        })
+        forgo_lib_languages::for_first_line(line).map(built)
     }
 
     /// Every built-in language this build has (plain text first).
@@ -178,9 +120,7 @@ impl Language {
     /// `language-configuration.json`, read the first time it's wanted. A
     /// built-in language's, if VS Code has one.
     pub fn configuration(&self) -> Option<&crate::Configuration> {
-        self.read
-            .get_or_init(|| crate::Configuration::from_json(self.configuration?).ok())
-            .as_ref()
+        self.own.as_deref().or_else(|| self.info?.configuration())
     }
 
     /// The language with `configuration` as its configuration: for a
@@ -201,8 +141,7 @@ impl Language {
     /// ```
     pub fn with_configuration(self, configuration: crate::Configuration) -> Language {
         Language {
-            configuration: None,
-            read: OnceLock::from(Some(configuration)),
+            own: Some(Box::new(configuration)),
             ..self
         }
     }
@@ -253,21 +192,6 @@ impl std::fmt::Debug for Language {
     }
 }
 
-/// A glob with `*` and `?`, ignoring case.
-fn glob(pattern: &str, name: &str) -> bool {
-    let p: Vec<char> = pattern.to_lowercase().chars().collect();
-    let n: Vec<char> = name.to_lowercase().chars().collect();
-    fn go(p: &[char], n: &[char]) -> bool {
-        match p.first() {
-            None => n.is_empty(),
-            Some('*') => (0..=n.len()).any(|i| go(&p[1..], &n[i..])),
-            Some('?') => !n.is_empty() && go(&p[1..], &n[1..]),
-            Some(c) => n.first() == Some(c) && go(&p[1..], &n[1..]),
-        }
-    }
-    go(&p, &n)
-}
-
 /// The built-in grammars, each read when first wanted.
 fn builtin_registry() -> &'static Arc<Registry> {
     static REGISTRY: OnceLock<Arc<Registry>> = OnceLock::new();
@@ -297,51 +221,51 @@ fn builtin_grammar(id: &str) -> Grammar {
     }
 }
 
-/// The built-in languages, described (plain text, then VS Code's), and
-/// each made the first time it's wanted.
-struct Builtins {
-    described: Vec<textmate::BuiltinLanguage>,
-    made: Vec<OnceLock<Language>>,
-}
-
-fn builtins() -> &'static Builtins {
-    static BUILTINS: OnceLock<Builtins> = OnceLock::new();
-    BUILTINS.get_or_init(|| {
-        let mut described = vec![PLAIN];
-        described.extend(textmate::builtin_languages());
-        let made = described.iter().map(|_| OnceLock::new()).collect();
-        Builtins { described, made }
+/// The built-in languages (forgo_lib_languages': plain text, then VS
+/// Code's), each made the first time it's wanted.
+fn builtins() -> &'static [OnceLock<Language>] {
+    static MADE: OnceLock<Vec<OnceLock<Language>>> = OnceLock::new();
+    MADE.get_or_init(|| {
+        forgo_lib_languages::all()
+            .iter()
+            .map(|_| OnceLock::new())
+            .collect()
     })
 }
 
 /// The built-in language at `i` (plain text at 0), made if need be.
 fn builtin_at(i: usize) -> &'static Language {
-    let b = builtins();
-    b.made[i].get_or_init(|| {
-        let l = &b.described[i];
+    builtins()[i].get_or_init(|| {
+        let l = &forgo_lib_languages::all()[i];
         let owned = |s: &[&str]| s.iter().map(|x| x.to_string()).collect::<Vec<_>>();
         Language {
-            name: l.id.to_string(),
-            aliases: owned(l.aliases),
-            extensions: owned(l.extensions),
-            filenames: owned(l.filenames),
-            patterns: owned(l.patterns),
-            first_line: l.first_line.map(String::from),
-            scope: l.scope.to_string(),
+            name: l.id().to_string(),
+            aliases: owned(l.aliases()),
+            extensions: owned(l.extensions()),
+            scope: l.scope().to_string(),
             grammar: if i == 0 {
                 Grammar::Plain
             } else {
-                builtin_grammar(l.id)
+                builtin_grammar(l.id())
             },
-            configuration: l.configuration,
-            read: OnceLock::new(),
+            info: Some(l),
+            own: None,
         }
     })
 }
 
+/// The highlighter's language for a registry entry.
+fn built(info: &'static forgo_lib_languages::Language) -> &'static Language {
+    let i = forgo_lib_languages::all()
+        .iter()
+        .position(|l| std::ptr::eq(l, info))
+        .expect("an entry of the registry");
+    builtin_at(i)
+}
+
 /// The built-in languages: plain text, then VS Code's.
 fn builtin() -> impl Iterator<Item = &'static Language> {
-    (0..builtins().described.len()).map(builtin_at)
+    (0..builtins().len()).map(builtin_at)
 }
 
 /// TextMate grammars to highlight with: your own (any `.tmLanguage.json`
@@ -458,16 +382,13 @@ impl Grammars {
             name: scope.to_string(),
             aliases: Vec::new(),
             extensions: raw.file_types.iter().map(|e| format!(".{e}")).collect(),
-            filenames: Vec::new(),
-            patterns: Vec::new(),
-            first_line: raw.first_line_match.clone(),
             scope: scope.to_string(),
             grammar: Grammar::TextMate {
                 registry: Some(Arc::new(self.registry.clone())),
                 compiled: OnceLock::new(),
             },
-            configuration: None,
-            read: OnceLock::new(),
+            info: None,
+            own: None,
         })
     }
 }

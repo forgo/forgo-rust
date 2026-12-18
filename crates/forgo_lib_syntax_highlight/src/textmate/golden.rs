@@ -1,5 +1,5 @@
 //! VS Code's colorize tests (`extensions/vscode-colorize-tests`, fetched by
-//! `scripts/fetch-vscode.sh`): each fixture tokenized with VS Code's
+//! forgo_lib_languages' `scripts/fetch-vscode.sh`): each fixture tokenized with VS Code's
 //! grammars, set up as VS Code sets them up (languages, injections), and
 //! compared with the tokens VS Code records for it, scope by scope.
 
@@ -9,15 +9,17 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 fn data_dir() -> Option<PathBuf> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("vscode-data");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../forgo_lib_languages/vscode-data");
     if dir.join(".pinned-commit").exists() {
         return Some(dir);
     }
     assert!(
         std::env::var_os("VSCODE_DATA_REQUIRED").is_none(),
-        "vscode-data/ is missing: run scripts/fetch-vscode.sh"
+        "vscode-data/ is missing: run crates/forgo_lib_languages/scripts/fetch-vscode.sh"
     );
-    eprintln!("skipped: run scripts/fetch-vscode.sh for VS Code's colorize tests");
+    eprintln!(
+        "skipped: run crates/forgo_lib_languages/scripts/fetch-vscode.sh for VS Code's colorize tests"
+    );
     None
 }
 

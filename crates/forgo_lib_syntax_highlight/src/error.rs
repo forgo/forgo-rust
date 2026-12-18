@@ -70,6 +70,15 @@ impl Error {
         err
     }
 
+    pub(crate) fn languages(e: forgo_lib_languages::Error) -> Error {
+        let mut err = Error::new(ErrorKind::Json, e.message());
+        if let (Some(line), Some(column)) = (e.line(), e.column()) {
+            err.0.position = Some((line, column));
+        }
+        err.0.source = Some(Arc::new(e));
+        err
+    }
+
     pub(crate) fn io(e: std::io::Error, file: &Path) -> Error {
         let mut err = Error::new(ErrorKind::Io, e.to_string());
         err.0.source = Some(Arc::new(e));
@@ -108,6 +117,14 @@ impl Error {
     /// The file the error is in, if known.
     pub fn file(&self) -> Option<&Path> {
         self.0.file.as_deref()
+    }
+}
+
+/// A language configuration that isn't JSON
+/// ([`Configuration::from_json`](crate::Configuration::from_json)).
+impl From<forgo_lib_languages::Error> for Error {
+    fn from(e: forgo_lib_languages::Error) -> Error {
+        Error::languages(e)
     }
 }
 

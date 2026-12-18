@@ -5,6 +5,7 @@ members = [
     "crates/forgo_dev",
     "crates/forgo_lib_cli",
     "crates/forgo_lib_json",
+    "crates/forgo_lib_languages",
     "crates/forgo_lib_markdown",
     "crates/forgo_lib_regex",
     "crates/forgo_lib_semver",

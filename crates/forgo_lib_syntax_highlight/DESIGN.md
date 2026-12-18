@@ -789,7 +789,8 @@ The first step of structure for every language (`EDITOR.md`, track C):
 how VS Code edits each language, from its `language-configuration.json`.
 The 56 files (for 68 languages with a grammar) come from the same pinned
 extensions as the grammars, checked by SHA-256; `scripts/grammars.py`
-reads them (JSON with comments and trailing commas), writes them minified
+(now in [forgo_lib_languages](../forgo_lib_languages), with the
+configurations and their reader) reads them (JSON with comments and trailing commas), writes them minified
 to `grammars/configurations/` (44 KB in all), and each built-in language
 includes its own behind its feature. `Language::configuration` reads one
 the first time it's wanted, as VS Code's shapes have it: a line comment as
@@ -1060,7 +1061,8 @@ loaded at runtime, the `Highlighter` running them).
 ### What H4b settled
 
 - **Grammars ship as minified JSON for now, not binary blobs.**
-  `scripts/grammars.py` writes VS Code's grammars to `grammars/` (4.9 MB
+  `scripts/grammars.py` writes VS Code's grammars to `grammars/` (now
+  [forgo_lib_languages](../forgo_lib_languages)'; 4.9 MB
   for all 83, committed, as decision 3 has it), and each is embedded with
   `include_str!` behind its features. A language's grammar is read and
   compiled on first use (a `OnceLock`), and its regexes are compiled as

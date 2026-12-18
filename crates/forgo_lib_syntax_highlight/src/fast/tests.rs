@@ -174,13 +174,15 @@ fn same_as_textmate_on_files() {
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    let fixtures = root.join("vscode-data/extensions/vscode-colorize-tests/test/colorize-fixtures");
+    let fixtures = root.join(
+        "../forgo_lib_languages/vscode-data/extensions/vscode-colorize-tests/test/colorize-fixtures",
+    );
     if fixtures.exists() {
         files.push(fixtures);
     } else {
         assert!(
             std::env::var_os("VSCODE_DATA_REQUIRED").is_none(),
-            "vscode-data/ is missing: run scripts/fetch-vscode.sh"
+            "vscode-data/ is missing: run crates/forgo_lib_languages/scripts/fetch-vscode.sh"
         );
     }
     let suite = root.join("../forgo_lib_json/tests/json-test-suite-data/test_parsing");

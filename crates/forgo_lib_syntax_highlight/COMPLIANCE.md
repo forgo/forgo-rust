@@ -132,39 +132,14 @@ grammar's scopes on every Rust file of this repository (354 files,
 
 ## The built-in languages
 
-`scripts/grammars.py` makes them from VS Code 1.150.0's extensions
-(fetched and checked against `scripts/vscode.sha256`):
+The languages, their grammars and their configurations come from
+[forgo_lib_languages](../forgo_lib_languages) (see
+[its COMPLIANCE.md](../forgo_lib_languages/COMPLIANCE.md)): VS Code
+1.150.0's, found as VS Code finds them. `Language::find`, `for_path` and
+`for_first_line` are its lookups, and this crate's `lang-<id>` features
+turn on its own.
 
-- **Grammars:** every grammar an extension contributes, minified into
-  `grammars/<scope>.json` (property lists turned into JSON; the
-  `information_for_contributors`, `version` and `$schema` fields dropped,
-  nothing else changed), with the scopes it is injected into.
-- **Languages:** every language with a grammar, with the ids, aliases,
-  extensions, file names, file name patterns and first-line patterns its
-  extensions contribute. Each is a feature, `lang-<id>`, which also turns
-  on the grammars it needs that have no language of their own (those it
-  includes, and those injected into it).
-- **Configurations:** each language's `language-configuration.json`
-  (comments, brackets, auto-closing and surrounding pairs, indentation,
-  on-enter and folding rules, the word pattern), minified into
-  `grammars/configurations/` (comments and trailing commas dropped,
-  nothing else changed), for the 68 languages with one. VS Code's own,
-  MIT. `Language::configuration` reads one as VS Code's shapes have it,
-  leaving out what it doesn't understand.
-- **Lookups:** `Language::for_path` as VS Code guesses a language from a
-  file: its whole name, then a name pattern, then its longest extension,
-  ignoring case; `for_first_line` by the languages' first-line patterns.
-  `Language::find` takes ids, aliases, extensions, and the names VS Code's
-  Markdown grammar knows code blocks by (```` ```shell ````), each name
-  for the first language that has it.
-- **Licences:** each grammar's upstream project and licence, from VS
-  Code's `cgmanifest.json` files, with those projects' notices from its
-  `ThirdPartyNotices.txt`, in `grammars/NOTICES.md`. All are permissive:
-  MIT, BSD, Apache-2.0, and TextMate's bundle licence.
-- **Compiled ahead:** `grammars/programs/<scope>.bin` holds each
-  grammar's patterns compiled by this crate's regex compiler, compressed
-  (2.0 MB in all, against 4.9 MB of JSON), under the same licences as
-  the grammars they come from. A test keeps them what the compiler makes.
-
-VS Code's `source.c.platform` grammar, which no grammar includes, is left
-out.
+**Compiled ahead:** `grammars/programs/<scope>.bin` holds each grammar's
+patterns compiled by forgo_lib_regex and compressed (2.0 MB in all,
+against 4.9 MB of JSON), under the same licences as the grammars they
+come from. A test keeps them what the compiler makes.
