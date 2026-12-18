@@ -16,6 +16,7 @@ jobs:
           - forgo_dev
           - forgo_lib_cli
           - forgo_lib_code
+          - forgo_lib_code_wasm
           - forgo_lib_json
           - forgo_lib_languages
           - forgo_lib_markdown
@@ -85,6 +86,7 @@ jobs:
           - forgo_dev
           - forgo_lib_cli
           - forgo_lib_code
+          - forgo_lib_code_wasm
           - forgo_lib_json
           - forgo_lib_languages
           - forgo_lib_markdown
@@ -153,6 +155,16 @@ jobs:
           crates/forgo_lib_syntax_highlight_wasm/scripts/build.sh
           node crates/forgo_lib_syntax_highlight_wasm/tests/node.mjs
           crates/forgo_lib_syntax_highlight_wasm/scripts/test-browser.sh
+        env:
+          BROWSER_REQUIRED: "1"
+      - name: Build the editor's WebAssembly package; test it in Node and a browser
+        if: matrix.project == 'forgo_lib_code_wasm'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          crates/forgo_lib_syntax_highlight_wasm/scripts/install-wasm-bindgen.sh
+          crates/forgo_lib_code_wasm/scripts/build.sh
+          node crates/forgo_lib_code_wasm/tests/node.mjs
+          crates/forgo_lib_code_wasm/scripts/test-browser.sh
         env:
           BROWSER_REQUIRED: "1"
       # Release builds check a value replaced in place on its own; debug

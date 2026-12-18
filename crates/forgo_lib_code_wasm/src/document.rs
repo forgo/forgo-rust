@@ -2,16 +2,17 @@
 //! to date line by line, with positions as JavaScript counts them (UTF-16
 //! code units).
 
-use crate::{RangeRender, Ranges, static_language, theme};
 use forgo_lib_code::{Position, Typing};
 use forgo_lib_syntax_highlight::{Render, Scope, html};
+use forgo_lib_syntax_highlight_wasm::{RangeRender, Ranges, theme};
 
-/// A text being edited, highlighted as it changes: forgo_lib_syntax_highlight's
-/// `Document` with columns in UTF-16 code units (as the DOM and
-/// JavaScript strings count).
+/// A text being edited, highlighted as it changes: forgo_lib_code's
+/// `Document` with columns in UTF-16 code units (as the DOM and JavaScript
+/// strings count), in the languages forgo_lib_syntax_highlight_wasm has
+/// (built in, or added at runtime).
 ///
 /// ```
-/// use forgo_lib_syntax_highlight_wasm::Document;
+/// use forgo_lib_code_wasm::Document;
 ///
 /// let mut doc = Document::new("[\"é\", 1]\n", "json").unwrap();
 /// assert!(doc.highlight(100));
@@ -33,7 +34,10 @@ impl Document {
     /// a grammar added under that name), not yet highlighted.
     pub fn new(code: &str, language: &str) -> Result<Document, String> {
         Ok(Document {
-            doc: forgo_lib_code::Document::new(static_language(language)?, code),
+            doc: forgo_lib_code::Document::new(
+                forgo_lib_syntax_highlight_wasm::language(language)?,
+                code,
+            ),
         })
     }
 
@@ -189,13 +193,13 @@ impl Document {
     }
 
     /// Line `i` as ranges for the CSS Custom Highlight API, from the line's
-    /// start (as [`crate::ranges`] gives them for a whole text), its line
+    /// start (as [`forgo_lib_syntax_highlight_wasm::ranges`] gives them for a whole text), its line
     /// break left out.
     pub fn line_ranges(&mut self, i: usize, theme_name: &str) -> Result<Ranges, String> {
         self.check(i)?;
         let mut r = RangeRender::new(theme(theme_name)?);
         self.doc.render_line(i, &mut NoBreak(&mut r));
-        Ok(r.out)
+        Ok(r.finish())
     }
 
     /// Typing `text` with the selection from `anchor` to `head` (each
@@ -520,7 +524,7 @@ mod tests {
 
     #[test]
     fn added_grammars() {
-        crate::add_grammar(
+        forgo_lib_syntax_highlight_wasm::add_grammar(
             r#"{ "scopeName": "source.doc-demo", "patterns": [{ "match": "\\d+", "name": "constant.numeric.demo" }] }"#,
             vec!["doc-demo".into()],
         )
@@ -531,5 +535,26 @@ mod tests {
             html.contains("<span class=\"hl-constant.numeric.demo\">12</span>"),
             "{html}"
         );
+    }
+
+    /// Configurations added at runtime (forgo_lib_syntax_highlight_wasm's
+    /// `add_configuration`) are what a document edits by.
+    #[test]
+    fn configurations_added_at_runtime() {
+        forgo_lib_syntax_highlight_wasm::add_grammar(
+            r#"{ "scopeName": "source.conf-demo", "patterns": [] }"#,
+            vec!["conf-demo".into()],
+        )
+        .unwrap();
+        forgo_lib_syntax_highlight_wasm::add_configuration(
+            "conf-demo",
+            r##"{ "brackets": [["{", "}"]], "comments": { "lineComment": "#" } }"##,
+        )
+        .unwrap();
+        let mut doc = Document::new("x {", "conf-demo").unwrap();
+        let k = doc.enter([0, 3], [0, 3], "  ").unwrap();
+        assert_eq!(k.text, "\n  ");
+        let k = doc.toggle_line_comment([0, 0], [0, 0]).unwrap().unwrap();
+        assert_eq!(k.text, "# x {");
     }
 }

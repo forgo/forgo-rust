@@ -1,0 +1,34 @@
+[package]
+name = "forgo_lib_code_wasm"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "forgo_lib_code in the browser: the engine an editor in the page drives, with forgo_lib_syntax_highlight_wasm's highlighting in the same WebAssembly."
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["wasm", "fast-languages"]
+# The exports to JavaScript (wasm-bindgen), forgo_lib_syntax_highlight_wasm's
+# with them.
+wasm = ["dep:wasm-bindgen", "forgo_lib_syntax_highlight_wasm/wasm"]
+# The languages with fast lexers, compiled in (JSON, JSONC, JSON Lines and
+# Rust); others are added at runtime.
+fast-languages = ["forgo_lib_syntax_highlight_wasm/fast-languages", "forgo_lib_code/fast"]
+# Every built-in language compiled in (about 5 MB more).
+languages = ["forgo_lib_syntax_highlight_wasm/languages", "forgo_lib_code/languages"]
+
+[dependencies]
+forgo_lib_code = { path = "../forgo_lib_code", default-features = false }
+forgo_lib_syntax_highlight = { path = "../forgo_lib_syntax_highlight", default-features = false }
+forgo_lib_syntax_highlight_wasm = { path = "../forgo_lib_syntax_highlight_wasm", default-features = false }
+wasm-bindgen = { version = "0.2", optional = true }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

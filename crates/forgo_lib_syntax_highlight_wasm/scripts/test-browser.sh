@@ -1,7 +1,7 @@
 #!/bin/sh
-# Runs tests/browser/index.html, editor.html and the demo in a headless
-# Chrome (or Chromium) against the built package (scripts/build.sh), served
-# over HTTP, and checks the result each writes. Skipped without a browser, unless BROWSER_REQUIRED=1.
+# Runs tests/browser/index.html in a headless Chrome (or Chromium) against
+# the built package (scripts/build.sh), served over HTTP, and checks the
+# result it writes. Skipped without a browser, unless BROWSER_REQUIRED=1.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 chrome="${CHROME:-}"
@@ -20,7 +20,7 @@ server=$!
 trap 'kill $server' EXIT
 sleep 1
 failed=0
-for page in tests/browser/index.html tests/browser/editor.html 'demo/index.html?test'; do
+for page in tests/browser/index.html; do
     dom=$("$chrome" --headless=new --disable-gpu --no-sandbox --virtual-time-budget=10000 \
         --window-size=1000,800 --dump-dom "http://127.0.0.1:$port/$page" 2>/dev/null)
     result=$(printf '%s' "$dom" | sed -n 's/.*<pre id="result">\([^<]*\)<.*/\1/p')
