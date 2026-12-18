@@ -43,10 +43,8 @@ work is going. Each crate's README is its front door.
 | Tools | `forgo` | The CLI: `forgo highlight`, `forgo markdown render` |
 | | `forgo_dev` | `cargo x`: the workspace's own tool (new crates, versions, docs) |
 
-`forgo_lib_regex`, `forgo_lib_languages`, `forgo_lib_text` and
-`forgo_lib_code` are split out; the browser's engine still lives inside
-`forgo_lib_syntax_highlight_wasm` until [the roadmap](#roadmap) splits it
-out.
+Every crate here exists; the splits of [the roadmap](#roadmap)'s step 2
+are done.
 
 ```text
             forgo (CLI)        forgo-ui  <forgo-code-editor>, <forgo-code>
@@ -157,7 +155,8 @@ benchmarks prove it.
       edits.
    4. `forgo_lib_code` (done, #113): the document, editing rules,
       brackets, folding and outline.
-   5. `forgo_lib_code_wasm`, split from `forgo_lib_syntax_highlight_wasm`.
+   5. `forgo_lib_code_wasm` (done, #114), split from
+      `forgo_lib_syntax_highlight_wasm`, which is 148 KB smaller for it.
 3. **Many selections** in `forgo_lib_text` and `forgo_lib_code`, with VS
    Code's command set. VS Code's cursor and editing tests serve as
    conformance.

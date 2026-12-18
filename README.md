@@ -20,7 +20,8 @@ alternatives. [ARCHITECTURE.md](ARCHITECTURE.md) maps how they fit.
 | [forgo_lib_languages](crates/forgo_lib_languages) | VS Code's languages: 72 found by name, file or first line, their TextMate grammars and their editing rules, one feature each | the language VS Code colours each of its 109 colorize fixtures as | a first lookup in 7 µs |
 | [forgo_lib_syntax_highlight](crates/forgo_lib_syntax_highlight) | Code coloured exactly as VS Code colours it: 72 languages, HTML or ANSI, line by line | VS Code's colorize tests: every token and scope, and 196,910 colours | a first screen in 0.18–1.1 ms; tree-sitter takes 6–18 ms ([benchmarks](crates/forgo_lib_syntax_highlight_bench/RESULTS.md)) |
 | [forgo_lib_code](crates/forgo_lib_code) | A headless code editor core: a document kept highlighted as it's edited, editing as VS Code edits, brackets, folding, outlines | the highlighter's tests, through a document edited at random | a keystroke repainted in a median of 15–31 µs; tree-sitter takes 0.2–6.5 ms ([benchmarks](crates/forgo_lib_syntax_highlight_bench/RESULTS.md)) |
-| [forgo_lib_syntax_highlight_wasm](crates/forgo_lib_syntax_highlight_wasm) | The highlighter, and an editor, in the browser | the same, in headless Chrome | |
+| [forgo_lib_syntax_highlight_wasm](crates/forgo_lib_syntax_highlight_wasm) | The highlighter in the browser: HTML, or ranges for the CSS Custom Highlight API, grammars loaded on demand | the same, in headless Chrome | 1.27 MB, 388 KB gzipped |
+| [forgo_lib_code_wasm](crates/forgo_lib_code_wasm) | The editor's engine in the browser: a document kept highlighted as it's edited, VS Code's editing rules, and an editor surface | the same, in headless Chrome | |
 
 Each library has a README with examples that run as tests, a
 COMPLIANCE.md (what is checked, against what, and the results), and a
@@ -87,7 +88,8 @@ forgo-rust/
     ├── forgo_lib_languages/
     ├── forgo_lib_syntax_highlight/
     ├── forgo_lib_code/
-    ├── forgo_lib_syntax_highlight_wasm/    # and its JS, editor and demo
+    ├── forgo_lib_syntax_highlight_wasm/    # and its JS
+    ├── forgo_lib_code_wasm/                # and its JS, editor and demo
     ├── forgo_bench_harness/                # how the benchmark crates measure
     ├── forgo_dev/                          # cargo x
     ├── forgo_lib_cli/
