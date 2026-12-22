@@ -289,6 +289,42 @@ pub enum Command {
     /// Each cursor's lines on to the next indent stop
     /// (`editor.action.indentLines`).
     IndentLines,
+    /// Each cursor's lines copied above them, the cursor on the upper copy
+    /// (`editor.action.copyLinesUpAction`).
+    CopyLinesUp,
+    /// Each cursor's lines copied below them, the cursor on the lower copy
+    /// (`editor.action.copyLinesDownAction`).
+    CopyLinesDown,
+    /// Each selection copied after itself and selected, a caret's line
+    /// copied below it (`editor.action.duplicateSelection`).
+    DuplicateSelection,
+    /// Each cursor's lines moved up past the line above
+    /// (`editor.action.moveLinesUpAction`).
+    MoveLinesUp,
+    /// Each cursor's lines moved down past the line below
+    /// (`editor.action.moveLinesDownAction`).
+    MoveLinesDown,
+    /// Each cursor's lines deleted (`editor.action.deleteLines`).
+    DeleteLines,
+    /// A line inserted above each cursor's, the caret on it
+    /// (`editor.action.insertLineBefore`).
+    InsertLineBefore,
+    /// A line inserted below each cursor's, the caret on it
+    /// (`editor.action.insertLineAfter`).
+    InsertLineAfter,
+    /// Each caret's line up to the caret deleted, or the line break before
+    /// it at a line's start; each selection with the rest of its first
+    /// line (`deleteAllLeft`).
+    DeleteAllLeft,
+    /// Each caret's line after the caret deleted, or the line break at a
+    /// line's end; each selection (`deleteAllRight`).
+    DeleteAllRight,
+    /// Each caret's line joined with the next, each selection's lines
+    /// joined (`editor.action.joinLines`).
+    JoinLines,
+    /// The characters on each side of each caret swapped
+    /// (`editor.action.transpose`).
+    Transpose,
     /// Backspace (`deleteLeft`).
     DeleteLeft,
     /// Delete (`deleteRight`).
@@ -588,6 +624,18 @@ impl<'l> Editor<'l> {
             Tab => self.tab(),
             Outdent => self.shift_lines(true),
             IndentLines => self.shift_lines(false),
+            CopyLinesUp => self.copy_lines(false),
+            CopyLinesDown => self.copy_lines(true),
+            DuplicateSelection => self.duplicate_selection(),
+            MoveLinesUp => self.move_lines(false),
+            MoveLinesDown => self.move_lines(true),
+            DeleteLines => self.delete_lines(),
+            InsertLineBefore => self.insert_line(true),
+            InsertLineAfter => self.insert_line(false),
+            DeleteAllLeft => self.delete_all_left(),
+            DeleteAllRight => self.delete_all_right(),
+            JoinLines => self.join_lines(),
+            Transpose => self.transpose(),
             DeleteLeft => self.delete_left(),
             DeleteRight => self.delete_right(),
             Cut => self.cut(),

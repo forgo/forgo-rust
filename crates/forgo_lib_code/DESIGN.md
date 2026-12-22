@@ -63,8 +63,8 @@ and are ported case by case.
 ### Where we differ from VS Code
 
 Our principle is VS Code's behaviour, with its tests as the specification.
-Three of VS Code's behaviours are accidents that no test covers. We do
-what was evidently meant, and list each in `COMPLIANCE.md`:
+Some of VS Code's behaviours are accidents that no test covers. We do what
+was evidently meant, and list each in `COMPLIANCE.md`. The larger ones:
 
 - After a batch, a cursor whose own command made no edit keeps its old
   position in VS Code, even when other cursors' edits moved the text under
@@ -99,8 +99,12 @@ ported cases read as they do in VS Code.
 4. **Lines**:
    - Tab, Shift+Tab and indenting lines (done). Ported: VS Code's
      `ShiftCommand` tests and its Tab cases;
-   - move, copy, delete, insert, join, sort and the rest. Ported: VS
-     Code's line-operation tests.
+   - copy, duplicate, move, delete, insert and join lines, transpose,
+     and delete to a line's start or end (done). Ported: VS Code's
+     copy-lines and move-lines tests, and its line-operation tests for
+     these;
+   - sort, reverse, remove duplicates, trim trailing whitespace and change
+     case. Ported: the rest of the line-operation tests.
 5. **The language's rules at every cursor**: pairs, surrounding, Enter and
    comments, with VS Code's all-or-nothing rule across cursors. Ported:
    the tests that need a language configuration.

@@ -7,15 +7,15 @@
 //! VS Code's rules for plain text.
 
 use crate::editor::{Editor, Options};
-use crate::edits::{After, Kind, Plan, normalize_indentation, tracking};
+use crate::edits::{After, Kind, Plan, Track, normalize_indentation};
+use crate::moves::is_js_space;
 use forgo_lib_text::chars::{next_tab_stop, prev_tab_stop, visible_column};
 use forgo_lib_text::{Position, Selection, Text};
 use std::collections::BTreeSet;
 
 /// Whether `line` is all whitespace, as JavaScript's `/^\s*$/` reads it.
 fn blank(line: &str) -> bool {
-    line.chars()
-        .all(|c| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
+    line.chars().all(is_js_space)
 }
 
 /// The bytes of `line`'s indentation (its spaces and tabs).
@@ -106,10 +106,10 @@ fn shift(
     let after = if caret_to_end {
         After::End
     } else {
-        After::Tracked {
-            stickiness: tracking(text, s),
+        After::Tracked(Track {
             keep_start,
-        }
+            ..Track::of(text, s)
+        })
     };
     Plan {
         selection: s,

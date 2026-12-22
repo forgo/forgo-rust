@@ -169,3 +169,8 @@ pub(crate) fn is_blank(text: &Text, line: usize) -> bool {
 pub(crate) fn after_last_non_blank(text: &Text, line: usize) -> usize {
     text.line(line).trim_end_matches([' ', '\t']).len()
 }
+
+/// Whether `c` is whitespace as JavaScript's `\s` has it.
+pub(crate) fn is_js_space(c: char) -> bool {
+    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+}

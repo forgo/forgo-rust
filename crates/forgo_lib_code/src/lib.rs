@@ -55,6 +55,7 @@ mod editor;
 mod edits;
 mod find;
 mod indent;
+mod lines;
 mod moves;
 mod multicursor;
 mod outline;

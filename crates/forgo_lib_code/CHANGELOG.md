@@ -49,3 +49,9 @@ The first release (not yet published).
   moved as VS Code's tracked ranges move. VS Code's `ShiftCommand` tests
   (23 of 25), 12 of its Tab and Shift+Tab editing cases, and its
   line-operation cases for indenting are ported.
+- VS Code's line commands at every cursor: `CopyLinesUp`, `CopyLinesDown`,
+  `DuplicateSelection`, `MoveLinesUp`, `MoveLinesDown` (neighbouring
+  cursors' lines moving as one block), `DeleteLines`, `InsertLineBefore`,
+  `InsertLineAfter`, `DeleteAllLeft`, `DeleteAllRight`, `JoinLines` and
+  `Transpose`. VS Code's copy-lines tests, 11 of its 16 move-lines tests
+  and 29 more of its line-operation cases are ported.

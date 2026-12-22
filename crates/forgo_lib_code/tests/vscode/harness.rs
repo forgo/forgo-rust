@@ -195,3 +195,20 @@ impl Ed {
 pub fn len16(s: &str) -> usize {
     s.encode_utf16().count()
 }
+
+/// VS Code's `testCommand`: an editor of `lines` with `selection`,
+/// `command` run, giving `expected` and `after`.
+#[track_caller]
+pub fn check(
+    command: Command,
+    lines: &[&str],
+    selection: [usize; 4],
+    expected: &[&str],
+    after: [usize; 4],
+) {
+    let mut t = editor(&lines.join("\n"));
+    t.set_selections(&[selection]);
+    t.run(command);
+    assert_eq!(t.value(), expected.join("\n"));
+    t.assert_cursor(&[after]);
+}
