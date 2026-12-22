@@ -3,6 +3,9 @@
 //! Code's editing rules, brackets, folding and an outline, in UTF-16
 //! columns as JavaScript counts them.
 //!
+//! [`Engine`] is a whole editor's core: many cursors, undo, and VS Code's
+//! commands by their IDs.
+//!
 //! It is built on [forgo_lib_syntax_highlight_wasm], whose languages
 //! (built in, or added at runtime), themes and exports it shares: one
 //! WebAssembly module does both.
@@ -28,7 +31,10 @@
 pub struct ReadmeDoctests;
 
 mod document;
+mod engine;
 #[cfg(feature = "wasm")]
 mod js;
 
 pub use document::{Document, Keystroke};
+pub use engine::Engine;
+pub use forgo_lib_code::{Clipboard, Edited};

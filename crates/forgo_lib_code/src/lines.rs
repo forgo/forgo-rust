@@ -103,8 +103,7 @@ impl Editor<'_> {
     pub(crate) fn copy_lines(&mut self, down: bool) -> bool {
         let text = self.document.as_text();
         let all = self.cursors.selections();
-        let mut order: Vec<usize> = (0..all.len()).collect();
-        order.sort_by_key(|&i| (all[i].start(), all[i].end()));
+        let order = self.cursors.order();
         let mut noop = vec![false; all.len()];
         let mut prev = order[0];
         for &i in &order[1..] {
@@ -365,9 +364,7 @@ impl Editor<'_> {
     pub(crate) fn delete_all_left(&mut self) -> bool {
         let text = self.document.as_text();
         let primary = self.cursors.primary().selection;
-        let mut ranges: Vec<Selection> = self.cursors.selections();
-        ranges.sort_by_key(|s| (s.start(), s.end()));
-        let ranges = ranges.into_iter().map(|s| {
+        let ranges = self.cursors.in_order().into_iter().map(|s| {
             let (start, end) = (s.start(), s.end());
             if !s.is_empty() {
                 (Position::new(start.line, 0), end)
@@ -443,8 +440,7 @@ impl Editor<'_> {
         let text = self.document.as_text();
         let count = text.line_count();
         let mut primary = self.cursors.primary().selection;
-        let mut sorted = self.cursors.selections();
-        sorted.sort_by_key(|s| (s.start(), s.end()));
+        let sorted = self.cursors.in_order();
         // Carets on one line, or selections meeting, as one.
         let mut reduced = Vec::new();
         let mut prev = sorted[0];

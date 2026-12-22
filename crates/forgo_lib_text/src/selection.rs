@@ -136,6 +136,21 @@ impl Cursors {
         self.list.iter().map(|c| c.selection).collect()
     }
 
+    /// The indices of the cursors in the text's order, by where their
+    /// selections start, then end.
+    pub fn order(&self) -> Vec<usize> {
+        let place = |(i, c): (usize, &Cursor)| (c.selection.start(), c.selection.end(), i);
+        let mut order: Vec<_> = self.list.iter().enumerate().map(place).collect();
+        order.sort_unstable();
+        order.into_iter().map(|(_, _, i)| i).collect()
+    }
+
+    /// The selections in the text's order.
+    pub fn in_order(&self) -> Vec<Selection> {
+        let order = self.order().into_iter();
+        order.map(|i| self.list[i].selection).collect()
+    }
+
     /// How many there are (at least one).
     pub fn len(&self) -> usize {
         self.list.len()
@@ -205,13 +220,9 @@ impl Cursors {
             return;
         }
         // (index in `list`, selection), by start then end.
-        let mut sorted: Vec<(usize, Selection)> = self
-            .list
-            .iter()
-            .enumerate()
-            .map(|(i, c)| (i, c.selection))
-            .collect();
-        sorted.sort_by_key(|&(_, s)| (s.start(), s.end()));
+        let order = self.order().into_iter();
+        let mut sorted: Vec<(usize, Selection)> =
+            order.map(|i| (i, self.list[i].selection)).collect();
         let mut k = 0;
         while k + 1 < sorted.len() {
             let (current, next) = (sorted[k].1, sorted[k + 1].1);

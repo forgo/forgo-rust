@@ -16,3 +16,8 @@ The first release (not yet published).
 - Built with fat LTO and one codegen unit (the workspace's `wasm`
   profile): the WebAssembly is 10% smaller (1.28 MB, 417 KB gzipped), and
   opens a document 3–9% faster; keystrokes take the same time.
+- `Engine` (`engine.js`, `engine.d.ts`): forgo_lib_code's `Editor`, run by
+  VS Code's command IDs (`command(id, args)`), with its selections, VS
+  Code's settings by name (`setOptions`), `copy`, `replace`,
+  `setLanguage`, `takeEdits`, and all that `Document` shows. The
+  WebAssembly is 1.67 MB with it (550 KB gzipped).

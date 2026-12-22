@@ -720,8 +720,7 @@ impl<'l> Editor<'l> {
     /// whole lines; with both, the carets' lines and the selections' text.
     pub fn copy(&self) -> Clipboard {
         let text = self.document.as_text();
-        let mut ranges = self.cursors.selections();
-        ranges.sort_by_key(|s| (s.start(), s.end()));
+        let ranges = self.cursors.in_order();
         let any_selected = ranges.iter().any(|s| !s.is_empty());
         let any_empty = ranges.iter().any(|s| s.is_empty());
         if !any_selected {
@@ -768,8 +767,7 @@ impl<'l> Editor<'l> {
     /// whole line; the cursors after it in the text's order.
     pub(crate) fn cut(&mut self) -> bool {
         let text = self.document.as_text();
-        let mut sorted = self.cursors.selections();
-        sorted.sort_by_key(|s| s.start());
+        let sorted = self.cursors.in_order();
         let last_line = text.line_count() - 1;
         let mut last_cut: Option<(Position, Position)> = None;
         let plans = sorted
@@ -815,8 +813,7 @@ impl<'l> Editor<'l> {
     ) -> bool {
         let selections = self.cursors.selections();
         if let Some(pieces) = distribute(selections.len(), text, per_cursor, whole_lines) {
-            let mut sorted = selections;
-            sorted.sort_by_key(|s| (s.start(), s.end()));
+            let sorted = self.cursors.in_order();
             let plans = sorted
                 .into_iter()
                 .zip(pieces)

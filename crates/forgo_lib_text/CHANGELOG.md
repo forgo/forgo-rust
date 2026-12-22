@@ -14,7 +14,8 @@ The first release (not yet published).
   `from_utf16`, `Utf16Error`).
 - Many cursors, as VS Code's editor keeps them: `Selection`, `Cursor`
   (with the column it wants to come back to) and `Cursors` (in the order
-  they were added, merged as VS Code merges them).
+  they were added, merged as VS Code merges them; `order` and `in_order`
+  give the text's order).
 - `Batch`: edits from many cursors made at once, the later of two
   overlapping cursors dropped, each edit's new place told back (`Applied`,
   `Made`, `carry`, `inverse`). `Editable`, for anything that keeps a

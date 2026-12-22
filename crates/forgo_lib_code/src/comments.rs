@@ -182,8 +182,7 @@ impl Editor<'_> {
                 owners.entry(l).or_insert(i);
             }
         }
-        let mut order: Vec<usize> = (0..all.len()).collect();
-        order.sort_by_key(|&i| (all[i].start(), all[i].end()));
+        let order = self.cursors.order();
         let plans = order
             .into_iter()
             .map(|i| {

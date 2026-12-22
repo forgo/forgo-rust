@@ -3,8 +3,7 @@
 // Load the WebAssembly first (`load`, from index.js).
 
 import * as wasm from "./code.js";
-
-const DEFAULT_THEME = "github-dark-default";
+import { View } from "./view.js";
 
 /**
  * A text being edited, kept highlighted as it changes: for an editor in
@@ -15,95 +14,18 @@ const DEFAULT_THEME = "github-dark-default";
  * frames (`highlight`), and `changed()` says which to paint again. Call
  * `free()` when done with it.
  */
-export class Document {
+export class Document extends View {
   #doc;
 
   constructor(code, language) {
-    this.#doc = new wasm.Document(code, language);
-  }
-
-  /** How many lines it has (an empty text has one). */
-  get lineCount() {
-    return this.#doc.lineCount;
-  }
-
-  /** Line `i`, without its line break. */
-  line(i) {
-    return this.#doc.line(i);
-  }
-
-  /** The whole text. */
-  get text() {
-    return this.#doc.text();
+    const doc = new wasm.Document(code, language);
+    super(doc);
+    this.#doc = doc;
   }
 
   /** Replaces the text from `from` to `to` with `text`. */
   edit(from, to, text) {
     this.#doc.edit(from.line, from.column, to.line, to.column, text);
-  }
-
-  /** Highlights up to `lines` more lines (all by default): whether all are. */
-  highlight(lines = Infinity) {
-    return this.#doc.highlight(Math.min(lines, 0xffffffff));
-  }
-
-  /** The lines whose highlighting changed since last asked, `{ start, end }` (end not included), or null. */
-  changed() {
-    const r = this.#doc.takeChanged();
-    return r.length === 2 ? { start: r[0], end: r[1] } : null;
-  }
-
-  /**
-   * Line `i` as HTML, without its line break: scope classes by default (with
-   * `stylesheet`), or `format: "inline"` styles from `theme`, or "short".
-   */
-  lineHtml(i, { format = "classes", theme = DEFAULT_THEME, brackets = false } = {}) {
-    return brackets ? this.#doc.lineHtmlWith(i, format, theme, true) : this.#doc.lineHtml(i, format, theme);
-  }
-
-  /**
-   * The document's outline: each function, class, type and heading its
-   * grammar marks as defined, `{ name, kind, line, column, end, depth }`
-   * (`end` the last line it spans), in order.
-   */
-  symbols(tabSize = 4) {
-    const o = this.#doc.symbols(tabSize);
-    const { names, kinds, places } = o;
-    o.free();
-    return names.map((name, i) => ({
-      name,
-      kind: kinds[i],
-      line: places[4 * i],
-      column: places[4 * i + 1],
-      end: places[4 * i + 2],
-      depth: places[4 * i + 3],
-    }));
-  }
-
-  /** The ranges of lines that fold, as VS Code finds them: `[{ start, end }]` (the start line stays shown), outermost first. */
-  foldingRanges(tabSize = 4) {
-    const v = this.#doc.foldingRanges(tabSize);
-    const out = [];
-    for (let i = 0; i + 1 < v.length; i += 2) out.push({ start: v[i], end: v[i + 1] });
-    return out;
-  }
-
-  /** The bracket touching `place` and its pair: `[{ line, column, length }, …]`, or null. */
-  matchingBracket(place) {
-    const v = this.#doc.matchingBracket(place.line, place.column);
-    if (v.length !== 6) return null;
-    return [
-      { line: v[0], column: v[1], length: v[2] },
-      { line: v[3], column: v[4], length: v[5] },
-    ];
-  }
-
-  /** Line `i` as ranges for the CSS Custom Highlight API, from the line's start. */
-  lineRanges(i, theme = DEFAULT_THEME) {
-    const r = this.#doc.lineRanges(i, theme);
-    const out = { offsets: r.offsets, names: r.names, css: r.css };
-    r.free();
-    return out;
   }
 
   /**
@@ -133,11 +55,6 @@ export class Document {
   /** The selected lines commented, or uncommented (null if the language has no line comment). The edit is made. */
   toggleLineComment(anchor, head) {
     return keystroke(this.#doc.toggleLineComment(anchor.line, anchor.column, head.line, head.column));
-  }
-
-  /** Lets go of the document's memory in the WebAssembly. */
-  free() {
-    this.#doc.free();
   }
 }
 

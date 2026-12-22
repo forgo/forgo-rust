@@ -74,6 +74,20 @@ pub struct Document<'l> {
     named: Vec<Option<Named>>,
     /// A line's events as they're recorded.
     scratch: Vec<u32>,
+    /// The edits made since they were last taken, when they're kept.
+    edits: Option<Vec<Edited>>,
+}
+
+/// An edit made to a [`Document`], as editors in UTF-16 count: places as
+/// `(line, column)`, from 0, in the text as it was just before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edited {
+    /// Where it starts.
+    pub from: (usize, usize),
+    /// Where the text it replaced ended.
+    pub to: (usize, usize),
+    /// The text it put in.
+    pub text: String,
 }
 
 #[derive(Default)]
@@ -165,6 +179,7 @@ impl<'l> Document<'l> {
             next: None,
             scopes: Vec::new(),
             named: Vec::new(),
+            edits: None,
             scratch: Vec::new(),
         }
     }
@@ -196,6 +211,23 @@ impl<'l> Document<'l> {
         &self.text
     }
 
+    /// Keeps every edit from now on, for [`take_edits`](Self::take_edits):
+    /// for a view that moves what it shows as the text changes.
+    pub fn keep_edits(&mut self) {
+        self.edits.get_or_insert_default();
+    }
+
+    /// Whether edits are kept.
+    pub(crate) fn edits_kept(&self) -> bool {
+        self.edits.is_some()
+    }
+
+    /// The edits made since this was last asked, in the order they were
+    /// made, if they're [kept](Self::keep_edits).
+    pub fn take_edits(&mut self) -> Vec<Edited> {
+        self.edits.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
     /// Replaces the text from `from` to `to` (not after it) with `text`.
     /// The lines it touches are highlighted again when they're next asked
     /// for, and those after only as far as their highlighting changes.
@@ -206,6 +238,15 @@ impl<'l> Document<'l> {
     /// break not counted) or not at a character's start, or `to` is before
     /// `from`.
     pub fn edit(&mut self, from: Position, to: Position, text: &str) {
+        if self.edits.is_some() {
+            let place = |p: Position| (p.line, self.text.utf16_column(p));
+            let edited = Edited {
+                from: place(from),
+                to: place(to),
+                text: text.to_string(),
+            };
+            self.edits.get_or_insert_default().push(edited);
+        }
         let Change {
             start: a,
             removed,

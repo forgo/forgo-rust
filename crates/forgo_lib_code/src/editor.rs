@@ -561,6 +561,18 @@ impl<'l> Editor<'l> {
         &mut self.document
     }
 
+    /// Highlights and edits the text as `language`. The text, the cursors
+    /// and what can be undone stay.
+    pub fn set_language(&mut self, language: &'l Language) {
+        let kept = self.document.edits_kept();
+        self.document = Document::new(language, &self.document.text());
+        if kept {
+            self.document.keep_edits();
+        }
+        self.closed.clear();
+        self.history.stop();
+    }
+
     /// The text.
     pub fn text(&self) -> &Text {
         self.document.as_text()

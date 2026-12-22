@@ -117,8 +117,13 @@ ported cases read as they do in VS Code.
    - comments: toggling line and block comments (done).
 
    Ported: the tests that need a language configuration.
-6. **The protocol**: `command(name, args)` in `forgo_lib_code_wasm`. The
-   page's editor moves onto it, dropping its own undo and selection code.
+6. **The protocol**:
+   - `Engine` in `forgo_lib_code_wasm` (done): `command(id, args)` by VS
+     Code's IDs, with the arguments and the options as JSON under VS
+     Code's names. After a command the page asks for the edits made, the
+     lines to paint again and the selections;
+   - the page's editor moved onto it, with every cursor drawn, dropping its
+     own undo and selection code.
 
 ### The language's rules
 

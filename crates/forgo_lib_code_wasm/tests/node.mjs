@@ -72,6 +72,49 @@ await check("a document kept highlighted as it's edited", () => {
   doc.free();
 });
 
+await check("an engine run by VS Code's command IDs, at every cursor", async () => {
+  await hl.loadLanguage("javascript", { fetch: fetchFile });
+  const e = new hl.Engine("let é = 1;\nuse(é);", "javascript", { tabSize: 2, indentSize: 2 });
+  e.selections = [{ anchor: { line: 0, column: 4 }, head: { line: 0, column: 4 } }];
+  e.command("editor.action.addSelectionToNextFindMatch");
+  e.command("editor.action.addSelectionToNextFindMatch");
+  assert.equal(e.selections.length, 2);
+  assert.equal(e.command("type", { text: "😀" }), true);
+  assert.equal(e.text, "let 😀 = 1;\nuse(😀);");
+  assert.deepEqual(e.selections[1].head, { line: 1, column: 6 });
+  // The edits, for a view that moves what it shows.
+  let lines = ["let é = 1;", "use(é);"];
+  for (const { from, to, text } of e.takeEdits()) {
+    const put = lines[from.line].slice(0, from.column) + text + lines[to.line].slice(to.column);
+    lines.splice(from.line, to.line - from.line + 1, ...put.split("\n"));
+  }
+  assert.equal(lines.join("\n"), e.text);
+  assert.deepEqual(e.takeEdits(), []);
+  e.command("undo");
+  assert.equal(e.text, "let é = 1;\nuse(é);");
+  assert.equal(e.selections.length, 2);
+  // Copied, and pasted a piece at each cursor.
+  const copied = e.copy();
+  assert.deepEqual(copied, { text: "é\né", pasteOnNewLine: false, multicursorText: ["é", "é"] });
+  e.command("cursorRight");
+  e.command("paste", copied);
+  assert.equal(e.text, "let éé = 1;\nuse(éé);");
+  // Places past the end, and the language's own rules.
+  e.selections = [{ anchor: { line: 9, column: 0 }, head: { line: Infinity, column: Infinity } }];
+  e.command("type", { text: "{" });
+  e.command("type", { text: "\n" });
+  assert.equal(e.text, "let éé = 1;\nuse(éé);{\n  \n}");
+  e.highlight();
+  assert.ok(e.lineHtml(0).includes("hl-"));
+  assert.deepEqual(e.matchingBracket({ line: 3, column: 1 })[0], { line: 1, column: 8, length: 1 });
+  assert.throws(() => e.command("nope"), /no command "nope"/);
+  assert.throws(() => e.command("type"), /type: no text/);
+  assert.throws(() => e.setOptions({ tabSize: "wide" }), /tabSize/);
+  e.setLanguage("json");
+  assert.ok(e.lineHtml(0).includes(".json"), e.lineHtml(0));
+  e.free();
+});
+
 if (failures > 0) {
   console.log(`${failures} failed`);
   process.exit(1);

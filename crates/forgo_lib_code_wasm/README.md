@@ -6,14 +6,20 @@ highlights it, as it's edited, with VS Code's editing rules, brackets,
 folding and an outline. Columns are in UTF-16 code units, as JavaScript
 counts them. It also has
 [forgo_lib_syntax_highlight_wasm](../forgo_lib_syntax_highlight_wasm)'s
-highlighting, in the same WebAssembly module: 1.28 MB, 417 KB gzipped.
+highlighting, in the same WebAssembly module: 1.67 MB, 550 KB gzipped.
 
 - **A document a line at a time.** `Document` paints a line as HTML or as
   ranges for the CSS Custom Highlight API. An edit highlights its lines
   again, and those after only as far as their highlighting changes.
   `changed()` says which lines to paint again, and `highlight(n)` does the
   rest between frames.
-- **Editing as VS Code edits the language:** `typing` closes pairs and
+- **An editor's core, by VS Code's commands.** `Engine` has many cursors,
+  undo, and the language's editing rules. `command(id, args)` runs a
+  command by VS Code's ID, and `setOptions` takes VS Code's settings.
+  `takeEdits()` says what a command did to the text, for a view that moves
+  what it shows. It draws nothing and binds no keys: those are the
+  page's.
+- **Editing at one cursor, without an `Engine`:** `Document`'s `typing` closes pairs and
   wraps selections, `enter` indents, `backspace` deletes pairs, and
   `toggleLineComment` comments lines. Each returns its edit and the
   selection after it.
@@ -50,6 +56,19 @@ k.text;                                               // "()": the pair closed
 doc.free();
 ```
 
+Editing, with an engine:
+
+```js
+const engine = new code.Engine(text, "rust", { tabSize: 2, indentSize: 2 });
+engine.selections = [{ anchor: { line: 0, column: 4 }, head: { line: 0, column: 4 } }];
+engine.command("editor.action.addSelectionToNextFindMatch"); // Cmd+D
+engine.command("type", { text: "x" });
+engine.takeEdits();                                   // [{ from, to, text }], as they were made
+engine.selections;                                    // [{ anchor, head }], the primary first
+engine.command("undo");
+navigator.clipboard.writeText(engine.copy().text);    // copy() is also what `paste` takes
+```
+
 The editor, over a document. Its parent sets its size.
 
 ```js
@@ -61,7 +80,9 @@ editor.element.addEventListener("selectionchange", (e) => console.log(e.detail.h
 editor.element.addEventListener("change", () => save(editor.text));
 ```
 
-`index.d.ts`, `document.d.ts` and `editor.d.ts` have the types. Every
+`index.d.ts`, `engine.d.ts`, `document.d.ts` and `editor.d.ts` have the
+types: `CommandArguments` lists the commands that take arguments, and
+`forgo_lib_code`'s `Command::ids` the others. Every
 function of forgo_lib_syntax_highlight_wasm's wrapper (`highlight`,
 `stylesheet`, `loadLanguage`, …) is here too.
 
