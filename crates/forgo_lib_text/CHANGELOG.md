@@ -21,7 +21,8 @@ The first release (not yet published).
   `Text`. `Text::slice`.
 - `Applied::track` and `Stickiness`: a range carried through a batch as
   VS Code's tracked ranges are.
-- `History`: undo and redo in steps, putting the selections back.
+- `History`: undo and redo in steps, putting the selections back, and
+  giving the batches made (`undoing`, `redoing`).
 - `chars`: grapheme clusters by VS Code's table and rules, Backspace's
   code point or emoji, visible columns with tabs, full-width characters
   and emoji, and tab stops.

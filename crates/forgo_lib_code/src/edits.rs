@@ -36,7 +36,7 @@ impl Kind {
     }
 
     /// The kind of typing `ch` after `self` (VS Code's `getTypingOperation`).
-    fn typing(self, ch: &str) -> Kind {
+    pub(crate) fn typing(self, ch: &str) -> Kind {
         if ch == " " {
             if matches!(self, Kind::TypingFirstSpace | Kind::TypingConsecutiveSpace) {
                 Kind::TypingConsecutiveSpace
@@ -51,7 +51,7 @@ impl Kind {
     /// Whether typing of kind `next` after `self` starts a step (VS Code's
     /// `shouldPushStackElementBetween`): a space after a word does, and the
     /// word after it joins the space's step.
-    fn starts_step(self, next: Kind) -> bool {
+    pub(crate) fn starts_step(self, next: Kind) -> bool {
         if self.is_typing() && !next.is_typing() {
             return true;
         }
@@ -164,6 +164,9 @@ pub(crate) struct Plan {
     /// Its edits put in indentation that the next edit takes out again if
     /// it's all a line has (Enter; VS Code's `insertsAutoWhitespace`).
     pub auto_whitespace: bool,
+    /// Its text ends in a closing character the editor puts in: the
+    /// lengths of the opening typed and the closing.
+    pub closes: Option<(usize, usize)>,
 }
 
 impl Plan {
@@ -178,6 +181,7 @@ impl Plan {
             edits: vec![(from, to, text.into())],
             after: After::End,
             auto_whitespace: false,
+            closes: None,
         }
     }
 
@@ -188,6 +192,7 @@ impl Plan {
             edits: Vec::new(),
             after: After::End,
             auto_whitespace: false,
+            closes: None,
         }
     }
 }
@@ -366,6 +371,15 @@ impl<'l> Editor<'l> {
             return false;
         }
         self.auto_whitespace = self.auto_whitespace_lines(&plans, &made, &old);
+        self.carry_closed(&made);
+        let closed: Vec<crate::pairs::Closed> = plans
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                let end = made.edits_of(i).first()?.inserted_end;
+                Some(crate::pairs::Closed::ending(end, p.closes?))
+            })
+            .collect();
         let mut cursors = Vec::with_capacity(plans.len());
         for (i, p) in plans.iter().enumerate() {
             if made.dropped.contains(&i) {
@@ -418,6 +432,10 @@ impl<'l> Editor<'l> {
             cursors.push(Cursor::new(selection));
         }
         self.cursors.set(cursors);
+        if !closed.is_empty() {
+            self.closed.push(closed);
+        }
+        self.check_closed();
         self.history
             .record(made, &before, &self.cursors.selections());
         if stop_after {
@@ -542,9 +560,13 @@ impl<'l> Editor<'l> {
         changed
     }
 
-    /// One character at every cursor, each replacing its selection (VS
-    /// Code's `SimpleCharacterTypeOperation`).
+    /// One character at every cursor, by the first of the language's rules
+    /// that applies at all of them (VS Code's `typeWithInterceptors`), or
+    /// else in place of each selection (`SimpleCharacterTypeOperation`).
     fn type_char(&mut self, ch: &str) -> bool {
+        if let Some(changed) = self.type_by_rules(ch) {
+            return changed;
+        }
         let kind = self.last.typing(ch);
         let stop = self.last.starts_step(kind);
         let plans = self
@@ -556,9 +578,7 @@ impl<'l> Editor<'l> {
         self.execute(plans, kind, stop, false)
     }
 
-    /// Enter at every cursor, without a language's rules (VS Code's
-    /// `_enter`): a line break and the line's indentation before the caret,
-    /// in the editor's indent units.
+    /// Enter at every cursor (VS Code's `EnterOperation`).
     pub(crate) fn enter(&mut self) -> bool {
         let selections = self.cursors.selections();
         let (lines, c, o) = self.rules();
@@ -580,6 +600,9 @@ impl<'l> Editor<'l> {
     /// back to the last indent stop in the indentation, or a code point or
     /// emoji, or the line break before.
     pub(crate) fn delete_left(&mut self) -> bool {
+        if let Some(changed) = self.delete_pairs() {
+            return changed;
+        }
         let text = self.document.as_text();
         let mut stop = self.last != Kind::DeletingLeft;
         let plans: Vec<Plan> = self
@@ -641,7 +664,9 @@ impl<'l> Editor<'l> {
                 let range = if !s.is_empty() {
                     Some((s.start(), s.end()))
                 } else if left {
-                    crate::words::delete_left(text, s.head, stop, blanks, separators)
+                    self.pair_around(s.head).or_else(|| {
+                        crate::words::delete_left(text, s.head, stop, blanks, separators)
+                    })
                 } else {
                     crate::words::delete_right(text, s.head, stop, blanks, separators)
                 };
@@ -801,6 +826,7 @@ impl<'l> Editor<'l> {
                         edits: vec![(at, at, text.to_string())],
                         after: After::Keep,
                         auto_whitespace: false,
+                        closes: None,
                     }
                 } else {
                     Plan::new(s, s.start(), s.end(), text)

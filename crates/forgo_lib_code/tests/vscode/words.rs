@@ -1,10 +1,9 @@
-//! VS Code's `wordOperations.test.ts`, suite "WordOperations", ported (53 of
+//! VS Code's `wordOperations.test.ts`, suite "WordOperations", ported (54 of
 //! 56: the two that segment Japanese words need `Intl.Segmenter`'s locale
-//! data; #91855 needs a language's pairs and comes with them). The stops are
-//! written as VS Code writes them: `|` at each.
+//! data). The stops are written as VS Code writes them: `|` at each.
 
 use crate::harness::*;
-use forgo_lib_code::{Command, Position, Stop};
+use forgo_lib_code::{AutoClosed, Command, Options, Position, Stop};
 
 /// VS Code's `deserializePipePositions`: the text without its `|`s, and
 /// where they were (bytes).
@@ -668,4 +667,20 @@ fn delete_inside_word_only_word() {
     t.set_selections(&[pos(1, 7)]);
     delete_inside(&mut t, true);
     assert_eq!(t.raw(), "This  interesting");
+}
+
+#[test]
+fn delete_word_left_issue_91855_matching_doesnt_get_deleted_when_hitting_ctrl_backspace() {
+    let language = language(r#"{ "autoClosingPairs": [["\"", "\""]] }"#, "[]");
+    let options = Options {
+        auto_closing_delete: AutoClosed::Always,
+        ..Options::default()
+    };
+    let mut t = with_language(language, "a \"\"", options);
+    t.move_to(1, 4, false);
+    t.run(Command::DeleteWordLeft {
+        stop: Stop::Start,
+        blanks: true,
+    });
+    assert_eq!(t.line(1), "a ");
 }

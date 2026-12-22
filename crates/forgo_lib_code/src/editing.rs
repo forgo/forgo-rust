@@ -8,7 +8,7 @@
 //! and brackets, not yet the indentation rules ("full").
 
 use crate::document::{Document, TokenKind};
-use forgo_lib_languages::{AutoClosingPair, Configuration, Indent};
+use forgo_lib_languages::{AutoClosingPair, Configuration, Indent, Pattern};
 use forgo_lib_text::{Edit, Position};
 
 /// What a keystroke does: one edit, and the selection after it.
@@ -32,10 +32,10 @@ const SEPARATORS: &str = "`~!@#$%^&*()-=+[{]}\\|;:'\",.<>/?";
 
 /// The characters a pair is closed before, by default, for quotes and for
 /// brackets.
-const BEFORE_QUOTES: &str = ";:.,=}])> \n\t";
-const BEFORE_BRACKETS: &str = "'\"`;:.,=}])> \n\t";
+pub(crate) const BEFORE_QUOTES: &str = ";:.,=}])> \n\t";
+pub(crate) const BEFORE_BRACKETS: &str = "'\"`;:.,=}])> \n\t";
 
-fn is_quote(c: &str) -> bool {
+pub(crate) fn is_quote(c: &str) -> bool {
     matches!(c, "'" | "\"" | "`")
 }
 
@@ -52,14 +52,25 @@ fn ordered(a: Position, b: Position) -> (Position, Position) {
 }
 
 /// A pair's rule for closing, with the kinds of text it isn't closed in.
-struct Pair<'c> {
-    open: &'c str,
-    close: &'c str,
+pub(crate) struct Pair<'c> {
+    pub open: &'c str,
+    pub close: &'c str,
     not_in: &'c [String],
+    before_text: Option<&'c Pattern>,
 }
 
 impl Pair<'_> {
-    fn allows(&self, kind: TokenKind) -> bool {
+    /// Whether typing `ch` after `before` completes the opening, where the
+    /// pair is closed.
+    pub(crate) fn opened_by(&self, before: &str, ch: &str) -> bool {
+        let rest = self.open.strip_suffix(ch);
+        rest.is_some_and(|rest| before.ends_with(rest))
+            && self
+                .before_text
+                .is_none_or(|p| p.is_match(&format!("{before}{ch}")))
+    }
+
+    pub(crate) fn allows(&self, kind: TokenKind) -> bool {
         let name = match kind {
             TokenKind::Other => return true,
             TokenKind::Comment => "comment",
@@ -70,7 +81,7 @@ impl Pair<'_> {
     }
 
     /// A character in `0-9a-zA-Z` in neither the opening nor the closing.
-    fn neutral(&self) -> Option<char> {
+    pub(crate) fn neutral(&self) -> Option<char> {
         ('0'..='9')
             .chain('a'..='z')
             .chain('A'..='Z')
@@ -80,7 +91,7 @@ impl Pair<'_> {
 
 /// The pairs closed as they're typed: the configuration's, or its
 /// brackets.
-fn pairs(c: &Configuration) -> Vec<Pair<'_>> {
+pub(crate) fn pairs(c: &Configuration) -> Vec<Pair<'_>> {
     if c.auto_closing_pairs().is_empty() {
         c.brackets()
             .iter()
@@ -88,6 +99,7 @@ fn pairs(c: &Configuration) -> Vec<Pair<'_>> {
                 open,
                 close,
                 not_in: &[],
+                before_text: None,
             })
             .collect()
     } else {
@@ -97,6 +109,7 @@ fn pairs(c: &Configuration) -> Vec<Pair<'_>> {
                 open: p.open(),
                 close: p.close(),
                 not_in: p.not_in(),
+                before_text: p.before_text(),
             })
             .collect()
     }
@@ -230,9 +243,7 @@ impl Document<'_> {
         // The longest opening that typing `ch` completes.
         let pair = pairs
             .iter()
-            .filter(|p| {
-                p.open.ends_with(ch) && before.ends_with(&p.open[..p.open.len() - ch.len()])
-            })
+            .filter(|p| p.opened_by(before, ch))
             .max_by_key(|p| p.open.len())?;
         // A pair inside it ((, ) in (*, *)) whose closing is already there.
         let contained = (pair.open.len() > 1)

@@ -142,6 +142,7 @@ fn shift(
         edits,
         after,
         auto_whitespace: false,
+        closes: None,
     }
 }
 

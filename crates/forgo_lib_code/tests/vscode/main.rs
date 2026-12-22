@@ -14,6 +14,7 @@ mod indentation;
 mod lines;
 mod move_lines;
 mod multicursor;
+mod pairs;
 mod shift_command;
 mod sort_lines;
 mod trim_trailing_whitespace;

@@ -123,6 +123,21 @@ impl History {
         Some(after)
     }
 
+    /// The batches the last [`undo`](History::undo) made, in the order it
+    /// made them, for carrying other places through them.
+    pub fn undoing(&self) -> impl Iterator<Item = &Applied> {
+        self.undone
+            .last()
+            .into_iter()
+            .flat_map(|s| s.batches.iter().rev())
+    }
+
+    /// The batches the last [`redo`](History::redo) made, in the order it
+    /// made them.
+    pub fn redoing(&self) -> impl Iterator<Item = &Applied> {
+        self.done.last().into_iter().flat_map(|s| s.batches.iter())
+    }
+
     /// Forgets every step.
     pub fn clear(&mut self) {
         self.done.clear();

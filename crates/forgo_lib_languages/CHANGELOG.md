@@ -18,3 +18,7 @@ The first release (not yet published).
   `IndentationRules`, `OnEnterRule`, `Pattern`), read from a
   `language-configuration.json`. `Error` gives where its JSON went wrong.
 - `scripts/fetch-vscode.sh` and `scripts/grammars.py`, which make the data.
+- Plain text has a configuration, VS Code's own: brackets, surrounding
+  pairs, and folding by indentation off-side.
+- `AutoClosingPair::before_text`: what must come before an opening for it
+  to be closed.
