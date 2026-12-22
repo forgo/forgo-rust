@@ -75,14 +75,46 @@ pub(crate) enum After {
     /// at it (`ReplaceCommandThatPreservesSelection` with
     /// `forceMoveMarkers`).
     Keep,
-    /// Its selection tracked through the edits as VS Code tracks one
-    /// (`trackSelection`, [`tracking`]); with `keep_start`, its start
-    /// doesn't move right of its column (`ShiftCommand`'s
+    /// A selection tracked through the edits ([`Track`]).
+    Tracked(Track),
+    /// The text its first edit put in, selected
+    /// (`ReplaceCommandThatSelectsText`).
+    Select,
+    /// A caret where its first edit put text in, before it
+    /// (`ReplaceCommandWithoutChangingPosition`).
+    Start,
+    /// This selection, in the text after the edits, made valid (VS Code's
+    /// `executeEdits` with the cursors' end state).
+    At(Selection),
+}
+
+/// A selection tracked through a command's edits as VS Code tracks one
+/// (`trackSelection`), then adjusted as the command says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Track {
+    /// The selection tracked: the cursor's, or one the command makes.
+    pub selection: Selection,
+    pub stickiness: Stickiness,
+    /// The start doesn't move right of its column (`ShiftCommand`'s
     /// `_selectionStartColumnStaysPut`).
-    Tracked {
-        stickiness: Stickiness,
-        keep_start: bool,
-    },
+    pub keep_start: bool,
+    /// Lines the start and the end go on by, each to its line's start
+    /// (`CopyLinesCommand`'s deltas).
+    pub start_down: usize,
+    pub end_down: usize,
+}
+
+impl Track {
+    /// Selection `s` tracked as VS Code tracks it ([`tracking`]).
+    pub(crate) fn of(text: &Text, s: Selection) -> Track {
+        Track {
+            selection: s,
+            stickiness: tracking(text, s),
+            keep_start: false,
+            start_down: 0,
+            end_down: 0,
+        }
+    }
 }
 
 /// How VS Code tracks selection `s` through a command's edits
@@ -134,6 +166,27 @@ impl Plan {
             after: After::End,
             auto_whitespace: false,
         }
+    }
+}
+
+/// Enter in place of `from`..`to` for the cursor at `s`, in plain text: a
+/// line break and the indentation before `from` on its line, in the
+/// editor's units, to be taken out again if the line is left as only that
+/// (VS Code's `_enter`).
+pub(crate) fn enter_at(
+    text: &Text,
+    options: &Options,
+    s: Selection,
+    from: Position,
+    to: Position,
+) -> Plan {
+    let line = text.line(from.line);
+    let blank = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let indentation = &line[..blank.min(from.column)];
+    let inserted = format!("\n{}", normalize_indentation(indentation, options));
+    Plan {
+        auto_whitespace: true,
+        ..Plan::new(s, from, to, inserted)
     }
 }
 
@@ -246,16 +299,23 @@ impl Editor<'_> {
             let s = p.selection;
             let selection = match (mine.first(), p.after) {
                 (Some(e), After::End) => Selection::caret(e.inserted_end),
-                (
-                    _,
-                    After::Tracked {
-                        stickiness,
-                        keep_start,
-                    },
-                ) => {
-                    let (mut start, end) = made.track(s.start(), s.end(), stickiness);
-                    if keep_start && start.column > s.start().column {
+                (Some(e), After::Select) => Selection::new(e.inserted_start, e.inserted_end),
+                (Some(e), After::Start) => Selection::caret(e.inserted_start),
+                (_, After::At(at)) => {
+                    let text = self.document.as_text();
+                    Selection::new(moves::valid(text, at.anchor), moves::valid(text, at.head))
+                }
+                (_, After::Tracked(t)) => {
+                    let s = t.selection;
+                    let (mut start, mut end) = made.track(s.start(), s.end(), t.stickiness);
+                    if t.keep_start && start.column > s.start().column {
                         start.column = s.start().column;
+                    }
+                    if t.start_down > 0 {
+                        start = Position::new(start.line + t.start_down, 0);
+                    }
+                    if t.end_down > 0 {
+                        end = Position::new(end.line + t.end_down, 0);
                     }
                     Selection::spanning(start, end, s.is_reversed())
                 }
@@ -422,17 +482,7 @@ impl Editor<'_> {
             .cursors
             .selections()
             .into_iter()
-            .map(|s| {
-                let start = s.start();
-                let line = text.line(start.line);
-                let blank = line.len() - line.trim_start_matches([' ', '\t']).len();
-                let indentation = &line[..blank.min(start.column)];
-                let inserted = format!("\n{}", normalize_indentation(indentation, &self.options));
-                Plan {
-                    auto_whitespace: true,
-                    ..Plan::new(s, start, s.end(), inserted)
-                }
-            })
+            .map(|s| enter_at(text, &self.options, s, s.start(), s.end()))
             .collect();
         self.execute(plans, Kind::TypingOther, true, false)
     }

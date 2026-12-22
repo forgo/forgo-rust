@@ -20,7 +20,9 @@ rules behind the cursors, batches and undo are forgo_lib_text's (see
 | `cursor.test.ts`, "Undo stops" | 10 of 11: steps between typing and deleting either way, between deleting left and right, a space after a word starting one, consecutive spaces, many cursors undone together (#93585) | 1: it changes the text's line breaks |
 | `cursor.test.ts`, "Editor Controller", editing without a language | 42 cases: undo with empty selections (#46208), cutting carets' lines (#16740, #128602), Backspace over a selection (#1140), by code point (Thai, #84897, #122914), by emoji (#99629, two), to tab stops (and with them off), pasting whole lines (#10212, #74722, #85712, #40695), pasting one piece per cursor (#4996, #16155, #43722, #46440 twice, #256039), typing an emoji (#12950), outside edits and undo (#15761, #42783), Enter's indentation (insertSpaces, #148256 twice), the indentation Enter leaves taken out (off, on twice, with a paste: #15118, after Tab: "test 1"); Tab and Shift+Tab: to the next stop in spaces (13 columns) and over spaces (#3463, #4312), a blank line given its indent (#16657), a line selected whole (monaco-editor#443), outdenting to a stop (#16815, #18293, #95591), and undo after Tab and Enter (9121, #5423) | a language's rules (pairs, surrounding, indentation, on-enter, and Tab's indentation by them: #16543, #2938, #31015, #38261) with step 3e; #3071 types from inside a change listener; IME composition, word wrap, two views, read-only and change events need a view |
 | `shiftCommand.test.ts`, "Editor Commands - ShiftCommand" | 23 of 25: indenting and outdenting with tab stops and without, a caret, a selection within a line, across lines and at the text's end, empty lines left alone in a selection of many (#1120), the selection's start kept at the line's start, leading blanks out of line (#1620, four), and #16815's 50 indentations each outdented and indented, in spaces and in tabs | 2: #348 and #1609 need a language's Enter rules (step 3e) |
-| `linesOperations.test.ts`, "Editor Contrib - Line Operations" | 3 so far: indenting lines from a caret (18276, #80736) and on an empty line | the rest come with the line commands |
+| `copyLinesCommand.test.ts`, "Copy Lines Command" and "Duplicate Selection" | all 10: the first and last lines copied up and down (#1322), many lines, a selection ending at a line's start; carets' lines and selections duplicated at two cursors | |
+| `moveLinesCommand.test.ts`, "Move Lines Command" and its indentation suites | 11 of 16: the first line up and the last down doing nothing, lines moved up and down (#1322 three times), many lines, a selection ending at a line's start, and moving with no indentation rules | 5 re-indent the lines moved by a language's rules (step 3e) |
+| `linesOperations.test.ts`, "Editor Contrib - Line Operations" | 32 of 55: deleting to a line's start (5, #36234) and end (6), joining lines (4, #50471), transposing (#16633), inserting lines above and below, indenting lines (18276, #80736, an empty line), deleting lines (10, #62112) | 23: sorting, removing duplicates, reversing and changing case come next |
 
 ## The commands so far
 
@@ -36,6 +38,14 @@ rules behind the cursors, batches and undo are forgo_lib_text's (see
 | `Type` | `type` | A character (grapheme cluster) at a time, each at every cursor, replacing its selection. A line break is Enter: the line's indentation before the caret, in the editor's indent units. |
 | `Tab` | `tab` | At a caret, spaces to the next indent stop, or a tab. A caret on a blank line not starting with an indent gives it one, the indentation taken out again as Enter's is. A selection within a line is replaced the same way. A selection of whole lines, or of more than one line, indents them as `IndentLines`. |
 | `Outdent`, `IndentLines` | `outdent` (Shift+Tab) and `editor.action.outdentLines`, `editor.action.indentLines` | `ShiftCommand`: each line of each selection, but one ended at its start, to the indent stop before or after its text's start (or by one indent, `use_tab_stops` off). Empty lines are indented only by a one-line selection. A caret on a blank line goes to the end of its indentation. The selections move as VS Code's tracked ranges do, a start at or in the indentation staying put. |
+| `CopyLinesUp`, `CopyLinesDown` | `editor.action.copyLinesUpAction`, `…Down…` | `CopyLinesCommand`: each cursor's lines (but a later line a selection ends at the start of) copied above or below, the cursor on the upper copy or the lower. Of two cursors whose lines meet, the one added first copies. The cursors end up in the text's order. |
+| `DuplicateSelection` | `editor.action.duplicateSelection` | A selection copied after itself and the copy selected; a caret's line copied below. |
+| `MoveLinesUp`, `MoveLinesDown` | `editor.action.moveLinesUpAction`, `…Down…` | Each cursor's lines past the line above or below, the cursors moving with them; none past the text's ends. Cursors on touching or neighbouring lines move theirs as one block. |
+| `DeleteLines` | `editor.action.deleteLines` | Each cursor's lines; touching or neighbouring ones as one. A caret where each was, at the head's column of the first cursor there. |
+| `InsertLineBefore`, `InsertLineAfter` | `editor.action.insertLineBefore`, `…After` | Enter at the end of the line above the head's, or of the head's line, the caret on the new line; on the first line, a line break before it. |
+| `DeleteAllLeft`, `DeleteAllRight` | `deleteAllLeft`, `deleteAllRight` | A caret's line before or after it, or the line break at its start or end; a selection (left: with the rest of its first line). Ranges that meet as one, a caret at each, the primary's first. |
+| `JoinLines` | `editor.action.joinLines` | A caret's line and the next, or a selection's lines, the next line's indentation giving way to one space (none after blanks, or to an empty line). Carets on one line, and selections on lines next to each other, as one. |
+| `Transpose` | `editor.action.transpose` | The characters before and after a caret swapped, the caret after them; at a line's end, its last character and the line break. Selections are left alone. |
 | `DeleteLeft` | `deleteLeft` | A selection; else in the indentation, back to the last indent stop; else one code point, or an emoji with its modifiers; else the line break. |
 | `DeleteRight` | `deleteRight` | A selection, the next character (grapheme cluster), or the line break. |
 | `Cut` | `editor.action.clipboardCutAction` | Each selection, or a caret's whole line (the last line's with the break before it); the cursors after it in the text's order. `Editor::copy` gives the clipboard as VS Code's `getPlainTextToCopy` does: one piece per cursor, carets' whole lines. |
@@ -53,8 +63,8 @@ Every move ends the undo step being made, as VS Code's do. Typing joins
 the step being made, but a space after a word starts one (which the next
 word joins), and so does typing after deleting. Deleting joins the step
 of the same direction's deleting unless it takes a line break. Enter
-starts a step. Cut, paste, Tab, Shift+Tab and indenting lines are steps
-of their own.
+starts a step. Cut, paste, Tab, Shift+Tab and the line commands are
+steps of their own.
 
 Line breaks the commands put in are the text's own, its most common
 (`Editor::eol`), as VS Code's model makes every line break its one.
@@ -81,6 +91,18 @@ accidents (DESIGN.md):
   VS Code indents it twice; otherwise their edits overlap and VS Code
   drops the later cursor. Here the line is shifted once and both cursors
   stay.
+- Moving lines with cursors on neighbouring lines makes overlapping edits,
+  and VS Code drops all but one cursor. Here the lines move as one block
+  and every cursor stays.
+- Copying lines, VS Code checks each cursor against the first one, not the
+  one before it, so two cursors on a line both copy it when a cursor comes
+  before them. Here one copies.
+- Deleting to a line's start or end, VS Code places the carets by line
+  numbers from before the edit, which its clipping to the text often
+  happens to put right. Here each caret is carried through the deletions.
+- Transposing with a selection among the cursors, VS Code hands each
+  cursor from the selection on the next cursor's result. Here each caret
+  transposes its own place, and a selection stays.
 
 The language's part of Tab and indenting (the indentation a blank line
 should have, and lines its Enter rules leave out of line) comes with step

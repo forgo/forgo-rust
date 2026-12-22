@@ -6,10 +6,12 @@
 
 mod harness;
 
+mod copy_lines;
 mod cursor;
 mod cursor_move;
 mod editing;
 mod lines;
+mod move_lines;
 mod multicursor;
 mod shift_command;
 mod undo_stops;
