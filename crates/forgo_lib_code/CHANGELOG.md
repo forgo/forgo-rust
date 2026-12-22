@@ -78,3 +78,7 @@ The first release (not yet published).
   `{` indents there too.
 - What a line's text is (code, comment, string) is found about twelve
   times faster, and so are its brackets.
+- Comments at every cursor, as VS Code's: `ToggleLineComment`,
+  `AddLineComment`, `RemoveLineComment` and `ToggleBlockComment`, with
+  `Options::comment_space` and `comment_skips_blank_lines`. 48 of the 51
+  tests of VS Code's comment commands are ported.

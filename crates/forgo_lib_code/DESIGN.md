@@ -114,7 +114,7 @@ ported cases read as they do in VS Code.
    - pairs: closing, typing over, surrounding, deleting a pair, electric
      characters and indenting as one types, with VS Code's all-or-nothing
      rule across cursors (done);
-   - comments: toggling line and block comments.
+   - comments: toggling line and block comments (done).
 
    Ported: the tests that need a language configuration.
 6. **The protocol**: `command(name, args)` in `forgo_lib_code_wasm`. The

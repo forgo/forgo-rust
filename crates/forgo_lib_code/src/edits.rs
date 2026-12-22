@@ -91,6 +91,9 @@ pub(crate) enum After {
     /// A caret lines and columns from the end of the text its first edit
     /// put in (`ReplaceCommandWithOffsetCursorState`).
     Offset(isize, isize),
+    /// What's between its first edit's text and its last's, selected
+    /// (`BlockCommentCommand`).
+    Between,
 }
 
 /// A selection tracked through a command's edits as VS Code tracks one
@@ -107,6 +110,8 @@ pub(crate) struct Track {
     /// (`CopyLinesCommand`'s deltas).
     pub start_down: usize,
     pub end_down: usize,
+    /// Columns a caret goes on by (`LineCommentCommand`'s `_deltaColumn`).
+    pub caret_on: usize,
 }
 
 impl Track {
@@ -118,6 +123,7 @@ impl Track {
             keep_start: false,
             start_down: 0,
             end_down: 0,
+            caret_on: 0,
         }
     }
 
@@ -136,6 +142,7 @@ impl Track {
             keep_start: false,
             start_down: 0,
             end_down: 0,
+            caret_on: 0,
         }
     }
 }
@@ -398,6 +405,10 @@ impl<'l> Editor<'l> {
                     let text = self.document.as_text();
                     Selection::caret(moves::valid(text, Position::new(line, column)))
                 }
+                (Some(e), After::Between) => {
+                    let last = mine.last().unwrap_or(e);
+                    Selection::new(e.inserted_end, last.inserted_start)
+                }
                 (_, After::At(at)) => {
                     let text = self.document.as_text();
                     Selection::new(moves::valid(text, at.anchor), moves::valid(text, at.head))
@@ -413,6 +424,10 @@ impl<'l> Editor<'l> {
                     }
                     if t.end_down > 0 {
                         end = Position::new(end.line + t.end_down, 0);
+                    }
+                    if s.is_empty() {
+                        start.column += t.caret_on;
+                        end = start;
                     }
                     Selection::spanning(start, end, s.is_reversed())
                 }

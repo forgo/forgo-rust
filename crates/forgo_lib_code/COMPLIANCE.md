@@ -26,6 +26,8 @@ rules behind the cursors, batches and undo are forgo_lib_text's (see
 | `moveLinesCommand.test.ts`, "Move Lines Command" and its indentation suites | all 16: the first line up and the last down doing nothing, lines moved up and down (#1322 three times), many lines, a selection ending at a line's start, moving with no indentation rules, and lines re-indented by indentation rules and on-enter rules, the selections kept (#117255, #28552 twice, #54829) | |
 | `linesOperations.test.ts`, "Editor Contrib - Line Operations" | all 55: sorting up and down (6) and the whole text from a one-line selection, removing duplicates (4), reversing (12), deleting to a line's start (5, #36234) and end (6), joining lines (4, #50471), transposing (#16633), changing case (upper, lower, title, snake, camel, Pascal and kebab, 71 changes), inserting lines above and below, indenting lines (18276, #80736, an empty line), deleting lines (10, #62112) | |
 | `sortLinesCommand.test.ts`, "Editor Contrib - Sort Lines Command" | 6 of 7: two lines and more, up and down, the whole text, a selection ending at a line's start | 1 runs VS Code's command on one line, which the action makes the whole text (covered by the action's own case) |
+| `lineCommentCommand.test.ts` | 36 of 39: lines commented at their least indentation, uncommented when all are, the token's case aside; blank lines (left alone, or not), a comment kept in the first column, with a space or without (#2837, #5964, #35673, #47004); block comments where there's no line comment (#993, 9513, 9691) | 2 comment a language embedded in another (#24047, #36173); `_analyzeLines` tests a step ours doesn't have |
+| `blockCommentCommand.test.ts` | all 12: at a caret, on a line, over lines, taken out from in and around the comment, next to other comments (#30358, #34618), with a space or without | |
 | `trimTrailingWhitespaceCommand.test.ts` | 1 of 2: tabs and spaces at lines' ends, blank lines, and the blanks before cursors kept (VS Code's auto-save) | 1 keeps the blanks in strings and regexes by a language's tokens (step 3e) |
 
 ## The commands so far
@@ -55,6 +57,8 @@ rules behind the cursors, batches and undo are forgo_lib_text's (see
 | `ReverseLines` | `editor.action.reverseLines` | Each selection's lines, or the whole text's but an empty last line, in reverse order; the cursors with their lines. |
 | `TrimTrailingWhitespace` | `editor.action.trimTrailingWhitespace` | Spaces and tabs at every line's end; with `keep_at_cursors` (auto-save), not before the last cursor on a line. |
 | `TransformCase` | `editor.action.transformToUppercase`, `…Lowercase`, `…Titlecase`, `…Snakecase`, `…Camelcase`, `…Pascalcase`, `…Kebabcase` | Each selection, or the word at each caret, by VS Code's patterns: letters and numbers by Unicode's categories, JavaScript's `replace` and `split`, full case mappings. The cursors carried as VS Code's markers carry them. |
+| `ToggleLineComment`, `AddLineComment`, `RemoveLineComment` | `editor.action.commentLine` (Cmd+/), `…addCommentLine`, `…removeCommentLine` | `LineCommentCommand`: each cursor's lines (but a later line it ends at the start of), the comments lined up at the least indentation, back to an indent stop. A language with no line comment has the lines put in a block comment. `comment_space` and `comment_skips_blank_lines` are VS Code's `editor.comments`. The cursors end up in the text's order. |
+| `ToggleBlockComment` | `editor.action.blockComment` (Shift+Alt+A) | `BlockCommentCommand`: each selection put in a comment, what's inside selected; taken out of one that starts before it and ends after. |
 | `DeleteLeft` | `deleteLeft` | At carets all between pairs the editor closed, both sides. A selection; else in the indentation, back to the last indent stop; else one code point, or an emoji with its modifiers; else the line break. |
 | `DeleteRight` | `deleteRight` | A selection, the next character (grapheme cluster), or the line break. |
 | `Cut` | `editor.action.clipboardCutAction` | Each selection, or a caret's whole line (the last line's with the break before it); the cursors after it in the text's order. `Editor::copy` gives the clipboard as VS Code's `getPlainTextToCopy` does: one piece per cursor, carets' whole lines. |
@@ -112,6 +116,13 @@ accidents (DESIGN.md):
 - Transposing with a selection among the cursors, VS Code hands each
   cursor from the selection on the next cursor's result. Here each caret
   transposes its own place, and a selection stays.
+- Commenting lines, when two selections share one, VS Code has one of them
+  skip its first line, even when it's the last that's shared. Here the
+  shared line is the first added cursor's, and no other is skipped.
+- A caret at its line's end goes after a comment put in there. For a
+  selection, VS Code moves both ends so. Here they stay with their text.
+- Taking out a comment of only a space (`/* */`), VS Code reads the space
+  as part of both ends, and its edits cross. Here the comment goes.
 
 Sorting follows `Intl.Collator` (ICU's root collation) exactly for ASCII:
 whitespace, punctuation and symbols in its order, digits, then letters,
