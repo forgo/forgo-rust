@@ -2,7 +2,8 @@
 
 A headless code editor core. A `Document` keeps an edited text
 highlighted, exactly as VS Code highlights it, with what an editor draws
-over it and VS Code's editing rules for its language. It has no UI, so a
+over it. An `Editor` edits it at many cursors, with VS Code's commands,
+its editing rules for the language, and undo. It has no UI, so a
 browser, a terminal or a native app can draw it. Safe Rust, no
 dependencies outside this repository.
 
@@ -16,7 +17,10 @@ dependencies outside this repository.
   - selections wrap in pairs;
   - Enter indents, with on-enter rules;
   - Backspace deletes a pair;
-  - line comments toggle.
+  - line and block comments toggle.
+- **VS Code's commands, at every cursor.** Cmd+D, column selection, moving
+  and sorting lines, word moves, changing case, and the rest, by VS Code's
+  own tests: 391 of them ported ([COMPLIANCE.md](COMPLIANCE.md)).
 - **Brackets, folding, outline.** Brackets are coloured and matched as
   VS Code does it. Folding goes by indentation and markers. The outline
   comes from the names the grammar marks as defined.
@@ -24,7 +28,7 @@ dependencies outside this repository.
 ## Use
 
 ```rust
-use forgo_lib_code::{Document, Language, Position};
+use forgo_lib_code::{Command, Document, Editor, Language, Position, Selection};
 use forgo_lib_syntax_highlight::html;
 
 let mut doc = Document::new(Language::find("c").unwrap(), "/* a */\nint x;\n");
@@ -38,10 +42,10 @@ doc.render_line(1, &mut w);
 assert!(w.finish().contains("hl-comment.block.c"));
 
 // Enter inside braces, as VS Code does in C.
-let mut doc = Document::new(Language::find("c").unwrap(), "int f() {}");
-let at = Position::new(0, 9);
-let entered = doc.enter(at, at, "    ");
-assert_eq!(entered.edit.text, "\n    \n");
+let mut editor = Editor::new(Language::find("c").unwrap(), "int f() {}");
+editor.set_selections(&[Selection::caret(Position::new(0, 9))]);
+editor.run(Command::Type("\n".into()));
+assert_eq!(editor.text().to_string(), "int f() {\n    \n}");
 ```
 
 It's built on [forgo_lib_text](../forgo_lib_text) (the text and its
@@ -49,11 +53,9 @@ edits), [forgo_lib_syntax_highlight](../forgo_lib_syntax_highlight) (the
 highlighting), [forgo_lib_languages](../forgo_lib_languages) (the editing
 rules) and [forgo_lib_regex](../forgo_lib_regex) (the case commands'
 patterns). In the browser it runs as
-[forgo_lib_syntax_highlight_wasm](../forgo_lib_syntax_highlight_wasm)'s
-`Document`.
+[forgo_lib_code_wasm](../forgo_lib_code_wasm)'s `Engine`.
 
-How it works, and where it's going (many cursors and VS Code's command
-set): [DESIGN.md](DESIGN.md).
+How it works: [DESIGN.md](DESIGN.md).
 
 ## Install
 

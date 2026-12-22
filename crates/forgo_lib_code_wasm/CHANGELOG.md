@@ -8,7 +8,7 @@ Versioning](https://semver.org).
 The first release (not yet published).
 
 - The editor's half of forgo_lib_syntax_highlight_wasm, as a package of
-  its own: `Document` (forgo_lib_code's, in UTF-16 columns), `Keystroke`
+  its own: `Document` (forgo_lib_code's, in UTF-16 columns)
   and the outline, for JavaScript (`document.js`, `document.d.ts`), the
   editor surface (`editor.js`) and the demo. It's built on
   forgo_lib_syntax_highlight_wasm: one WebAssembly module with both
@@ -20,7 +20,7 @@ The first release (not yet published).
   VS Code's command IDs (`command(id, args)`), with its selections, VS
   Code's settings by name (`setOptions`), `copy`, `replace`,
   `setLanguage`, `setHiddenLines`, `takeEdits`, and all that `Document` shows. The
-  WebAssembly is 1.69 MB with it (556 KB gzipped).
+  WebAssembly is 1.66 MB with it (544 KB gzipped).
 - The editor surface (`editor.js`) over `Engine`: many cursors, VS Code's
   keys (`keys.js`: `keymap`, for macOS, Windows and Linux) and mouse, a
   clipboard piece for each cursor, `command`, `selections` and

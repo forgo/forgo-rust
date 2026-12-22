@@ -66,78 +66,6 @@ impl Document {
         js(self.0.line_html(i, format, theme))
     }
 
-    /// Typing `text`: see [`crate::Document::typing`]. `closed` holds
-    /// `[line, column, …]`.
-    pub fn typing(
-        &mut self,
-        anchor_line: usize,
-        anchor_column: usize,
-        head_line: usize,
-        head_column: usize,
-        text: &str,
-        closed: Vec<usize>,
-    ) -> Result<Keystroke, JsError> {
-        js(self.0.typing(
-            [anchor_line, anchor_column],
-            [head_line, head_column],
-            text,
-            &closed,
-        ))
-        .map(Keystroke)
-    }
-
-    /// Enter: see [`crate::Document::enter`].
-    pub fn enter(
-        &mut self,
-        anchor_line: usize,
-        anchor_column: usize,
-        head_line: usize,
-        head_column: usize,
-        indent: &str,
-    ) -> Result<Keystroke, JsError> {
-        js(self.0.enter(
-            [anchor_line, anchor_column],
-            [head_line, head_column],
-            indent,
-        ))
-        .map(Keystroke)
-    }
-
-    /// Backspace: see [`crate::Document::backspace`].
-    pub fn backspace(
-        &mut self,
-        anchor_line: usize,
-        anchor_column: usize,
-        head_line: usize,
-        head_column: usize,
-        closed: Vec<usize>,
-        indent: usize,
-    ) -> Result<Keystroke, JsError> {
-        js(self.0.backspace(
-            [anchor_line, anchor_column],
-            [head_line, head_column],
-            &closed,
-            indent,
-        ))
-        .map(Keystroke)
-    }
-
-    /// Lines commented or uncommented: see
-    /// [`crate::Document::toggle_line_comment`].
-    #[wasm_bindgen(js_name = toggleLineComment)]
-    pub fn toggle_line_comment(
-        &mut self,
-        anchor_line: usize,
-        anchor_column: usize,
-        head_line: usize,
-        head_column: usize,
-    ) -> Result<Option<Keystroke>, JsError> {
-        js(self
-            .0
-            .toggle_line_comment([anchor_line, anchor_column], [head_line, head_column]))
-        .map(|k| k.map(Keystroke))
-    }
-
     /// Line `i` as HTML with its brackets marked: see
     /// [`crate::Document::line_html_with`].
     #[wasm_bindgen(js_name = lineHtmlWith)]
@@ -351,46 +279,6 @@ impl Edits {
     #[wasm_bindgen(getter)]
     pub fn texts(&self) -> Vec<String> {
         self.texts.clone()
-    }
-}
-
-/// What a keystroke did: see [`crate::Keystroke`].
-#[wasm_bindgen]
-pub struct Keystroke(crate::Keystroke);
-
-#[wasm_bindgen]
-impl Keystroke {
-    /// `[fromLine, fromColumn, toLine, toColumn, anchorLine, anchorColumn,
-    /// headLine, headColumn, closedLine, closedColumn]` (closed: -1 if
-    /// none), columns in UTF-16.
-    pub fn places(&self) -> Vec<i32> {
-        let k = &self.0;
-        let n = |x: usize| x as i32;
-        let (cl, cc) = k.closed.map_or((-1, -1), |[l, c]| (n(l), n(c)));
-        vec![
-            n(k.from[0]),
-            n(k.from[1]),
-            n(k.to[0]),
-            n(k.to[1]),
-            n(k.anchor[0]),
-            n(k.anchor[1]),
-            n(k.head[0]),
-            n(k.head[1]),
-            cl,
-            cc,
-        ]
-    }
-
-    /// The text put in.
-    #[wasm_bindgen(getter)]
-    pub fn text(&self) -> String {
-        self.0.text.clone()
-    }
-
-    /// The text taken out.
-    #[wasm_bindgen(getter)]
-    pub fn removed(&self) -> String {
-        self.0.removed.clone()
     }
 }
 

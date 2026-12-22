@@ -542,4 +542,27 @@ mod tests {
         assert_eq!(e.text(), "a");
         assert_eq!(e.take_edits().len(), 2);
     }
+
+    /// Configurations added at runtime (forgo_lib_syntax_highlight_wasm's
+    /// `add_configuration`) are what an engine edits by.
+    #[test]
+    fn configurations_added_at_runtime() {
+        forgo_lib_syntax_highlight_wasm::add_grammar(
+            r#"{ "scopeName": "source.conf-demo", "patterns": [] }"#,
+            vec!["conf-demo".into()],
+        )
+        .unwrap();
+        forgo_lib_syntax_highlight_wasm::add_configuration(
+            "conf-demo",
+            r##"{ "brackets": [["{", "}"]], "comments": { "lineComment": "#" } }"##,
+        )
+        .unwrap();
+        let mut e = Engine::new("x {", "conf-demo").unwrap();
+        e.set_selections(&[0, 3, 0, 3]);
+        e.command("type", r#"{ "text": "\n" }"#).unwrap();
+        assert_eq!(e.text(), "x {\n    ");
+        e.set_selections(&[0, 0, 0, 0]);
+        e.command("editor.action.commentLine", "").unwrap();
+        assert_eq!(e.line(0).unwrap(), "# x {");
+    }
 }

@@ -2,7 +2,7 @@
 //! to date line by line, with positions as JavaScript counts them (UTF-16
 //! code units).
 
-use forgo_lib_code::{Position, Typing};
+use forgo_lib_code::Position;
 use forgo_lib_syntax_highlight::{Render, Scope, html};
 use forgo_lib_syntax_highlight_wasm::{RangeRender, Ranges, theme};
 
@@ -145,105 +145,6 @@ impl Document {
         View(&mut self.doc).line_ranges(i, theme_name)
     }
 
-    /// Typing `text` with the selection from `anchor` to `head` (each
-    /// `[line, column]`), as VS Code types in the language: pairs closed,
-    /// closings typed over (those at `closed`, flat `[line, column, …]`,
-    /// put in by the editor), selections wrapped. The edit is made.
-    pub fn typing(
-        &mut self,
-        anchor: [usize; 2],
-        head: [usize; 2],
-        text: &str,
-        closed: &[usize],
-    ) -> Result<Keystroke, String> {
-        let (a, h) = (
-            self.position(anchor[0], anchor[1])?,
-            self.position(head[0], head[1])?,
-        );
-        let closed = self.positions(closed)?;
-        let t = self.doc.typing(a, h, text, &closed);
-        Ok(self.make(t))
-    }
-
-    /// Enter with the selection from `anchor` to `head`, by the language's
-    /// on-enter rules and brackets (`indent`: one level). The edit is made.
-    pub fn enter(
-        &mut self,
-        anchor: [usize; 2],
-        head: [usize; 2],
-        indent: &str,
-    ) -> Result<Keystroke, String> {
-        let (a, h) = (
-            self.position(anchor[0], anchor[1])?,
-            self.position(head[0], head[1])?,
-        );
-        let t = self.doc.enter(a, h, indent);
-        Ok(self.make(t))
-    }
-
-    /// Backspace with the selection from `anchor` to `head`: a pair the
-    /// editor closed (at `closed`) deleted whole; in indentation of spaces,
-    /// back to the last stop (`indent` columns apart). The edit is made.
-    pub fn backspace(
-        &mut self,
-        anchor: [usize; 2],
-        head: [usize; 2],
-        closed: &[usize],
-        indent: usize,
-    ) -> Result<Keystroke, String> {
-        let (a, h) = (
-            self.position(anchor[0], anchor[1])?,
-            self.position(head[0], head[1])?,
-        );
-        let closed = self.positions(closed)?;
-        let t = self.doc.backspace(a, h, &closed, indent);
-        Ok(self.make(t))
-    }
-
-    /// The lines from `anchor` to `head` commented, or uncommented, with
-    /// the language's line comment; `None` if it has none. The edit is
-    /// made.
-    pub fn toggle_line_comment(
-        &mut self,
-        anchor: [usize; 2],
-        head: [usize; 2],
-    ) -> Result<Option<Keystroke>, String> {
-        let (a, h) = (
-            self.position(anchor[0], anchor[1])?,
-            self.position(head[0], head[1])?,
-        );
-        Ok(self.doc.toggle_line_comment(a, h).map(|t| self.make(t)))
-    }
-
-    /// Places as `[line, column, …]` in UTF-16, as byte positions.
-    fn positions(&self, flat: &[usize]) -> Result<Vec<Position>, String> {
-        flat.chunks(2)
-            .filter(|c| c.len() == 2)
-            .map(|c| self.position(c[0], c[1]))
-            .collect()
-    }
-
-    fn utf16(&self, p: Position) -> [usize; 2] {
-        utf16(&self.doc, p)
-    }
-
-    /// The keystroke's edit made, and told in UTF-16.
-    fn make(&mut self, t: Typing) -> Keystroke {
-        let from = self.utf16(t.edit.from);
-        let to = self.utf16(t.edit.to);
-        let removed = between(&self.doc, t.edit.from, t.edit.to);
-        self.doc.edit(t.edit.from, t.edit.to, &t.edit.text);
-        Keystroke {
-            from,
-            to,
-            text: t.edit.text,
-            removed,
-            anchor: self.utf16(t.anchor),
-            head: self.utf16(t.head),
-            closed: t.closed.map(|p| self.utf16(p)),
-        }
-    }
-
     fn check(&self, i: usize) -> Result<(), String> {
         check(&self.doc, i)
     }
@@ -368,41 +269,6 @@ impl View<'_> {
         self.0.render_line(i, &mut NoBreak(&mut r));
         Ok(r.finish())
     }
-}
-
-/// What a keystroke did: its edit (`[line, column]`s in UTF-16, as the text
-/// was), the text it removed, and the selection after it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Keystroke {
-    /// Where the edit starts.
-    pub from: [usize; 2],
-    /// Where the text it replaced ended.
-    pub to: [usize; 2],
-    /// What it put in.
-    pub text: String,
-    /// What it took out.
-    pub removed: String,
-    /// The selection's start after it.
-    pub anchor: [usize; 2],
-    /// The caret after it.
-    pub head: [usize; 2],
-    /// Where a closing character the edit put in by itself is.
-    pub closed: Option<[usize; 2]>,
-}
-
-/// The text of `doc` from `from` to `to`.
-fn between(doc: &forgo_lib_code::Document<'_>, from: Position, to: Position) -> String {
-    if from.line == to.line {
-        return doc.line(from.line)[from.column..to.column].to_string();
-    }
-    let mut out = doc.line(from.line)[from.column..].to_string();
-    for i in from.line + 1..to.line {
-        out.push('\n');
-        out.push_str(doc.line(i));
-    }
-    out.push('\n');
-    out.push_str(&doc.line(to.line)[..to.column]);
-    out
 }
 
 /// A line's scopes and text, with byte ranges of it (`marks`) in scopes of
@@ -551,26 +417,6 @@ mod tests {
     }
 
     #[test]
-    fn keystrokes() {
-        let mut doc = Document::new("é", "json").unwrap();
-        // `[` after é (one UTF-16 unit, two bytes): closed.
-        let k = doc.typing([0, 1], [0, 1], "[", &[]).unwrap();
-        assert_eq!(
-            (k.from, k.text.as_str(), k.head, k.closed),
-            ([0, 1], "[]", [0, 2], Some([0, 2]))
-        );
-        assert_eq!(doc.text(), "é[]");
-        // Enter between them: the caret indented on its own line.
-        let k = doc.enter([0, 2], [0, 2], "  ").unwrap();
-        assert_eq!((k.text.as_str(), k.head), ("\n  \n", [1, 2]));
-        assert_eq!(doc.text(), "é[\n  \n]");
-        // Backspace in the indentation: to the last stop.
-        let k = doc.backspace([1, 2], [1, 2], &[], 2).unwrap();
-        assert_eq!((k.from, k.to, k.removed.as_str()), ([1, 0], [1, 2], "  "));
-        assert!(doc.typing([9, 0], [9, 0], "x", &[]).is_err());
-    }
-
-    #[test]
     fn added_grammars() {
         forgo_lib_syntax_highlight_wasm::add_grammar(
             r#"{ "scopeName": "source.doc-demo", "patterns": [{ "match": "\\d+", "name": "constant.numeric.demo" }] }"#,
@@ -583,26 +429,5 @@ mod tests {
             html.contains("<span class=\"hl-constant.numeric.demo\">12</span>"),
             "{html}"
         );
-    }
-
-    /// Configurations added at runtime (forgo_lib_syntax_highlight_wasm's
-    /// `add_configuration`) are what a document edits by.
-    #[test]
-    fn configurations_added_at_runtime() {
-        forgo_lib_syntax_highlight_wasm::add_grammar(
-            r#"{ "scopeName": "source.conf-demo", "patterns": [] }"#,
-            vec!["conf-demo".into()],
-        )
-        .unwrap();
-        forgo_lib_syntax_highlight_wasm::add_configuration(
-            "conf-demo",
-            r##"{ "brackets": [["{", "}"]], "comments": { "lineComment": "#" } }"##,
-        )
-        .unwrap();
-        let mut doc = Document::new("x {", "conf-demo").unwrap();
-        let k = doc.enter([0, 3], [0, 3], "  ").unwrap();
-        assert_eq!(k.text, "\n  ");
-        let k = doc.toggle_line_comment([0, 0], [0, 0]).unwrap().unwrap();
-        assert_eq!(k.text, "# x {");
     }
 }
