@@ -17,7 +17,7 @@ use std::collections::HashSet;
 
 /// The lines `s` covers: from its start's to its end's, but not a later
 /// line it ends at the start of.
-fn lines_of(s: Selection) -> (usize, usize) {
+pub(crate) fn lines_of(s: Selection) -> (usize, usize) {
     let (start, end) = (s.start(), s.end());
     if start.line < end.line && end.column == 0 {
         (start.line, end.line - 1)
@@ -28,7 +28,7 @@ fn lines_of(s: Selection) -> (usize, usize) {
 
 /// `s` with its end at `end`, pointing as it did (VS Code's
 /// `setEndPosition`).
-fn with_end(s: Selection, end: Position) -> Selection {
+pub(crate) fn with_end(s: Selection, end: Position) -> Selection {
     if s.is_reversed() {
         Selection::new(end, s.start())
     } else {
@@ -37,7 +37,7 @@ fn with_end(s: Selection, end: Position) -> Selection {
 }
 
 /// The end of line `line`.
-fn line_end(text: &Text, line: usize) -> Position {
+pub(crate) fn line_end(text: &Text, line: usize) -> Position {
     Position::new(line, text.line(line).len())
 }
 
@@ -89,7 +89,7 @@ fn copy(text: &Text, s: Selection, down: bool, noop: bool) -> Plan {
 impl Editor<'_> {
     /// `plans` made as a step of their own (VS Code's `pushUndoStop`
     /// around `executeCommands` and `executeEdits`).
-    fn line_step(&mut self, plans: Vec<Plan>) -> bool {
+    pub(crate) fn line_step(&mut self, plans: Vec<Plan>) -> bool {
         self.history.stop();
         let changed = self.execute(plans, Kind::Other, false, false);
         self.history.stop();

@@ -6,6 +6,7 @@
 
 mod harness;
 
+mod comments;
 mod copy_lines;
 mod cursor;
 mod cursor_move;

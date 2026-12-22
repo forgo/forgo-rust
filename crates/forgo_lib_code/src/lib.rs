@@ -50,6 +50,7 @@
 pub struct ReadmeDoctests;
 
 mod case;
+mod comments;
 mod document;
 mod editing;
 mod editor;

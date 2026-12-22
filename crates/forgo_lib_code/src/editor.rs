@@ -68,6 +68,12 @@ pub struct Options {
     /// What typed over a selection surrounds it (`editor.autoSurround`:
     /// brackets and quotes, as the language defines).
     pub auto_surround: AutoSurround,
+    /// Comments go in with a space inside, and come out with it
+    /// (`editor.comments.insertSpace`: true).
+    pub comment_space: bool,
+    /// Line comments leave blank lines among others alone
+    /// (`editor.comments.ignoreEmptyLines`: true).
+    pub comment_skips_blank_lines: bool,
 }
 
 /// When a pair's opening is closed as it's typed (VS Code's
@@ -150,6 +156,8 @@ impl Default for Options {
             auto_closing_overtype: AutoClosed::Auto,
             auto_closing_delete: AutoClosed::Auto,
             auto_surround: AutoSurround::LanguageDefined,
+            comment_space: true,
+            comment_skips_blank_lines: true,
         }
     }
 }
@@ -437,6 +445,17 @@ pub enum Command {
     /// Each selection, or the word at each caret, changed to a case
     /// (`editor.action.transformToUppercase` and the others).
     TransformCase(crate::Case),
+    /// Each cursor's lines commented, or uncommented if they all are
+    /// (`editor.action.commentLine`).
+    ToggleLineComment,
+    /// Each cursor's lines commented (`editor.action.addCommentLine`).
+    AddLineComment,
+    /// Each cursor's lines uncommented, those that are
+    /// (`editor.action.removeCommentLine`).
+    RemoveLineComment,
+    /// Each selection put in a block comment, or taken out of one
+    /// (`editor.action.blockComment`).
+    ToggleBlockComment,
     /// Backspace (`deleteLeft`).
     DeleteLeft,
     /// Delete (`deleteRight`).
@@ -764,6 +783,10 @@ impl<'l> Editor<'l> {
                 self.trim_trailing_whitespace(keep_at_cursors)
             }
             TransformCase(case) => self.transform_case(case),
+            ToggleLineComment => self.line_comment(None),
+            AddLineComment => self.line_comment(Some(true)),
+            RemoveLineComment => self.line_comment(Some(false)),
+            ToggleBlockComment => self.block_comment(),
             DeleteLeft => self.delete_left(),
             DeleteRight => self.delete_right(),
             Cut => self.cut(),
