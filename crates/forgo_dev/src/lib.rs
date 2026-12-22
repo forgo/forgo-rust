@@ -21,6 +21,7 @@ pub mod ci;
 pub mod cli;
 pub mod commands;
 pub mod deps;
+pub mod docs;
 pub mod error;
 pub mod fsx;
 pub mod metadata;
@@ -48,6 +49,7 @@ Usage:
   cargo x semver <command> ...
   cargo x ci matrix
   cargo x deps check
+  cargo x docs [CRATE...] [--check]
   cargo x help
 
 new   Create crates/<name> (Cargo.toml, README.md and a source file) and add
@@ -68,6 +70,8 @@ semver Versions and requirements: validate, explain, compare, sort,
       bump, matches, max, min (`cargo x semver help`).
 ci    `matrix`: the crates with a minimum Rust version, for CI.
 deps  `check`: every third-party crate in Cargo.lock is allowed.
+docs  The libraries' documentation sites, from their Markdown, in
+      target/docs; `--check` only checks their links (`cargo x docs --help`).
 
 Crate names use a-z, 0-9 and _, and start with a letter.";
 
@@ -83,5 +87,6 @@ pub fn run(args: &[String], root: &Path) -> Result<String> {
         cli::Command::Toml(args) => tomlcmd::run(root, &args),
         cli::Command::Ci(args) => ci::run(root, &args),
         cli::Command::Deps(args) => deps::run(root, &args),
+        cli::Command::Docs(args) => docs::run(root, &args),
     }
 }

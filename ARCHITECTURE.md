@@ -42,6 +42,7 @@ work is going. Each crate's README is its front door.
 | | `forgo_lib_syntax_highlight_wasm` | Highlighting alone in the browser, for pages that only show code |
 | Tools | `forgo` | The CLI: `forgo highlight`, `forgo markdown render` |
 | | `forgo_dev` | `cargo x`: the workspace's own tool (new crates, versions, docs) |
+| | `forgo_docs` | The documentation sites, which `cargo x docs` makes |
 
 Every crate here exists; the splits of [the roadmap](#roadmap)'s step 2
 are done.
@@ -146,9 +147,10 @@ Two tiers, built by our own tools:
     of measurements and decisions kept apart);
   - `COMPLIANCE.md`, the benchmarks' `RESULTS.md` and `CHANGELOG.md`.
 
-`cargo x docs <crate>` builds a crate's site from these with
+`cargo x docs` builds each crate's site from these with
 `forgo_lib_markdown` and `forgo_lib_syntax_highlight`, so the docs dogfood
-the libraries. Each site deploys to its subdomain.
+the libraries ([forgo_docs](crates/forgo_docs)). It follows every link, and
+CI fails on one that leads nowhere. Each site will deploy to its subdomain.
 
 ## Roadmap
 
@@ -179,8 +181,11 @@ benchmarks prove it.
      (forgo-ui #3).
 
    The demo still moves to forgo-ui's site.
-5. **Docs:** `cargo x docs`, every README rewritten as a front door, and the
-   sites.
+5. **Docs:**
+   - `cargo x docs`: the sites from the Markdown there is (done);
+   - the API reference in them, and search;
+   - every README rewritten as a front door, the rest of it as guides;
+   - the sites deployed.
 
 **Alongside: beating tree-sitter.**
 

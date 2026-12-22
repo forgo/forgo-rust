@@ -68,6 +68,8 @@ pub enum Command {
     Ci(Vec<String>),
     /// `deps ...`: the arguments after `deps`.
     Deps(Vec<String>),
+    /// `docs ...`: the arguments after `docs`.
+    Docs(Vec<String>),
     /// `help`, `--help` or `-h`.
     Help,
 }
@@ -133,6 +135,7 @@ pub fn parse_args(args: &[String]) -> Result<Command> {
         "toml" => Ok(Command::Toml(args[1..].to_vec())),
         "ci" => Ok(Command::Ci(args[1..].to_vec())),
         "deps" => Ok(Command::Deps(args[1..].to_vec())),
+        "docs" => Ok(Command::Docs(args[1..].to_vec())),
         other => usage(&format!("unknown command `{other}`")),
     }
 }

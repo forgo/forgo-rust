@@ -2,7 +2,7 @@
 
 The design of `forgo_lib_syntax_highlight`, the third library of the plan, reviewed before any code was written. The questions it left open were settled on 2026-12-13; see [Decisions](#decisions). Later PRs update this document when the design changes.
 
-What comes after the highlighter (structure, and a live editor on the web) is designed in [EDITOR.md](EDITOR.md).
+What comes after the highlighter (structure, and a live editor on the web) is designed in [ARCHITECTURE.md](../../ARCHITECTURE.md#the-editor).
 
 ## Goals
 

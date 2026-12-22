@@ -43,6 +43,7 @@ cargo x new lib forgo_lib_widgets           # a crate, listed everywhere crates 
 cargo x version bump forgo_lib_toml minor   # requirements and Cargo.lock too
 cargo x toml get Cargo.toml workspace.members
 cargo x semver max '^1.2' 1.2.0 1.9.3 2.0.0
+cargo x docs                                # every library's site, in target/docs
 ```
 
 [forgo_lib_cli](crates/forgo_lib_cli) is a placeholder for common CLI
@@ -92,6 +93,7 @@ forgo-rust/
     ├── forgo_lib_code_wasm/                # and its JS, editor and demo
     ├── forgo_bench_harness/                # how the benchmark crates measure
     ├── forgo_dev/                          # cargo x
+    ├── forgo_docs/                         # the documentation sites (cargo x docs)
     ├── forgo_lib_cli/
     └── forgo/                              # the CLI
 ```

@@ -1,0 +1,31 @@
+[package]
+name = "forgo_docs"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The libraries' documentation sites, made from their own Markdown: `cargo x docs`."
+
+[dependencies]
+forgo_lib_markdown = { path = "../forgo_lib_markdown" }
+forgo_lib_toml = { path = "../forgo_lib_toml" }
+
+# The languages the documents' code blocks are in.
+[dependencies.forgo_lib_syntax_highlight]
+path = "../forgo_lib_syntax_highlight"
+default-features = false
+features = [
+    "fast",
+    "themes",
+    "lang-css",
+    "lang-diff",
+    "lang-html",
+    "lang-ini",
+    "lang-javascript",
+    "lang-json",
+    "lang-jsonc",
+    "lang-markdown",
+    "lang-rust",
+    "lang-shellscript",
+    "lang-typescript",
+    "lang-yaml",
+]
