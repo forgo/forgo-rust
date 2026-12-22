@@ -1,15 +1,21 @@
 //! VS Code's line commands at every cursor (`linesOperations.ts`,
-//! `copyLinesCommand.ts`, `moveLinesCommand.ts`): copying, duplicating,
-//! moving, deleting and inserting lines, joining them, transposing
-//! characters, and deleting to a line's start or end.
+//! `copyLinesCommand.ts`, `moveLinesCommand.ts`, `sortLinesCommand.ts`,
+//! `trimTrailingWhitespaceCommand.ts`): copying, duplicating, moving,
+//! deleting and inserting lines, joining them, transposing characters,
+//! deleting to a line's start or end, sorting and reversing lines,
+//! removing duplicates and trailing whitespace, and changing case.
 //!
 //! Moving lines re-indents them by the language's rules in VS Code; that
 //! comes with step 3e, and here lines move as they do in plain text.
 
+use crate::case::{Case, transform};
 use crate::editor::Editor;
 use crate::edits::{After, Kind, Plan, Track, enter_at};
 use crate::moves::{at_utf16, is_js_space};
+use crate::words;
 use forgo_lib_text::{Position, Selection, Text};
+use std::cmp::Ordering;
+use std::collections::HashSet;
 
 /// The lines `s` covers: from its start's to its end's, but not a later
 /// line it ends at the start of.
@@ -517,6 +523,257 @@ impl Editor<'_> {
             .collect();
         self.line_step(plans)
     }
+
+    /// The lines of each selection of more than one line sorted, or of
+    /// the whole text when there's one cursor on one line
+    /// (`editor.action.sortLinesAscending`, `…Descending`). Nothing
+    /// happens if a selection's lines are sorted already.
+    pub(crate) fn sort_lines(&mut self, descending: bool) -> bool {
+        let text = self.document.as_text();
+        let selections = self.whole_text_or_selections();
+        let mut plans = Vec::with_capacity(selections.len());
+        for s in selections {
+            let (first, mut last) = (s.start().line, s.end().line);
+            if s.end().column == 0 {
+                last = last.saturating_sub(1);
+            }
+            if first >= last {
+                return false;
+            }
+            let before: Vec<&str> = (first..=last).map(|l| text.line(l)).collect();
+            let mut after = before.clone();
+            after.sort_by(|a, b| collate(a, b));
+            if descending {
+                after.reverse();
+            }
+            if after == before {
+                return false;
+            }
+            plans.push(Plan {
+                after: After::Tracked(Track::of(text, s)),
+                ..Plan::new(
+                    s,
+                    Position::new(first, 0),
+                    line_end(text, last),
+                    after.join("\n"),
+                )
+            });
+        }
+        self.line_step(plans)
+    }
+
+    /// The cursors' selections, or one of the whole text when there's one
+    /// cursor on one line (VS Code's sort, reverse and duplicate removal).
+    fn whole_text_or_selections(&self) -> Vec<Selection> {
+        let all = self.cursors.selections();
+        if all.len() == 1 && all[0].start().line == all[0].end().line {
+            let text = self.document.as_text();
+            let last = text.line_count() - 1;
+            return vec![Selection::new(Position::new(0, 0), line_end(text, last))];
+        }
+        all
+    }
+
+    /// Each selection's lines with only the first of any the same, or the
+    /// whole text's when there's one cursor on one line
+    /// (`editor.action.removeDuplicateLines`); each selection then covers
+    /// the lines kept.
+    pub(crate) fn delete_duplicate_lines(&mut self) -> bool {
+        let text = self.document.as_text();
+        if text.line_count() == 1 && text.line(0).is_empty() {
+            return false;
+        }
+        let whole = self.cursors.len() == 1 && {
+            let s = self.cursors.primary().selection;
+            s.start().line == s.end().line
+        };
+        let selections = self.whole_text_or_selections();
+        let mut deleted = 0;
+        let mut plans: Vec<Plan> = selections
+            .into_iter()
+            .map(|s| {
+                let (first, last) = (s.start().line, s.end().line);
+                let mut seen = HashSet::new();
+                let kept: Vec<&str> = (first..=last)
+                    .map(|l| text.line(l))
+                    .filter(|l| seen.insert(*l))
+                    .collect();
+                let start = first - deleted;
+                let end = Position::new(start + kept.len() - 1, kept[kept.len() - 1].len());
+                deleted += last - first + 1 - kept.len();
+                Plan {
+                    after: After::At(Selection::new(Position::new(start, 0), end)),
+                    ..Plan::new(
+                        s,
+                        Position::new(first, 0),
+                        line_end(text, last),
+                        kept.join("\n"),
+                    )
+                }
+            })
+            .collect();
+        if whole {
+            // No selections given: the cursor carried, as VS Code's markers
+            // carry it.
+            let primary = self.cursors.primary().selection;
+            plans[0].selection = primary;
+            plans[0].after = After::Tracked(Track::outside(primary));
+        }
+        self.line_step(plans)
+    }
+
+    /// Each selection's lines in reverse order, or the whole text's when
+    /// there's one cursor on one line (`editor.action.reverseLines`),
+    /// leaving out a last line that's empty; the cursors go with their
+    /// lines.
+    pub(crate) fn reverse_lines(&mut self) -> bool {
+        let text = self.document.as_text();
+        let count = text.line_count();
+        let original = self.cursors.selections();
+        let plans = self
+            .whole_text_or_selections()
+            .into_iter()
+            .zip(original)
+            .map(|(s, cursor)| {
+                let (first, mut last) = (s.start().line, s.end().line);
+                if first < last && s.end().column == 0 {
+                    last -= 1;
+                }
+                if last + 1 == count && text.line(last).is_empty() {
+                    if last == first {
+                        return Plan {
+                            after: After::At(cursor),
+                            ..Plan::none(cursor)
+                        };
+                    }
+                    last -= 1;
+                }
+                let lines: Vec<&str> = (first..=last).rev().map(|l| text.line(l)).collect();
+                let line = |l: usize| if l <= last { last - l + first } else { l };
+                let at = |p: Position| Position::new(line(p.line), p.column);
+                Plan {
+                    after: After::At(Selection::new(at(cursor.anchor), at(cursor.head))),
+                    ..Plan::new(
+                        cursor,
+                        Position::new(first, 0),
+                        line_end(text, last),
+                        lines.join("\n"),
+                    )
+                }
+            })
+            .collect();
+        self.line_step(plans)
+    }
+
+    /// The blanks at the ends of lines deleted
+    /// (`editor.action.trimTrailingWhitespace`); with `keep_at_cursors`
+    /// (VS Code's on auto-save), not before a cursor on its line.
+    pub(crate) fn trim_trailing_whitespace(&mut self, keep_at_cursors: bool) -> bool {
+        let text = self.document.as_text();
+        let mut cursors: Vec<Position> = if keep_at_cursors {
+            self.cursors.selections().iter().map(|s| s.head).collect()
+        } else {
+            Vec::new()
+        };
+        cursors.sort();
+        // The last cursor on each line.
+        cursors.reverse();
+        cursors.dedup_by_key(|p| p.line);
+        cursors.reverse();
+        let primary = self.cursors.primary().selection;
+        let mut edits = Vec::new();
+        let mut next = cursors.iter().peekable();
+        for l in 0..text.line_count() {
+            let line = text.line(l);
+            let mut min = 0;
+            if let Some(c) = next.next_if(|c| c.line == l) {
+                min = c.column;
+                if min == line.len() {
+                    continue;
+                }
+            }
+            let kept = line.trim_end_matches([' ', '\t']).len();
+            if kept == line.len() {
+                continue;
+            }
+            let from = kept.max(min);
+            edits.push((Position::new(l, from), line_end(text, l), String::new()));
+        }
+        // VS Code's one command: the primary cursor's.
+        let plan = Plan {
+            selection: primary,
+            edits,
+            after: After::Tracked(Track::of(text, primary)),
+            auto_whitespace: false,
+        };
+        let rest = self
+            .cursors
+            .selections()
+            .into_iter()
+            .skip(1)
+            .map(Plan::none);
+        let plans = std::iter::once(plan).chain(rest).collect();
+        self.line_step(plans)
+    }
+
+    /// Each selection's text, or the word at each caret, changed to `case`
+    /// (`editor.action.transformToUppercase` and the others); the
+    /// cursors carried as VS Code's markers carry them.
+    pub(crate) fn transform_case(&mut self, case: Case) -> bool {
+        let text = self.document.as_text();
+        let separators = &self.options.word_separators;
+        let plans = self
+            .cursors
+            .selections()
+            .into_iter()
+            .map(|s| {
+                let (from, to) = if s.is_empty() {
+                    match words::at(text, s.head, separators) {
+                        Some((start, end)) => (
+                            Position::new(s.head.line, start),
+                            Position::new(s.head.line, end),
+                        ),
+                        None => return Plan::none(s),
+                    }
+                } else {
+                    (s.start(), s.end())
+                };
+                Plan {
+                    after: After::Tracked(Track::outside(s)),
+                    ..Plan::new(s, from, to, transform(case, &text.slice(from, to)))
+                }
+            })
+            .collect();
+        self.line_step(plans)
+    }
+}
+
+/// Where a character falls in `Intl.Collator`'s order (CLDR's root
+/// collation) at the first level: whitespace, punctuation and symbols,
+/// digits, then letters, case aside. `None` for characters it skips (the
+/// controls). Characters past ASCII come after, by code point (COMPLIANCE.md).
+fn primary(c: char) -> Option<u32> {
+    const ORDER: &str =
+        "\t\n\u{b}\u{c}\r _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz";
+    if c.is_ascii() {
+        let lower = c.to_ascii_lowercase();
+        return ORDER.find(lower).map(|i| i as u32);
+    }
+    let lower = c.to_lowercase().next().unwrap_or(c);
+    Some(ORDER.len() as u32 + lower as u32)
+}
+
+/// Two lines in `Intl.Collator`'s order: by their characters case aside,
+/// then lower case before upper.
+fn collate(a: &str, b: &str) -> Ordering {
+    let key = |s: &str| -> Vec<u32> { s.chars().filter_map(primary).collect() };
+    let case = |s: &str| -> Vec<bool> {
+        s.chars()
+            .filter(|&c| primary(c).is_some())
+            .map(char::is_uppercase)
+            .collect()
+    };
+    key(a).cmp(&key(b)).then_with(|| case(a).cmp(&case(b)))
 }
 
 /// Lines `first..=last` joined as VS Code's join does it, and how far
@@ -615,6 +872,25 @@ mod tests {
         e.run(Command::DeleteAllLeft);
         assert_eq!(e.text().to_string(), "o\nthree\nur");
         assert_eq!(heads(&e), [p(0, 0), p(2, 0)]);
+    }
+
+    /// Sorting as Node's `Intl.Collator` (en-US, ICU) sorts, checked
+    /// against its output: every ASCII character but the controls it skips,
+    /// and words where case and punctuation weigh in only after letters.
+    #[test]
+    fn collation_as_intl_collator() {
+        let mut ascii: Vec<String> = (0u8..128)
+            .map(|b| char::from(b).to_string())
+            .filter(|c| super::primary(c.chars().next().unwrap()).is_some())
+            .collect();
+        ascii.sort_by(|a, b| super::collate(a, b));
+        let node = "\t\n\u{b}\u{c}\r _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZ";
+        assert_eq!(ascii.concat(), node);
+        let mut words = [
+            "b", "A", "a", "B", "ab", "Ab", "aB", "a-b", "ab-", "a b", "a1", "a10", "a2",
+        ];
+        words.sort_by(|a, b| super::collate(a, b));
+        assert_eq!(words.join("|"), "a|A|a b|a-b|a1|a10|a2|ab|aB|Ab|ab-|b|B");
     }
 
     /// A cursor with a selection is left alone, the carets transposing

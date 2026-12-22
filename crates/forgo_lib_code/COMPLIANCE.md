@@ -22,7 +22,9 @@ rules behind the cursors, batches and undo are forgo_lib_text's (see
 | `shiftCommand.test.ts`, "Editor Commands - ShiftCommand" | 23 of 25: indenting and outdenting with tab stops and without, a caret, a selection within a line, across lines and at the text's end, empty lines left alone in a selection of many (#1120), the selection's start kept at the line's start, leading blanks out of line (#1620, four), and #16815's 50 indentations each outdented and indented, in spaces and in tabs | 2: #348 and #1609 need a language's Enter rules (step 3e) |
 | `copyLinesCommand.test.ts`, "Copy Lines Command" and "Duplicate Selection" | all 10: the first and last lines copied up and down (#1322), many lines, a selection ending at a line's start; carets' lines and selections duplicated at two cursors | |
 | `moveLinesCommand.test.ts`, "Move Lines Command" and its indentation suites | 11 of 16: the first line up and the last down doing nothing, lines moved up and down (#1322 three times), many lines, a selection ending at a line's start, and moving with no indentation rules | 5 re-indent the lines moved by a language's rules (step 3e) |
-| `linesOperations.test.ts`, "Editor Contrib - Line Operations" | 32 of 55: deleting to a line's start (5, #36234) and end (6), joining lines (4, #50471), transposing (#16633), inserting lines above and below, indenting lines (18276, #80736, an empty line), deleting lines (10, #62112) | 23: sorting, removing duplicates, reversing and changing case come next |
+| `linesOperations.test.ts`, "Editor Contrib - Line Operations" | all 55: sorting up and down (6) and the whole text from a one-line selection, removing duplicates (4), reversing (12), deleting to a line's start (5, #36234) and end (6), joining lines (4, #50471), transposing (#16633), changing case (upper, lower, title, snake, camel, Pascal and kebab, 71 changes), inserting lines above and below, indenting lines (18276, #80736, an empty line), deleting lines (10, #62112) | |
+| `sortLinesCommand.test.ts`, "Editor Contrib - Sort Lines Command" | 6 of 7: two lines and more, up and down, the whole text, a selection ending at a line's start | 1 runs VS Code's command on one line, which the action makes the whole text (covered by the action's own case) |
+| `trimTrailingWhitespaceCommand.test.ts` | 1 of 2: tabs and spaces at lines' ends, blank lines, and the blanks before cursors kept (VS Code's auto-save) | 1 keeps the blanks in strings and regexes by a language's tokens (step 3e) |
 
 ## The commands so far
 
@@ -46,6 +48,11 @@ rules behind the cursors, batches and undo are forgo_lib_text's (see
 | `DeleteAllLeft`, `DeleteAllRight` | `deleteAllLeft`, `deleteAllRight` | A caret's line before or after it, or the line break at its start or end; a selection (left: with the rest of its first line). Ranges that meet as one, a caret at each, the primary's first. |
 | `JoinLines` | `editor.action.joinLines` | A caret's line and the next, or a selection's lines, the next line's indentation giving way to one space (none after blanks, or to an empty line). Carets on one line, and selections on lines next to each other, as one. |
 | `Transpose` | `editor.action.transpose` | The characters before and after a caret swapped, the caret after them; at a line's end, its last character and the line break. Selections are left alone. |
+| `SortLinesAscending`, `SortLinesDescending` | `editor.action.sortLinesAscending`, `…Descending` | Each selection's lines (but a last one it ends at the start of), or the whole text's with one cursor on one line, in `Intl.Collator`'s order. Nothing happens if any selection has fewer than two lines or is sorted already. The selections tracked. |
+| `DeleteDuplicateLines` | `editor.action.removeDuplicateLines` | Each selection's lines, or the whole text's, with only the first of lines the same; each selection then the lines kept. |
+| `ReverseLines` | `editor.action.reverseLines` | Each selection's lines, or the whole text's but an empty last line, in reverse order; the cursors with their lines. |
+| `TrimTrailingWhitespace` | `editor.action.trimTrailingWhitespace` | Spaces and tabs at every line's end; with `keep_at_cursors` (auto-save), not before the last cursor on a line. |
+| `TransformCase` | `editor.action.transformToUppercase`, `…Lowercase`, `…Titlecase`, `…Snakecase`, `…Camelcase`, `…Pascalcase`, `…Kebabcase` | Each selection, or the word at each caret, by VS Code's patterns: letters and numbers by Unicode's categories, JavaScript's `replace` and `split`, full case mappings. The cursors carried as VS Code's markers carry them. |
 | `DeleteLeft` | `deleteLeft` | A selection; else in the indentation, back to the last indent stop; else one code point, or an emoji with its modifiers; else the line break. |
 | `DeleteRight` | `deleteRight` | A selection, the next character (grapheme cluster), or the line break. |
 | `Cut` | `editor.action.clipboardCutAction` | Each selection, or a caret's whole line (the last line's with the break before it); the cursors after it in the text's order. `Editor::copy` gives the clipboard as VS Code's `getPlainTextToCopy` does: one piece per cursor, carets' whole lines. |
@@ -103,6 +110,13 @@ accidents (DESIGN.md):
 - Transposing with a selection among the cursors, VS Code hands each
   cursor from the selection on the next cursor's result. Here each caret
   transposes its own place, and a selection stays.
+
+Sorting follows `Intl.Collator` (ICU's root collation) exactly for ASCII:
+whitespace, punctuation and symbols in its order, digits, then letters,
+with case weighed only after every letter. Characters past ASCII sort
+after those by code point, where the collator puts accented letters with
+their base letters. The case commands' letter and number categories are
+Unicode 14's, forgo_lib_regex's.
 
 The language's part of Tab and indenting (the indentation a blank line
 should have, and lines its Enter rules leave out of line) comes with step

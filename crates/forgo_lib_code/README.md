@@ -46,8 +46,9 @@ assert_eq!(entered.edit.text, "\n    \n");
 
 It's built on [forgo_lib_text](../forgo_lib_text) (the text and its
 edits), [forgo_lib_syntax_highlight](../forgo_lib_syntax_highlight) (the
-highlighting) and [forgo_lib_languages](../forgo_lib_languages) (the
-editing rules). In the browser it runs as
+highlighting), [forgo_lib_languages](../forgo_lib_languages) (the editing
+rules) and [forgo_lib_regex](../forgo_lib_regex) (the case commands'
+patterns). In the browser it runs as
 [forgo_lib_syntax_highlight_wasm](../forgo_lib_syntax_highlight_wasm)'s
 `Document`.
 
