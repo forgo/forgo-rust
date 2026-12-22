@@ -18,6 +18,21 @@ export interface Symbol {
   depth: number;
 }
 
+/** What a piece of code is, coarsely. */
+export type Role =
+  | "text"
+  | "keyword"
+  | "fn"
+  | "type"
+  | "tag"
+  | "attr"
+  | "property"
+  | "string"
+  | "number"
+  | "entity"
+  | "comment"
+  | "punct";
+
 /** What a `Document` and an `Engine` both show of their text. */
 export declare class View {
   readonly lineCount: number;
@@ -29,6 +44,8 @@ export declare class View {
   /** The lines whose highlighting changed since last asked (`end` not included), or null. */
   changed(): { start: number; end: number } | null;
   lineHtml(i: number, options?: { format?: "classes" | "short" | "inline"; theme?: string; brackets?: boolean }): string;
+  /** The line in pieces, each with its role: for a palette of the page's own. */
+  lineTokens(i: number): { t: Role; v: string }[];
   foldingRanges(tabSize?: number): { start: number; end: number }[];
   symbols(tabSize?: number): Symbol[];
   matchingBracket(place: Place): [{ line: number; column: number; length: number }, { line: number; column: number; length: number }] | null;

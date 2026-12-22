@@ -1,7 +1,12 @@
 // What a Document and an Engine both show of their text: its lines,
 // highlighted, with its brackets, folding and outline.
 
+import * as wasm from "./code.js";
+
 const DEFAULT_THEME = "github-dark-default";
+
+/** The roles' names, once asked for. */
+let roles = null;
 
 /** A text highlighted a line at a time, over the WebAssembly's `Document` or `Engine`. */
 export class View {
@@ -43,6 +48,23 @@ export class View {
    */
   lineHtml(i, { format = "classes", theme = DEFAULT_THEME, brackets = false } = {}) {
     return this.#doc.lineHtmlWith(i, format, theme, brackets);
+  }
+
+  /**
+   * Line `i` in pieces, `[{ t, v }]`: the `v`s make up the line, and each
+   * `t` is its role (`keyword`, `string`, `fn`, `text`, …), for a palette
+   * of the page's own.
+   */
+  lineTokens(i) {
+    roles ??= wasm.roleNames();
+    const flat = this.#doc.lineTokens(i);
+    const text = this.#doc.line(i);
+    const out = [];
+    for (let k = 0, at = 0; k < flat.length; k += 2) {
+      out.push({ t: roles[flat[k + 1]], v: text.slice(at, flat[k]) });
+      at = flat[k];
+    }
+    return out;
   }
 
   /**

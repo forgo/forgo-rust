@@ -120,6 +120,12 @@ impl Document {
         View(&mut self.doc).line_html_with(i, format, theme_name, brackets)
     }
 
+    /// Line `i` in pieces: `[end, role]` for each, flat, the end in UTF-16
+    /// and the role's index in [`Role::ALL`](forgo_lib_code::Role::ALL).
+    pub fn line_tokens(&mut self, i: usize) -> Result<Vec<u32>, String> {
+        View(&mut self.doc).line_tokens(i)
+    }
+
     /// The document's outline: each symbol's name, kind (`function`,
     /// `class`, …), and `[line, column (UTF-16), last line, depth]`, flat.
     pub fn symbols(&mut self, tab_size: usize) -> (Vec<String>, Vec<String>, Vec<usize>) {
@@ -221,6 +227,18 @@ impl View<'_> {
             self.0.render_line(i, &mut NoBreak(&mut w));
         }
         Ok(w.finish())
+    }
+
+    pub(crate) fn line_tokens(&mut self, i: usize) -> Result<Vec<u32>, String> {
+        check(self.0, i)?;
+        let tokens = self.0.tokens(i);
+        let line = self.0.line(i);
+        let mut end = 0;
+        let flat = tokens.into_iter().flat_map(|(r, role)| {
+            end += line[r].encode_utf16().count();
+            [end as u32, role as u32]
+        });
+        Ok(flat.collect())
     }
 
     pub(crate) fn symbols(&mut self, tab_size: usize) -> (Vec<String>, Vec<String>, Vec<usize>) {

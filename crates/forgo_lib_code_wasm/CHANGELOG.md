@@ -26,3 +26,5 @@ The first release (not yet published).
   clipboard piece for each cursor, `command`, `selections` and
   `setOptions`. `editor.engine` replaces `editor.document`, and `change`
   has every edit made (`detail.edits`).
+- `lineTokens(i)` on `Engine` and `Document`: a line as `[{ t, v }]`, `t`
+  its role, for a page's own palette.

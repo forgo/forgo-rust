@@ -92,3 +92,5 @@ The first release (not yet published).
 - Lines folded away are passed over by the moves up and down
   (`Editor::set_hidden`). VS Code's 8 "foldedLine" cases are ported.
 - `Options::read_only`: no command edits or undoes (`Command::edits`).
+- `Document::tokens`: a line in pieces, each with its `Role` (keyword,
+  string, function, …), for a view with a palette of its own.
