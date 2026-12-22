@@ -645,8 +645,8 @@ fn this_workspace_manifest() {
     assert_eq!(
         doc.to_string(),
         root.replace(
-            "    \"crates/forgo_dev\",\n",
-            "    \"crates/forgo_dev\",\n    \"crates/forgo_lib_aaa\",\n"
+            "    \"crates/forgo_lib_cli\",\n",
+            "    \"crates/forgo_lib_aaa\",\n    \"crates/forgo_lib_cli\",\n"
         )
     );
     assert!(
