@@ -96,7 +96,8 @@ The view asks; the engine answers. Places are `{ line, column }`, both from
 | Call | Gives | For |
 |---|---|---|
 | `lineCount`, `line(i)`, `text` | the text | the scroll height, copying, measuring |
-| `lineHtml(i, options)`, `lineRanges(i)` | a line as HTML, or as ranges to colour | painting: scope classes, or inline styles |
+| `lineTokens(i)` | a line in pieces: `{ t: role, v: text }`, or with a theme `{ t, v, s: CSS }` | painting, with nodes the view makes itself |
+| `theme` (read and set), `themeColors` | a VS Code theme's name, and its editor colours | the opt-in themes |
 | `selections` (read and set) | `[{ anchor, head }]`, the primary first | the carets and selections |
 | `command(id, args)` | whether the text changed | every edit and move, at every cursor, as one step to undo |
 | `takeEdits()` | `[{ from, to, text }]` | moving what's shown after a command |
@@ -109,8 +110,8 @@ The view asks; the engine answers. Places are `{ line, column }`, both from
 | `free()` | | |
 
 `Engine` in `forgo_lib_code_wasm` is this protocol (`engine.d.ts` has its
-types). Step 4 adds what the view needs for its own palette: a line as
-pieces with their roles.
+types). It can also give a line as HTML or as ranges, for a page without a
+view of its own.
 
 - **Command names are VS Code's command IDs:** `type`, `deleteLeft`,
   `cursorDown`, `editor.action.addSelectionToNextFindMatch`,
@@ -118,13 +119,16 @@ pieces with their roles.
   Code's tests describe the behaviour.
 - **Cost.** One keystroke is one call and one transaction, and the view
   asks only for the lines on screen. In a 20,000-line file a keystroke
-  takes 3 ms with one cursor and 8 ms with 1,000, the DOM included.
+  takes about 1 ms with one cursor and 3 ms with 1,000 in
+  `<forgo-code-editor>` in Chrome, the DOM included.
 - **Theming, in `<forgo-code>` and `<forgo-code-editor>` only:**
   - *Default: forgo-ui's palette.* Each piece of a line has a role
     (`keyword`, `string`, `comment`, `function`, `type`, …), mapped to
     `--forgo-code-<role>`.
-  - *Opt-in: a VS Code theme*, exact. Pieces have scope classes, styled by
-    `stylesheet(theme)`, scoped to the component.
+  - *Opt-in: a VS Code theme*, exact, by its name
+    (`theme="one-dark-pro"`). Pieces come with their styles, and the
+    component takes the theme's own background, caret, selection and
+    brackets.
 
   The rest of forgo-ui keeps its own theme representation.
 
@@ -167,12 +171,14 @@ benchmarks prove it.
 3. **Many selections** (done, #116 to #131) in `forgo_lib_text` and
    `forgo_lib_code`, with VS Code's command set, 391 of VS Code's own tests
    as conformance, and the browser's `Engine` and page editor over them.
-4. **forgo-ui:**
-   - `<forgo-code-editor>` and its plain-text engine;
-   - forgo-rust's highlighter for `<forgo-code>`;
-   - the two theming modes.
+4. **forgo-ui** (done but for the demo):
+   - `<forgo-code-editor>` and its plain-text engine (forgo-ui #2);
+   - lines in pieces with their roles, and VS Code themes for them (#132,
+     #133);
+   - forgo-rust's highlighter for `<forgo-code>`, and both theming modes
+     (forgo-ui #3).
 
-   The demo moves to forgo-ui's site.
+   The demo still moves to forgo-ui's site.
 5. **Docs:** `cargo x docs`, every README rewritten as a front door, and the
    sites.
 
