@@ -42,7 +42,7 @@ pub use doc::{
 };
 pub use front_matter::{FrontMatter, FrontMatterFormat};
 pub use html::{CodeBlock, Highlighter};
-pub use options::{HtmlOptions, ParseOptions, RawHtml};
+pub use options::{HtmlOptions, ParseOptions, RawHtml, Urls};
 pub use slug::Slugger;
 
 impl Document {

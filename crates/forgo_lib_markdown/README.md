@@ -189,6 +189,9 @@ assert_eq!(
 - **Code blocks** go to a `Highlighter` (a closure will do) with their
   language, info string and text; it writes the whole block, or returns
   `false` for the usual `<pre><code>`.
+- **Links and images** go to a `Urls` (a closure too), which may give
+  another destination: a site's page for a file, a CDN's address for an
+  image.
 
 ## Front matter
 
