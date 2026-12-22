@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use crate::doc::{Block, Document, FootnoteData, IKind, Kind, NONE, Text};
+use crate::doc::{Block, Document, FootnoteData, IKind, Inline, Kind, NONE, Text};
 use crate::escape;
 use crate::{HtmlOptions, RawHtml, Slugger};
 
@@ -389,9 +389,15 @@ impl Renderer<'_> {
         }
     }
 
-    /// A link's or image's destination, unless it's unsafe and unsafe
-    /// ones are dropped.
-    fn url(&mut self, url: &str) {
+    /// The destination of link or image `id`, `url` or what the options
+    /// give in its place, unless it's unsafe and unsafe ones are dropped.
+    fn url(&mut self, id: u32, url: &str) {
+        let doc = self.doc;
+        let given = self
+            .options
+            .urls
+            .and_then(|u| u.url(Inline { doc, id }, url));
+        let url = given.as_deref().unwrap_or(url);
         if !(self.options.safe_urls && escape::is_unsafe_url(url)) {
             escape::href(url, &mut self.out);
         }
@@ -508,7 +514,7 @@ impl Renderer<'_> {
             IKind::Link(l) => {
                 let link = doc.links[l as usize];
                 self.out.push_str("<a href=\"");
-                self.url(doc.text_of(link.destination));
+                self.url(id, doc.text_of(link.destination));
                 self.out.push('"');
                 title(doc, link.title, &mut self.out);
                 self.out.push('>');
@@ -516,7 +522,7 @@ impl Renderer<'_> {
             IKind::Image(l) => {
                 let link = doc.links[l as usize];
                 self.out.push_str("<img src=\"");
-                self.url(doc.text_of(link.destination));
+                self.url(id, doc.text_of(link.destination));
                 self.out.push_str("\" alt=\"");
                 *plain = id;
             }

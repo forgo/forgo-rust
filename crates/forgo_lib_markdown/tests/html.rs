@@ -1,11 +1,12 @@
 //! Writing HTML with options: raw HTML kept, escaped or left out, unsafe
-//! links dropped, heading ids, hard breaks, and a code block hook.
+//! links dropped, heading ids, hard breaks, and the hooks for code blocks and
+//! links.
 
 use std::cell::RefCell;
 
 use forgo_lib_markdown::{
-    BlockKind, CodeBlock, Document, Highlighter, HtmlOptions, ParseOptions, RawHtml, Slugger,
-    escape_html,
+    BlockKind, CodeBlock, Document, Highlighter, HtmlOptions, Inline, InlineKind, ParseOptions,
+    RawHtml, Slugger, escape_html,
 };
 
 fn html(text: &str, options: &HtmlOptions<'_>) -> String {
@@ -259,6 +260,49 @@ fn safe_preset() {
     assert_eq!(
         format!("{:?}", HtmlOptions::safe()),
         "HtmlOptions { raw_html: Omit, safe_urls: true, heading_ids: false, \
-         heading_id_prefix: \"\", hard_breaks: false, highlighter: None }"
+         heading_id_prefix: \"\", hard_breaks: false, highlighter: None, urls: None }"
+    );
+}
+
+#[test]
+fn urls_give_other_destinations() {
+    let doc = Document::parse(
+        "[a](a.md) ![b [c](c.md)](b.png \"t\") <https://x.test> [r]\n\n[r]: r.md 'title'\n",
+    );
+    let seen = RefCell::new(Vec::new());
+    let urls = |link: Inline<'_>, url: &str| {
+        let image = matches!(link.kind(), InlineKind::Image(_));
+        seen.borrow_mut()
+            .push((image, doc.text()[link.span()].to_string()));
+        url.strip_suffix(".md").map(|p| format!("/{p}?a&b c"))
+    };
+    assert_eq!(
+        doc.to_html_with(&HtmlOptions::default().with_urls(&urls)),
+        "<p><a href=\"/a?a&amp;b%20c\">a</a> <img src=\"b.png\" alt=\"b c\" title=\"t\" /> \
+         <a href=\"https://x.test\">https://x.test</a> \
+         <a href=\"/r?a&amp;b%20c\" title=\"title\">r</a></p>\n"
+    );
+    // A link in an image's description isn't written, so isn't asked for.
+    assert_eq!(
+        seen.into_inner(),
+        [
+            (false, "[a](a.md)".to_string()),
+            (true, "![b [c](c.md)](b.png \"t\")".to_string()),
+            (false, "<https://x.test>".to_string()),
+            (false, "[r]".to_string()),
+        ]
+    );
+}
+
+#[test]
+fn a_given_destination_is_dropped_when_unsafe() {
+    let doc = Document::parse("[a](a) [b](javascript:b)\n");
+    let urls = |_: Inline<'_>, url: &str| match url {
+        "a" => Some("javascript:a".to_string()),
+        _ => Some("b.html".to_string()),
+    };
+    assert_eq!(
+        doc.to_html_with(&HtmlOptions::safe().with_urls(&urls)),
+        "<p><a href=\"\">a</a> <a href=\"b.html\">b</a></p>\n"
     );
 }

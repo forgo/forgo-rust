@@ -1,6 +1,7 @@
 //! What to read (CommonMark, GitHub's extensions to it, front matter),
 //! and how to write HTML.
 
+use crate::Inline;
 use crate::html::Highlighter;
 
 /// Which extensions to CommonMark to read. The default is CommonMark
@@ -147,6 +148,39 @@ pub struct HtmlOptions<'a> {
     pub hard_breaks: bool,
     /// Writes code blocks (to highlight them, say); see [`Highlighter`].
     pub highlighter: Option<&'a dyn Highlighter>,
+    /// Gives links and images other destinations; see [`Urls`].
+    pub urls: Option<&'a dyn Urls>,
+}
+
+/// Gives links and images other destinations: a site's pages for the
+/// files a repository's Markdown links to, say. Set with
+/// [`HtmlOptions::with_urls`]; a closure
+/// `Fn(Inline<'_>, &str) -> Option<String>` is one.
+///
+/// ```
+/// use forgo_lib_markdown::{Document, HtmlOptions, Inline};
+///
+/// let pages = |_: Inline<'_>, url: &str| {
+///     url.strip_suffix(".md").map(|page| format!("/docs/{page}.html"))
+/// };
+/// let doc = Document::parse("[Guide](guide.md), [site](https://example.com)\n");
+/// assert_eq!(
+///     doc.to_html_with(&HtmlOptions::default().with_urls(&pages)),
+///     "<p><a href=\"/docs/guide.html\">Guide</a>, <a href=\"https://example.com\">site</a></p>\n"
+/// );
+/// ```
+pub trait Urls {
+    /// The destination to write for `link` (a link or an image, by its
+    /// [`kind`](Inline::kind)) in place of `url`, or `None` to write `url`.
+    /// It is escaped, and dropped if unsafe
+    /// ([`HtmlOptions::safe_urls`]), as `url` would be.
+    fn url(&self, link: Inline<'_>, url: &str) -> Option<String>;
+}
+
+impl<F: Fn(Inline<'_>, &str) -> Option<String>> Urls for F {
+    fn url(&self, link: Inline<'_>, url: &str) -> Option<String> {
+        self(link, url)
+    }
 }
 
 impl<'a> HtmlOptions<'a> {
@@ -196,6 +230,12 @@ impl<'a> HtmlOptions<'a> {
         self.highlighter = Some(highlighter);
         self
     }
+
+    /// These options, with link and image destinations given by `urls`.
+    pub fn with_urls(mut self, urls: &'a dyn Urls) -> HtmlOptions<'a> {
+        self.urls = Some(urls);
+        self
+    }
 }
 
 impl std::fmt::Debug for HtmlOptions<'_> {
@@ -207,6 +247,7 @@ impl std::fmt::Debug for HtmlOptions<'_> {
             .field("heading_id_prefix", &self.heading_id_prefix)
             .field("hard_breaks", &self.hard_breaks)
             .field("highlighter", &self.highlighter.map(|_| ..))
+            .field("urls", &self.urls.map(|_| ..))
             .finish()
     }
 }

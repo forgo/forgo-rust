@@ -56,7 +56,8 @@ The first release (not yet published).
   an optional prefix (`Slugger` for the same ids elsewhere); line endings
   as hard breaks; and a `Highlighter` hook (a closure will do) that
   writes code blocks, given a `CodeBlock`'s language, info string and
-  text. `escape_html` for hooks to write text with.
+  text. `escape_html` for hooks to write text with. A `Urls` hook
+  (a closure too) gives links and images other destinations.
 - `Block::plain_text`: a heading's or paragraph's text as a browser
   shows it. `Block::content` borrows from the text when its lines are
   written in one piece.
