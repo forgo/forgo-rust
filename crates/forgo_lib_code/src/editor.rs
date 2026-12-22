@@ -325,6 +325,29 @@ pub enum Command {
     /// The characters on each side of each caret swapped
     /// (`editor.action.transpose`).
     Transpose,
+    /// The lines of each selection sorted, or of the whole text with one
+    /// cursor on one line, as `Intl.Collator` orders them
+    /// (`editor.action.sortLinesAscending`).
+    SortLinesAscending,
+    /// The same, in reverse (`editor.action.sortLinesDescending`).
+    SortLinesDescending,
+    /// Each selection's lines with only the first of any the same, or the
+    /// whole text's with one cursor on one line
+    /// (`editor.action.removeDuplicateLines`).
+    DeleteDuplicateLines,
+    /// Each selection's lines in reverse order, or the whole text's with
+    /// one cursor on one line (`editor.action.reverseLines`).
+    ReverseLines,
+    /// The blanks at the ends of lines deleted
+    /// (`editor.action.trimTrailingWhitespace`).
+    TrimTrailingWhitespace {
+        /// Keep the blanks before a cursor on its line (VS Code's, saving
+        /// automatically).
+        keep_at_cursors: bool,
+    },
+    /// Each selection, or the word at each caret, changed to a case
+    /// (`editor.action.transformToUppercase` and the others).
+    TransformCase(crate::Case),
     /// Backspace (`deleteLeft`).
     DeleteLeft,
     /// Delete (`deleteRight`).
@@ -636,6 +659,14 @@ impl<'l> Editor<'l> {
             DeleteAllRight => self.delete_all_right(),
             JoinLines => self.join_lines(),
             Transpose => self.transpose(),
+            SortLinesAscending => self.sort_lines(false),
+            SortLinesDescending => self.sort_lines(true),
+            DeleteDuplicateLines => self.delete_duplicate_lines(),
+            ReverseLines => self.reverse_lines(),
+            TrimTrailingWhitespace { keep_at_cursors } => {
+                self.trim_trailing_whitespace(keep_at_cursors)
+            }
+            TransformCase(case) => self.transform_case(case),
             DeleteLeft => self.delete_left(),
             DeleteRight => self.delete_right(),
             Cut => self.cut(),

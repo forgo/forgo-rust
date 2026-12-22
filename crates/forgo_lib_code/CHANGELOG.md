@@ -55,3 +55,9 @@ The first release (not yet published).
   `InsertLineAfter`, `DeleteAllLeft`, `DeleteAllRight`, `JoinLines` and
   `Transpose`. VS Code's copy-lines tests, 11 of its 16 move-lines tests
   and 29 more of its line-operation cases are ported.
+- Sorting and the other whole-line commands: `SortLinesAscending`,
+  `SortLinesDescending` (in `Intl.Collator`'s order), `DeleteDuplicateLines`,
+  `ReverseLines`, `TrimTrailingWhitespace` and `TransformCase` with `Case`
+  (upper, lower, title, snake, camel, Pascal and kebab, by VS Code's own
+  patterns). All 55 of VS Code's line-operation cases are ported, and its
+  sort-lines and trim-whitespace tests.

@@ -14,5 +14,7 @@ mod lines;
 mod move_lines;
 mod multicursor;
 mod shift_command;
+mod sort_lines;
+mod trim_trailing_whitespace;
 mod undo_stops;
 mod words;

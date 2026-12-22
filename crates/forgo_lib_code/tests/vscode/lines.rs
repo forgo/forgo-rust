@@ -2,11 +2,12 @@
 //! deleting to a line's start or end (`DeleteAllLeft`, `DeleteAllRight`),
 //! joining lines (`JoinLines`), transposing (`Transpose`), inserting lines
 //! (`InsertLineBefore`, `InsertLineAfter`), indenting (`IndentLines`) and
-//! deleting lines (`DeleteLines`). Sorting, reversing, removing duplicates
-//! and changing case come next.
+//! deleting lines (`DeleteLines`), sorting (`SortLinesAscending`,
+//! `SortLinesDescending`), removing duplicates (`DeleteDuplicateLines`),
+//! reversing (`ReverseLines`) and changing case (`TransformCase`).
 
 use crate::harness::*;
-use forgo_lib_code::{Command, Options};
+use forgo_lib_code::{Case, Command, Options};
 
 /// Tabs for indentation, as `createTextModel`'s `insertSpaces: false`.
 fn tabs() -> Options {
@@ -561,4 +562,555 @@ fn multicursor_1() {
     ];
     assert_eq!(t.value(), expected.join("\n"));
     t.assert_cursor(&[pos(4, 1), pos(9, 1), pos(14, 1)]);
+}
+
+// SortLinesAscendingAction, SortLinesDescendingAction
+
+#[test]
+fn should_sort_selected_lines_in_ascending_order() {
+    let mut t = lines(&["omicron", "beta", "alpha"]);
+    t.set_selections(&[sel(1, 1, 3, 5)]);
+    t.run(Command::SortLinesAscending);
+    assert_eq!(t.value(), "alpha\nbeta\nomicron");
+    t.assert_cursor(&[sel(1, 1, 3, 7)]);
+}
+
+#[test]
+fn should_sort_lines_in_ascending_order() {
+    let mut t = lines(&["omicron", "beta", "alpha"]);
+    t.run(Command::SortLinesAscending);
+    assert_eq!(t.value(), "alpha\nbeta\nomicron");
+}
+
+#[test]
+fn should_sort_multiple_selections_in_ascending_order() {
+    let mut t = lines(&["omicron", "beta", "alpha", "", "omicron", "beta", "alpha"]);
+    t.set_selections(&[sel(1, 1, 3, 5), sel(5, 1, 7, 5)]);
+    t.run(Command::SortLinesAscending);
+    assert_eq!(t.value(), "alpha\nbeta\nomicron\n\nalpha\nbeta\nomicron");
+    t.assert_cursor(&[sel(1, 1, 3, 7), sel(5, 1, 7, 7)]);
+}
+
+#[test]
+fn sort_applies_to_whole_document_when_selection_is_single_line() {
+    let mut t = lines(&["omicron", "beta", "alpha"]);
+    t.set_selections(&[sel(2, 1, 2, 4)]);
+    t.run(Command::SortLinesAscending);
+    assert_eq!(t.value(), "alpha\nbeta\nomicron");
+}
+
+#[test]
+fn should_sort_selected_lines_in_descending_order() {
+    let mut t = lines(&["alpha", "beta", "omicron"]);
+    t.set_selections(&[sel(1, 1, 3, 7)]);
+    t.run(Command::SortLinesDescending);
+    assert_eq!(t.value(), "omicron\nbeta\nalpha");
+    t.assert_cursor(&[sel(1, 1, 3, 5)]);
+}
+
+#[test]
+fn should_sort_multiple_selections_in_descending_order() {
+    let mut t = lines(&["alpha", "beta", "omicron", "", "alpha", "beta", "omicron"]);
+    t.set_selections(&[sel(1, 1, 3, 7), sel(5, 1, 7, 7)]);
+    t.run(Command::SortLinesDescending);
+    assert_eq!(t.value(), "omicron\nbeta\nalpha\n\nomicron\nbeta\nalpha");
+    t.assert_cursor(&[sel(1, 1, 3, 5), sel(5, 1, 7, 5)]);
+}
+
+// DeleteDuplicateLinesAction
+
+#[test]
+fn should_remove_duplicate_lines_within_selection() {
+    let mut t = lines(&["alpha", "beta", "beta", "beta", "alpha", "omicron"]);
+    t.set_selections(&[sel(1, 3, 6, 4)]);
+    t.run(Command::DeleteDuplicateLines);
+    assert_eq!(t.value(), "alpha\nbeta\nomicron");
+    t.assert_cursor(&[sel(1, 1, 3, 8)]);
+}
+
+#[test]
+fn should_remove_duplicate_lines() {
+    let mut t = lines(&["alpha", "beta", "beta", "beta", "alpha", "omicron"]);
+    t.run(Command::DeleteDuplicateLines);
+    assert_eq!(t.value(), "alpha\nbeta\nomicron");
+    assert!(t.e.selections()[0].is_empty());
+}
+
+#[test]
+fn should_remove_duplicate_lines_in_multiple_selections() {
+    let mut t = lines(&[
+        "alpha", "beta", "beta", "omicron", "", "alpha", "alpha", "beta",
+    ]);
+    t.set_selections(&[sel(1, 2, 4, 3), sel(6, 2, 8, 3)]);
+    t.run(Command::DeleteDuplicateLines);
+    assert_eq!(t.value(), "alpha\nbeta\nomicron\n\nalpha\nbeta");
+    t.assert_cursor(&[sel(1, 1, 3, 8), sel(5, 1, 6, 5)]);
+}
+
+#[test]
+fn duplicates_applies_to_whole_document_when_selection_is_single_line() {
+    let mut t = lines(&["alpha", "beta", "alpha", "omicron"]);
+    t.set_selections(&[sel(2, 1, 2, 2)]);
+    t.run(Command::DeleteDuplicateLines);
+    assert_eq!(t.value(), "alpha\nbeta\nomicron");
+}
+
+// ReverseLinesAction
+
+#[test]
+fn reverses_lines() {
+    let mut t = lines(&["alice", "bob", "charlie"]);
+    t.run(Command::ReverseLines);
+    assert_eq!(t.value(), "charlie\nbob\nalice");
+}
+
+#[test]
+fn excludes_empty_last_line() {
+    let mut t = lines(&["alice", "bob", "charlie", ""]);
+    t.run(Command::ReverseLines);
+    assert_eq!(t.value(), "charlie\nbob\nalice\n");
+}
+
+#[test]
+fn updates_cursor() {
+    let mut t = lines(&["alice", "bob", "charlie"]);
+    t.move_to(3, 3, false);
+    t.run(Command::ReverseLines);
+    t.assert_cursor(&[pos(1, 3)]);
+}
+
+#[test]
+fn preserves_cursor_on_empty_last_line() {
+    let mut t = lines(&["alice", "bob", "charlie", ""]);
+    t.move_to(4, 1, false);
+    t.run(Command::ReverseLines);
+    t.assert_cursor(&[pos(4, 1)]);
+}
+
+#[test]
+fn preserves_selected_text_when_selections_do_not_span_lines() {
+    let mut t = lines(&["alice", "bob", "charlie", ""]);
+    let selections = [sel(1, 1, 1, 3), sel(2, 1, 2, 4), sel(3, 1, 3, 5)];
+    t.set_selections(&selections);
+    let texts = |t: &Ed| -> Vec<String> {
+        t.e.selections()
+            .iter()
+            .map(|s| t.e.text().slice(s.start(), s.end()))
+            .collect()
+    };
+    assert_eq!(texts(&t), ["al", "bob", "char"]);
+    t.run(Command::ReverseLines);
+    assert_eq!(texts(&t), ["al", "bob", "char"]);
+}
+
+#[test]
+fn reverses_lines_within_selection() {
+    let mut t = lines(&["line1", "line2", "line3", "line4", "line5"]);
+    t.set_selections(&[sel(2, 1, 4, 6)]);
+    t.run(Command::ReverseLines);
+    assert_eq!(t.value(), "line1\nline4\nline3\nline2\nline5");
+}
+
+#[test]
+fn reverses_lines_within_partial_selection() {
+    let mut t = lines(&["line1", "line2", "line3", "line4", "line5"]);
+    t.set_selections(&[sel(2, 3, 4, 3)]);
+    t.run(Command::ReverseLines);
+    assert_eq!(t.value(), "line1\nline4\nline3\nline2\nline5");
+}
+
+#[test]
+fn reverses_lines_with_multiple_selections() {
+    let mut t = lines(&["line1", "line2", "line3", "line4", "line5", "line6"]);
+    t.set_selections(&[sel(1, 1, 2, 6), sel(4, 1, 5, 6)]);
+    t.run(Command::ReverseLines);
+    assert_eq!(t.value(), "line2\nline1\nline3\nline5\nline4\nline6");
+}
+
+#[test]
+fn updates_selection_positions_after_reversal() {
+    let mut t = lines(&["line1", "line2", "line3", "line4"]);
+    t.set_selections(&[sel(1, 2, 3, 3)]);
+    t.run(Command::ReverseLines);
+    t.assert_cursor(&[sel(3, 2, 1, 3)]);
+}
+
+#[test]
+fn reverse_applies_to_whole_document_when_selection_is_single_line() {
+    let mut t = lines(&["line1", "line2", "line3"]);
+    t.set_selections(&[sel(2, 1, 2, 6)]);
+    t.run(Command::ReverseLines);
+    assert_eq!(t.value(), "line3\nline2\nline1");
+}
+
+#[test]
+fn excludes_end_line_when_selection_ends_at_column_1() {
+    let mut t = lines(&["line1", "line2", "line3", "line4", "line5"]);
+    t.set_selections(&[sel(2, 1, 4, 1)]);
+    t.run(Command::ReverseLines);
+    assert_eq!(t.value(), "line1\nline3\nline2\nline4\nline5");
+}
+
+#[test]
+fn reverse_applies_to_whole_document_when_selection_is_single_line_2() {
+    let mut t = lines(&["omicron", "beta", "alpha"]);
+    t.set_selections(&[sel(2, 1, 2, 4)]);
+    t.run(Command::ReverseLines);
+    assert_eq!(t.value(), "alpha\nbeta\nomicron");
+}
+
+#[test]
+fn toggle_case() {
+    let mut t = lines(&[
+        "hello world",
+        "öçşğü",
+        "parseHTMLString",
+        "getElementById",
+        "insertHTML",
+        "PascalCase",
+        "CSSSelectorsList",
+        "iD",
+        "tEST",
+        "öçşÖÇŞğüĞÜ",
+        "audioConverter.convertM4AToMP3();",
+        "snake_case",
+        "Capital_Snake_Case",
+        "function helloWorld() {\nreturn someGlobalObject.printHelloWorld(\"en\", \"utf-8\");\n}\nhelloWorld();",
+        "'JavaScript'",
+        "parseHTML4String",
+        "_accessor: ServicesAccessor",
+    ]);
+    t.set_selections(&[sel(1, 1, 1, 12)]);
+    t.run(Command::TransformCase(Case::Upper));
+    assert_eq!(t.line(1), "HELLO WORLD");
+    t.assert_cursor(&[sel(1, 1, 1, 12)]);
+    t.set_selections(&[sel(1, 1, 1, 12)]);
+    t.run(Command::TransformCase(Case::Lower));
+    assert_eq!(t.line(1), "hello world");
+    t.assert_cursor(&[sel(1, 1, 1, 12)]);
+    t.set_selections(&[sel(1, 3, 1, 3)]);
+    t.run(Command::TransformCase(Case::Upper));
+    assert_eq!(t.line(1), "HELLO world");
+    t.assert_cursor(&[sel(1, 3, 1, 3)]);
+    t.set_selections(&[sel(1, 4, 1, 4)]);
+    t.run(Command::TransformCase(Case::Lower));
+    assert_eq!(t.line(1), "hello world");
+    t.assert_cursor(&[sel(1, 4, 1, 4)]);
+    t.set_selections(&[sel(1, 1, 1, 12)]);
+    t.run(Command::TransformCase(Case::Title));
+    assert_eq!(t.line(1), "Hello World");
+    t.assert_cursor(&[sel(1, 1, 1, 12)]);
+    t.set_selections(&[sel(2, 1, 2, 6)]);
+    t.run(Command::TransformCase(Case::Upper));
+    assert_eq!(t.line(2), "ÖÇŞĞÜ");
+    t.assert_cursor(&[sel(2, 1, 2, 6)]);
+    t.set_selections(&[sel(2, 1, 2, 6)]);
+    t.run(Command::TransformCase(Case::Lower));
+    assert_eq!(t.line(2), "öçşğü");
+    t.assert_cursor(&[sel(2, 1, 2, 6)]);
+    t.set_selections(&[sel(2, 1, 2, 6)]);
+    t.run(Command::TransformCase(Case::Title));
+    assert_eq!(t.line(2), "Öçşğü");
+    t.assert_cursor(&[sel(2, 1, 2, 6)]);
+    t.set_selections(&[sel(3, 1, 3, 16)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(t.line(3), "parse_html_string");
+    t.assert_cursor(&[sel(3, 1, 3, 18)]);
+    t.set_selections(&[sel(4, 1, 4, 15)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(t.line(4), "get_element_by_id");
+    t.assert_cursor(&[sel(4, 1, 4, 18)]);
+    t.set_selections(&[sel(5, 1, 5, 11)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(t.line(5), "insert_html");
+    t.assert_cursor(&[sel(5, 1, 5, 12)]);
+    t.set_selections(&[sel(6, 1, 6, 11)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(t.line(6), "pascal_case");
+    t.assert_cursor(&[sel(6, 1, 6, 12)]);
+    t.set_selections(&[sel(7, 1, 7, 17)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(t.line(7), "css_selectors_list");
+    t.assert_cursor(&[sel(7, 1, 7, 19)]);
+    t.set_selections(&[sel(8, 1, 8, 3)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(t.line(8), "i_d");
+    t.assert_cursor(&[sel(8, 1, 8, 4)]);
+    t.set_selections(&[sel(9, 1, 9, 5)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(t.line(9), "t_est");
+    t.assert_cursor(&[sel(9, 1, 9, 6)]);
+    t.set_selections(&[sel(10, 1, 10, 11)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(t.line(10), "öçş_öç_şğü_ğü");
+    t.assert_cursor(&[sel(10, 1, 10, 14)]);
+    t.set_selections(&[sel(11, 1, 11, 34)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(t.line(11), "audio_converter.convert_m4a_to_mp3();");
+    t.assert_cursor(&[sel(11, 1, 11, 38)]);
+    t.set_selections(&[sel(12, 1, 12, 11)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(t.line(12), "snake_case");
+    t.assert_cursor(&[sel(12, 1, 12, 11)]);
+    t.set_selections(&[sel(13, 1, 13, 19)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(t.line(13), "capital_snake_case");
+    t.assert_cursor(&[sel(13, 1, 13, 19)]);
+    t.set_selections(&[sel(14, 1, 17, 14)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(
+        t.in_range(sel(14, 1, 17, 15)),
+        "function hello_world() {\nreturn some_global_object.print_hello_world(\"en\", \"utf-8\");\n}\nhello_world();"
+    );
+    t.assert_cursor(&[sel(14, 1, 17, 15)]);
+    t.set_selections(&[sel(18, 1, 18, 13)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(t.line(18), "'java_script'");
+    t.assert_cursor(&[sel(18, 1, 18, 14)]);
+    t.set_selections(&[sel(19, 1, 19, 17)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(t.line(19), "parse_html4_string");
+    t.assert_cursor(&[sel(19, 1, 19, 19)]);
+    t.set_selections(&[sel(20, 1, 20, 28)]);
+    t.run(Command::TransformCase(Case::Snake));
+    assert_eq!(t.line(20), "_accessor: services_accessor");
+    t.assert_cursor(&[sel(20, 1, 20, 29)]);
+
+    let mut t = lines(&[
+        "foO baR BaZ",
+        "foO'baR'BaZ",
+        "foO[baR]BaZ",
+        "foO`baR~BaZ",
+        "foO^baR%BaZ",
+        "foO$baR!BaZ",
+        "'physician's assistant'",
+    ]);
+    t.set_selections(&[sel(1, 1, 1, 12)]);
+    t.run(Command::TransformCase(Case::Title));
+    assert_eq!(t.line(1), "Foo Bar Baz");
+    t.set_selections(&[sel(2, 1, 2, 12)]);
+    t.run(Command::TransformCase(Case::Title));
+    assert_eq!(t.line(2), "Foo'bar'baz");
+    t.set_selections(&[sel(3, 1, 3, 12)]);
+    t.run(Command::TransformCase(Case::Title));
+    assert_eq!(t.line(3), "Foo[Bar]Baz");
+    t.set_selections(&[sel(4, 1, 4, 12)]);
+    t.run(Command::TransformCase(Case::Title));
+    assert_eq!(t.line(4), "Foo`Bar~Baz");
+    t.set_selections(&[sel(5, 1, 5, 12)]);
+    t.run(Command::TransformCase(Case::Title));
+    assert_eq!(t.line(5), "Foo^Bar%Baz");
+    t.set_selections(&[sel(6, 1, 6, 12)]);
+    t.run(Command::TransformCase(Case::Title));
+    assert_eq!(t.line(6), "Foo$Bar!Baz");
+    t.set_selections(&[sel(7, 1, 7, 23)]);
+    t.run(Command::TransformCase(Case::Title));
+    assert_eq!(t.line(7), "'Physician's Assistant'");
+
+    let mut t = lines(&[
+        "camel from words",
+        "from_snake_case",
+        "from-kebab-case",
+        "alreadyCamel",
+        "ReTain_some_CAPitalization",
+        "my_var.test_function()",
+        "öçş_öç_şğü_ğü",
+        "XMLHttpRequest",
+        "\tfunction hello_world() {",
+        "\t\treturn some_global_object;",
+        "\t}",
+    ]);
+    t.set_selections(&[sel(1, 1, 1, 18)]);
+    t.run(Command::TransformCase(Case::Camel));
+    assert_eq!(t.line(1), "camelFromWords");
+    t.set_selections(&[sel(2, 1, 2, 15)]);
+    t.run(Command::TransformCase(Case::Camel));
+    assert_eq!(t.line(2), "fromSnakeCase");
+    t.set_selections(&[sel(3, 1, 3, 15)]);
+    t.run(Command::TransformCase(Case::Camel));
+    assert_eq!(t.line(3), "fromKebabCase");
+    t.set_selections(&[sel(4, 1, 4, 12)]);
+    t.run(Command::TransformCase(Case::Camel));
+    assert_eq!(t.line(4), "alreadyCamel");
+    t.set_selections(&[sel(5, 1, 5, 26)]);
+    t.run(Command::TransformCase(Case::Camel));
+    assert_eq!(t.line(5), "reTainSomeCAPitalization");
+    t.set_selections(&[sel(6, 1, 6, 23)]);
+    t.run(Command::TransformCase(Case::Camel));
+    assert_eq!(t.line(6), "myVar.testFunction()");
+    t.set_selections(&[sel(7, 1, 7, 14)]);
+    t.run(Command::TransformCase(Case::Camel));
+    assert_eq!(t.line(7), "öçşÖçŞğüĞü");
+    t.set_selections(&[sel(8, 1, 8, 14)]);
+    t.run(Command::TransformCase(Case::Camel));
+    assert_eq!(t.line(8), "XMLHttpRequest");
+    t.set_selections(&[sel(9, 1, 11, 2)]);
+    t.run(Command::TransformCase(Case::Camel));
+    assert_eq!(
+        t.in_range(sel(9, 1, 11, 3)),
+        "\tfunction helloWorld() {\n\t\treturn someGlobalObject;\n\t}"
+    );
+
+    let mut t = lines(&["", "   "]);
+    t.set_selections(&[sel(1, 1, 1, 1)]);
+    t.run(Command::TransformCase(Case::Upper));
+    assert_eq!(t.line(1), "");
+    t.assert_cursor(&[sel(1, 1, 1, 1)]);
+    t.set_selections(&[sel(1, 1, 1, 1)]);
+    t.run(Command::TransformCase(Case::Lower));
+    assert_eq!(t.line(1), "");
+    t.assert_cursor(&[sel(1, 1, 1, 1)]);
+    t.set_selections(&[sel(2, 2, 2, 2)]);
+    t.run(Command::TransformCase(Case::Upper));
+    assert_eq!(t.line(2), "   ");
+    t.assert_cursor(&[sel(2, 2, 2, 2)]);
+    t.set_selections(&[sel(2, 2, 2, 2)]);
+    t.run(Command::TransformCase(Case::Lower));
+    assert_eq!(t.line(2), "   ");
+    t.assert_cursor(&[sel(2, 2, 2, 2)]);
+
+    let mut t = lines(&[
+        "hello world",
+        "öçşğü",
+        "parseHTMLString",
+        "getElementById",
+        "PascalCase",
+        "öçşÖÇŞğüĞÜ",
+        "audioConverter.convertM4AToMP3();",
+        "Capital_Snake_Case",
+        "parseHTML4String",
+        "_accessor: ServicesAccessor",
+        "Kebab-Case",
+    ]);
+    t.set_selections(&[sel(1, 1, 1, 12)]);
+    t.run(Command::TransformCase(Case::Kebab));
+    assert_eq!(t.line(1), "hello world");
+    t.assert_cursor(&[sel(1, 1, 1, 12)]);
+    t.set_selections(&[sel(2, 1, 2, 6)]);
+    t.run(Command::TransformCase(Case::Kebab));
+    assert_eq!(t.line(2), "öçşğü");
+    t.assert_cursor(&[sel(2, 1, 2, 6)]);
+    t.set_selections(&[sel(3, 1, 3, 16)]);
+    t.run(Command::TransformCase(Case::Kebab));
+    assert_eq!(t.line(3), "parse-html-string");
+    t.assert_cursor(&[sel(3, 1, 3, 18)]);
+    t.set_selections(&[sel(4, 1, 4, 15)]);
+    t.run(Command::TransformCase(Case::Kebab));
+    assert_eq!(t.line(4), "get-element-by-id");
+    t.assert_cursor(&[sel(4, 1, 4, 18)]);
+    t.set_selections(&[sel(5, 1, 5, 11)]);
+    t.run(Command::TransformCase(Case::Kebab));
+    assert_eq!(t.line(5), "pascal-case");
+    t.assert_cursor(&[sel(5, 1, 5, 12)]);
+    t.set_selections(&[sel(6, 1, 6, 11)]);
+    t.run(Command::TransformCase(Case::Kebab));
+    assert_eq!(t.line(6), "öçş-öç-şğü-ğü");
+    t.assert_cursor(&[sel(6, 1, 6, 14)]);
+    t.set_selections(&[sel(7, 1, 7, 34)]);
+    t.run(Command::TransformCase(Case::Kebab));
+    assert_eq!(t.line(7), "audio-converter.convert-m4a-to-mp3();");
+    t.assert_cursor(&[sel(7, 1, 7, 38)]);
+    t.set_selections(&[sel(8, 1, 8, 19)]);
+    t.run(Command::TransformCase(Case::Kebab));
+    assert_eq!(t.line(8), "capital-snake-case");
+    t.assert_cursor(&[sel(8, 1, 8, 19)]);
+    t.set_selections(&[sel(9, 1, 9, 17)]);
+    t.run(Command::TransformCase(Case::Kebab));
+    assert_eq!(t.line(9), "parse-html4-string");
+    t.assert_cursor(&[sel(9, 1, 9, 19)]);
+    t.set_selections(&[sel(10, 1, 10, 28)]);
+    t.run(Command::TransformCase(Case::Kebab));
+    assert_eq!(t.line(10), "_accessor: services-accessor");
+    t.assert_cursor(&[sel(10, 1, 10, 29)]);
+    t.set_selections(&[sel(11, 1, 11, 11)]);
+    t.run(Command::TransformCase(Case::Kebab));
+    assert_eq!(t.line(11), "kebab-case");
+    t.assert_cursor(&[sel(11, 1, 11, 11)]);
+
+    let mut t = lines(&[
+        "hello world",
+        "öçşğü",
+        "parseHTMLString",
+        "getElementById",
+        "PascalCase",
+        "öçşÖÇŞğüĞÜ",
+        "audioConverter.convertM4AToMP3();",
+        "Capital_Snake_Case",
+        "parseHTML4String",
+        "Kebab-Case",
+        "FOO_BAR",
+        "FOO BAR A",
+        "xML_HTTP-reQUEsT",
+        "ÉCOLE",
+        "ΩMEGA_CASE",
+        "ДОМ_ТЕСТ",
+    ]);
+    t.set_selections(&[sel(1, 1, 1, 12)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(1), "HelloWorld");
+    t.assert_cursor(&[sel(1, 1, 1, 11)]);
+    t.set_selections(&[sel(2, 1, 2, 6)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(2), "Öçşğü");
+    t.assert_cursor(&[sel(2, 1, 2, 6)]);
+    t.set_selections(&[sel(3, 1, 3, 16)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(3), "ParseHTMLString");
+    t.assert_cursor(&[sel(3, 1, 3, 16)]);
+    t.set_selections(&[sel(4, 1, 4, 15)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(4), "GetElementById");
+    t.assert_cursor(&[sel(4, 1, 4, 15)]);
+    t.set_selections(&[sel(5, 1, 5, 11)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(5), "PascalCase");
+    t.assert_cursor(&[sel(5, 1, 5, 11)]);
+    t.set_selections(&[sel(6, 1, 6, 11)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(6), "ÖçşÖÇŞğüĞÜ");
+    t.assert_cursor(&[sel(6, 1, 6, 11)]);
+    t.set_selections(&[sel(7, 1, 7, 34)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(7), "AudioConverter.ConvertM4AToMP3();");
+    t.assert_cursor(&[sel(7, 1, 7, 34)]);
+    t.set_selections(&[sel(8, 1, 8, 19)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(8), "CapitalSnakeCase");
+    t.assert_cursor(&[sel(8, 1, 8, 17)]);
+    t.set_selections(&[sel(9, 1, 9, 17)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(9), "ParseHTML4String");
+    t.assert_cursor(&[sel(9, 1, 9, 17)]);
+    t.set_selections(&[sel(10, 1, 10, 11)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(10), "KebabCase");
+    t.assert_cursor(&[sel(10, 1, 10, 10)]);
+    t.set_selections(&[sel(9, 1, 10, 11)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.in_range(sel(9, 1, 10, 11)), "ParseHTML4String\nKebabCase");
+    t.assert_cursor(&[sel(9, 1, 10, 10)]);
+    t.set_selections(&[sel(11, 1, 11, 8)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(11), "FooBar");
+    t.assert_cursor(&[sel(11, 1, 11, 7)]);
+    t.set_selections(&[sel(12, 1, 12, 10)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(12), "FooBarA");
+    t.assert_cursor(&[sel(12, 1, 12, 8)]);
+    t.set_selections(&[sel(13, 1, 13, 17)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(13), "XmlHttpReQUEsT");
+    t.assert_cursor(&[sel(13, 1, 13, 15)]);
+    t.set_selections(&[sel(14, 1, 14, 6)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(14), "École");
+    t.assert_cursor(&[sel(14, 1, 14, 6)]);
+    t.set_selections(&[sel(15, 1, 15, 11)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(15), "ΩmegaCase");
+    t.assert_cursor(&[sel(15, 1, 15, 10)]);
+    t.set_selections(&[sel(16, 1, 16, 9)]);
+    t.run(Command::TransformCase(Case::Pascal));
+    assert_eq!(t.line(16), "ДомТест");
+    t.assert_cursor(&[sel(16, 1, 16, 8)]);
 }

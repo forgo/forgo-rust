@@ -11,6 +11,7 @@ readme = "README.md"
 
 [dependencies]
 forgo_lib_languages = { path = "../forgo_lib_languages", default-features = false }
+forgo_lib_regex = { path = "../forgo_lib_regex" }
 forgo_lib_syntax_highlight = { path = "../forgo_lib_syntax_highlight", default-features = false }
 forgo_lib_text = { path = "../forgo_lib_text" }
 

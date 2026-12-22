@@ -115,6 +115,24 @@ impl Track {
             end_down: 0,
         }
     }
+
+    /// Selection `s` carried through edits that aren't its command's, as
+    /// VS Code's cursors follow their markers (`readSelectionFromMarkers`):
+    /// a selection grows at its edges, and a caret moves past text put in
+    /// at it.
+    pub(crate) fn outside(s: Selection) -> Track {
+        Track {
+            selection: s,
+            stickiness: if s.is_empty() {
+                Stickiness::GrowsAfter
+            } else {
+                Stickiness::AlwaysGrows
+            },
+            keep_start: false,
+            start_down: 0,
+            end_down: 0,
+        }
+    }
 }
 
 /// How VS Code tracks selection `s` through a command's edits

@@ -104,7 +104,8 @@ ported cases read as they do in VS Code.
      copy-lines and move-lines tests, and its line-operation tests for
      these;
    - sort, reverse, remove duplicates, trim trailing whitespace and change
-     case. Ported: the rest of the line-operation tests.
+     case (done). Ported: the rest of the line-operation tests, and VS
+     Code's sort-lines and trim-whitespace tests.
 5. **The language's rules at every cursor**: pairs, surrounding, Enter and
    comments, with VS Code's all-or-nothing rule across cursors. Ported:
    the tests that need a language configuration.

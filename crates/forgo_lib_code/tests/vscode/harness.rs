@@ -181,6 +181,12 @@ impl Ed {
         self.e.text().to_string()
     }
 
+    /// The text between two places (VS Code's `model.getValueInRange`).
+    pub fn in_range(&self, [al, ac, hl, hc]: [usize; 4]) -> String {
+        let (a, b) = (self.at(al, ac), self.at(hl, hc));
+        self.e.text().slice(a.min(b), a.max(b))
+    }
+
     /// The text, lines joined with `\n` (VS Code's `getValue(EndOfLinePreference.LF)`).
     pub fn value(&self) -> String {
         let t = self.e.text();

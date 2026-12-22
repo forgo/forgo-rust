@@ -49,6 +49,7 @@
 #[doc = include_str!("../README.md")]
 pub struct ReadmeDoctests;
 
+mod case;
 mod document;
 mod editing;
 mod editor;
@@ -61,6 +62,7 @@ mod multicursor;
 mod outline;
 mod words;
 
+pub use case::Case;
 pub use document::{Bracket, Document};
 pub use editing::Typing;
 pub use editor::{Command, Direction, Editor, Options, Unit};
