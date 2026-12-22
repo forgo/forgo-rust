@@ -2,18 +2,20 @@
 // element. Nothing is parsed as HTML.
 
 import { Document } from "./document.js";
+import { colors } from "./highlighting.js";
 
 /**
  * A function from a text and its language to nodes making up the text, a
  * `<span class="tok tok-<role>">` for each piece with a role
  * (`<forgo-code>`'s own classes), or with a built-in VS Code `theme`, a span
- * in its exact style. The language is one built in, or loaded before
+ * in its exact style. The function's `colors` are the theme's `{ foreground,
+ * background }`, or null. The language is one built in, or loaded before
  * (`loadLanguage`).
  *
  *   codeElement.highlighter = highlighter({ theme: "one-dark-pro" });
  */
 export function highlighter({ theme = null } = {}) {
-  return (text, language) => {
+  const highlight = (text, language) => {
     const doc = new Document(text, language);
     try {
       doc.theme = theme;
@@ -37,4 +39,7 @@ export function highlighter({ theme = null } = {}) {
       doc.free();
     }
   };
+  const [foreground, background] = theme ? colors(theme) : [];
+  highlight.colors = theme ? { foreground, background } : null;
+  return highlight;
 }

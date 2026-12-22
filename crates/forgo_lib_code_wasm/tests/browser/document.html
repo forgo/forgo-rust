@@ -42,6 +42,7 @@
     const plain = show();
     check("the nodes make up the text", plain.textContent === source && !plain.querySelector("img"));
     check("by role", plain.querySelector(".tok.tok-keyword")?.textContent === "let" && plain.querySelector(".tok-comment")?.textContent === "// é");
+    check("the theme's background", hl.highlighter({ theme: "one-dark-pro" }).colors.background === "#282c34" && hl.highlighter().colors === null);
     const themed = show({ theme: "one-dark-pro" });
     check("in a theme", themed.textContent === source && getComputedStyle(themed.querySelector("span")).color === "rgb(198, 120, 221)");
   } catch (e) {
