@@ -61,3 +61,8 @@ The first release (not yet published).
   (upper, lower, title, snake, camel, Pascal and kebab, by VS Code's own
   patterns). All 55 of VS Code's line-operation cases are ported, and its
   sort-lines and trim-whitespace tests.
+- Enter, Tab and indenting lines by the language's rules at every cursor,
+  as VS Code applies them: on-enter rules, brackets and indentation
+  rules, read with the brackets in strings, comments and regexes left
+  out; `Options::auto_indent` (`AutoIndent`). 31 of VS Code's cases for
+  them are ported, and the last two of its `ShiftCommand` tests.

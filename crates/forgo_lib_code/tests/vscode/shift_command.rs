@@ -1,7 +1,6 @@
 //! VS Code's `shiftCommand.test.ts`, "Editor Commands - ShiftCommand":
 //! indenting and outdenting lines (`IndentLines`, `Outdent`), with tabs of
-//! 4 and indents of 4 as VS Code's helpers set them. Left out: #348 and
-//! #1609, which need a language's Enter rules (step 3e).
+//! 4 and indents of 4 as VS Code's helpers set them.
 
 use crate::harness::*;
 use forgo_lib_code::{Command, Options};
@@ -786,4 +785,79 @@ fn bug_16815_shift_tab_doesn_t_go_back_to_tabstop() {
             }
         }
     }
+}
+
+/// VS Code's `DocBlockCommentMode`: brackets, and JavaScript's on-enter
+/// rules (`javascriptOnEnterRules`).
+const DOC_BLOCK_COMMENTS: &str = r#"{"brackets": [["(", ")"], ["{", "}"], ["[", "]"]], "onEnterRules": [{"beforeText": "^\\s*\\/\\*\\*(?!\\/)([^\\*]|\\*(?!\\/))*$", "afterText": "^\\s*\\*\\/$", "action": {"indent": "indentOutdent", "appendText": " * "}}, {"beforeText": "^\\s*\\/\\*\\*(?!\\/)([^\\*]|\\*(?!\\/))*$", "action": {"indent": "none", "appendText": " * "}}, {"beforeText": "^(\\t|[ ])*[ ]\\*([ ]([^\\*]|\\*(?!\\/))*)?$", "previousLineText": "(?=^(\\s*(\\/\\*\\*|\\*)).*)(?=(?!(\\s*\\*\\/)))", "action": {"indent": "none", "appendText": "* "}}, {"beforeText": "^(\\t|[ ])*[ ]\\*\\/\\s*$", "action": {"indent": "none", "removeText": 1}}, {"beforeText": "^(\\t|[ ])*[ ]\\*[^/]*\\*\\/\\s*$", "action": {"indent": "none", "removeText": 1}}, {"beforeText": "^\\s*(\\bcase\\s.+:|\\bdefault:)$", "afterText": "^(?!\\s*(\\bcase\\b|\\bdefault\\b))", "action": {"indent": "indent"}}, {"previousLineText": "^\\s*(((else ?)?if|for|while)\\s*\\(.*\\)\\s*|else\\s*)$", "beforeText": "^\\s+([^{i\\s]|i(?!f\\b))", "action": {"indent": "outdent"}}, {"beforeText": "^.*\\([^\\)]*$", "afterText": "^\\s*\\).*$", "action": {"indent": "indentOutdent", "appendText": "\t"}}, {"beforeText": "^.*\\{[^\\}]*$", "afterText": "^\\s*\\}.*$", "action": {"indent": "indentOutdent", "appendText": "\t"}}, {"beforeText": "^.*\\[[^\\]]*$", "afterText": "^\\s*\\].*$", "action": {"indent": "indentOutdent", "appendText": "\t"}}]}"#;
+
+/// `run` in `DocBlockCommentMode`, with tab stops.
+#[track_caller]
+fn run_doc(
+    unshift: bool,
+    lines: &[&str],
+    selection: [usize; 4],
+    expected: &[&str],
+    after: [usize; 4],
+) {
+    let language = language(DOC_BLOCK_COMMENTS, "[]");
+    let mut t = with_language(language, &lines.join("\n"), options(true));
+    t.set_selections(&[selection]);
+    t.run(if unshift {
+        Command::Outdent
+    } else {
+        Command::IndentLines
+    });
+    assert_eq!(t.value(), expected.join("\n"));
+    t.assert_cursor(&[after]);
+}
+
+#[test]
+fn issue_348_indenting_around_doc_block_comments() {
+    let plain = ["", "/**", " * a doc comment", " */", "function hello() {}"];
+    let indented = [
+        "",
+        "\t/**",
+        "\t * a doc comment",
+        "\t */",
+        "\tfunction hello() {}",
+    ];
+    let mut blank_indented = indented;
+    blank_indented[0] = "\t";
+    run_doc(false, &plain, sel(1, 1, 5, 20), &indented, sel(1, 1, 5, 21));
+    run_doc(true, &plain, sel(1, 1, 5, 20), &plain, sel(1, 1, 5, 20));
+    run_doc(
+        true,
+        &blank_indented,
+        sel(1, 1, 5, 21),
+        &plain,
+        sel(1, 1, 5, 20),
+    );
+}
+
+#[test]
+fn issue_1609_wrong_indentation_of_block_comments() {
+    run_doc(
+        false,
+        &[
+            "",
+            "/**",
+            " * test",
+            " *",
+            " * @type {number}",
+            " */",
+            "var foo = 0;",
+        ],
+        sel(1, 1, 7, 13),
+        &[
+            "",
+            "\t/**",
+            "\t * test",
+            "\t *",
+            "\t * @type {number}",
+            "\t */",
+            "\tvar foo = 0;",
+        ],
+        sel(1, 1, 7, 14),
+    );
 }

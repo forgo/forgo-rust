@@ -3,6 +3,7 @@
 //! VS Code's `Selection.toString()` does (`[1,1 -> 1,5]`, anchor first).
 
 use forgo_lib_code::{Command, Editor, Language, Options, Position, Selection};
+use forgo_lib_syntax_highlight::{Configuration, Grammars};
 
 /// An editor under test.
 pub struct Ed {
@@ -21,9 +22,26 @@ pub fn lines(lines: &[&str]) -> Ed {
 
 /// An editor of `text` with `options`.
 pub fn with_options(text: &str, options: Options) -> Ed {
+    with_language(Language::plain_text(), text, options)
+}
+
+/// An editor of `text` in `language`, with `options`.
+pub fn with_language(language: &'static Language, text: &str, options: Options) -> Ed {
     Ed {
-        e: Editor::with_options(Language::plain_text(), text, options),
+        e: Editor::with_options(language, text, options),
     }
+}
+
+/// A language as VS Code's tests register one: a configuration
+/// (`language-configuration.json`), and a TextMate grammar's `patterns`
+/// standing in for the test's tokenizer (`[]` for none).
+pub fn language(configuration: &str, patterns: &str) -> &'static Language {
+    let mut grammars = Grammars::new();
+    let grammar = format!(r#"{{ "scopeName": "source.test", "patterns": {patterns} }}"#);
+    let scope = grammars.add_json(&grammar).expect("a test grammar");
+    let configuration = Configuration::from_json(configuration).expect("a test configuration");
+    let language = grammars.language(&scope).expect("the test language");
+    Box::leak(Box::new(language.with_configuration(configuration)))
 }
 
 /// VS Code's `Selection(anchorLine, anchorColumn, headLine, headColumn)`.

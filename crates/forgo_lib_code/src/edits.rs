@@ -5,8 +5,10 @@
 //! `cursorDeleteOperations.ts`, `PasteOperation`, the view model's
 //! `getPlainTextToCopy`).
 
-use crate::editor::{Editor, Options};
+use crate::editor::{AutoIndent, Editor, Options};
 use crate::moves;
+use crate::rules::{DocumentLines, Lines, enter_action, indent_for_enter, leading, unshift};
+use forgo_lib_languages::{Configuration, Indent};
 use forgo_lib_text::chars::{
     column_from_visible, left_delete_offset, next_tab_stop, prev_tab_stop, visible_column,
 };
@@ -86,6 +88,9 @@ pub(crate) enum After {
     /// This selection, in the text after the edits, made valid (VS Code's
     /// `executeEdits` with the cursors' end state).
     At(Selection),
+    /// A caret lines and columns from the end of the text its first edit
+    /// put in (`ReplaceCommandWithOffsetCursorState`).
+    Offset(isize, isize),
 }
 
 /// A selection tracked through a command's edits as VS Code tracks one
@@ -187,25 +192,78 @@ impl Plan {
     }
 }
 
-/// Enter in place of `from`..`to` for the cursor at `s`, in plain text: a
-/// line break and the indentation before `from` on its line, in the
-/// editor's units, to be taken out again if the line is left as only that
-/// (VS Code's `_enter`).
+/// Enter in place of `from`..`to` for the cursor at `s` (VS Code's
+/// `_enter`): a line break and indentation by the language's on-enter
+/// rules, brackets and indentation rules, as far as `auto_indent` goes, or
+/// else the indentation before `from` on its line, in the editor's units.
+/// The indentation is taken out again if the line is left as only that.
 pub(crate) fn enter_at(
-    text: &Text,
-    options: &Options,
+    lines: &dyn Lines,
+    c: Option<&Configuration>,
+    o: &Options,
     s: Selection,
     from: Position,
     to: Position,
 ) -> Plan {
-    let line = text.line(from.line);
-    let blank = line.len() - line.trim_start_matches([' ', '\t']).len();
-    let indentation = &line[..blank.min(from.column)];
-    let inserted = format!("\n{}", normalize_indentation(indentation, options));
-    Plan {
+    let typed = |text: String| Plan {
         auto_whitespace: true,
-        ..Plan::new(s, from, to, inserted)
+        ..Plan::new(s, from, to, text)
+    };
+    if o.auto_indent == AutoIndent::None {
+        return typed("\n".to_string());
     }
+    let line = lines.text(from.line);
+    let lead = leading(&line);
+    let indentation = lead[..lead.len().min(from.column)].to_string();
+    let normal = |i: &str| normalize_indentation(i, o);
+    if o.auto_indent == AutoIndent::Keep {
+        return typed(format!("\n{}", normal(&indentation)));
+    }
+    let Some(c) = c else {
+        return typed(format!("\n{}", normal(&indentation)));
+    };
+    if let Some(r) = enter_action(c, o.auto_indent, lines, from, to) {
+        let indented = format!("{}{}", r.indentation, r.append);
+        return match r.indent {
+            Indent::None | Indent::Indent => typed(format!("\n{}", normal(&indented))),
+            Indent::IndentOutdent => {
+                let (outer, inner) = (normal(&r.indentation), normal(&indented));
+                let columns = inner.len() as isize - outer.len() as isize;
+                Plan {
+                    after: After::Offset(-1, columns),
+                    ..typed(format!("\n{inner}\n{outer}"))
+                }
+            }
+            Indent::Outdent => {
+                let outdented = format!("{}{}", unshift(&r.indentation, o), r.append);
+                typed(format!("\n{}", normal(&outdented)))
+            }
+        };
+    }
+    if let Some(after) = indent_for_enter(c, o, lines, from, to) {
+        // The blanks after the caret go, the new line taking the rules'.
+        let end_line = lines.text(to.line);
+        let first = end_line.find(|ch| ch != ' ' && ch != '\t');
+        let end = match first {
+            Some(f) => Position::new(to.line, to.column.max(f)),
+            None => Position::new(to.line, end_line.len()),
+        };
+        let after = normal(&after);
+        let mut columns = 0;
+        if first.is_some_and(|f| to.column <= f) {
+            let mut seen = visible_column(&end_line, to.column, o.tab_size);
+            if !o.insert_spaces {
+                seen = seen.div_ceil(o.indent_size);
+            }
+            columns = (seen as isize - after.len() as isize).min(0);
+        }
+        return Plan {
+            auto_whitespace: true,
+            after: After::Offset(0, columns),
+            ..Plan::new(s, from, end, format!("\n{after}"))
+        };
+    }
+    typed(format!("\n{}", normal(&indentation)))
 }
 
 /// What a copy puts on the clipboard, as VS Code's editor does.
@@ -260,7 +318,7 @@ pub(crate) fn normalize_indentation(s: &str, options: &Options) -> String {
     out
 }
 
-impl Editor<'_> {
+impl<'l> Editor<'l> {
     /// Makes `plans` (one per cursor, in the order the cursors will be in
     /// after) as one batch, VS Code's command executor: undo steps before
     /// and after it as asked, the cursors where their edits put them. A
@@ -319,6 +377,13 @@ impl Editor<'_> {
                 (Some(e), After::End) => Selection::caret(e.inserted_end),
                 (Some(e), After::Select) => Selection::new(e.inserted_start, e.inserted_end),
                 (Some(e), After::Start) => Selection::caret(e.inserted_start),
+                (Some(e), After::Offset(lines, columns)) => {
+                    let end = e.inserted_end;
+                    let line = end.line.saturating_add_signed(lines);
+                    let column = end.column.saturating_add_signed(columns);
+                    let text = self.document.as_text();
+                    Selection::caret(moves::valid(text, Position::new(line, column)))
+                }
                 (_, After::At(at)) => {
                     let text = self.document.as_text();
                     Selection::new(moves::valid(text, at.anchor), moves::valid(text, at.head))
@@ -495,14 +560,20 @@ impl Editor<'_> {
     /// `_enter`): a line break and the line's indentation before the caret,
     /// in the editor's indent units.
     pub(crate) fn enter(&mut self) -> bool {
-        let text = self.document.as_text();
-        let plans = self
-            .cursors
-            .selections()
+        let selections = self.cursors.selections();
+        let (lines, c, o) = self.rules();
+        let plans = selections
             .into_iter()
-            .map(|s| enter_at(text, &self.options, s, s.start(), s.end()))
+            .map(|s| enter_at(&lines, c, o, s, s.start(), s.end()))
             .collect();
         self.execute(plans, Kind::TypingOther, true, false)
+    }
+
+    /// What the language's rules read: the document's lines, the
+    /// language's configuration, and the options.
+    pub(crate) fn rules(&mut self) -> (DocumentLines<'_, 'l>, Option<&'l Configuration>, &Options) {
+        let c = self.document.language().configuration();
+        (DocumentLines::new(&mut self.document), c, &self.options)
     }
 
     /// Backspace at every cursor (VS Code's `deleteLeft`): a selection, or
