@@ -334,6 +334,11 @@ impl Engine {
         View(self.editor.document_mut()).line_html_with(i, format, theme, brackets)
     }
 
+    /// As [`Document::line_tokens`](crate::Document::line_tokens).
+    pub fn line_tokens(&mut self, i: usize) -> Result<Vec<u32>, String> {
+        View(self.editor.document_mut()).line_tokens(i)
+    }
+
     /// As [`Document::symbols`](crate::Document::symbols).
     pub fn symbols(&mut self, tab_size: usize) -> (Vec<String>, Vec<String>, Vec<usize>) {
         View(self.editor.document_mut()).symbols(tab_size)

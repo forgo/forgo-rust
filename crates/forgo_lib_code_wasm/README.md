@@ -6,7 +6,7 @@ highlights it, as it's edited, with VS Code's editing rules, brackets,
 folding and an outline. Columns are in UTF-16 code units, as JavaScript
 counts them. It also has
 [forgo_lib_syntax_highlight_wasm](../forgo_lib_syntax_highlight_wasm)'s
-highlighting, in the same WebAssembly module: 1.66 MB, 544 KB gzipped.
+highlighting, in the same WebAssembly module: 1.67 MB, 546 KB gzipped.
 
 - **A document a line at a time.** `Document` paints a line as HTML or as
   ranges for the CSS Custom Highlight API. An edit highlights its lines

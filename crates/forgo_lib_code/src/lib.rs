@@ -27,6 +27,7 @@
 //! |---|---|
 //! | edit with many cursors, as VS Code does in the language: its commands (pairs closed, Enter indented, comments toggled), undo | [`Editor`], [`Command`] |
 //! | keep an edited text highlighted, for a live editor | [`Document`], [`Document::edit`], [`Document::render_line`] |
+//! | a line in pieces with their roles, for a palette of your own | [`Document::tokens`], [`Role`] |
 //! | brackets as VS Code colours and matches them | [`Document::brackets`], [`Document::matching_bracket`] |
 //! | folding, by indentation and markers | [`Document::folding_ranges`] |
 //! | an outline: functions, classes, types, headings, with the lines each spans | [`Document::symbols`] |
@@ -61,6 +62,7 @@ mod moves;
 mod multicursor;
 mod outline;
 mod pairs;
+mod role;
 mod rules;
 mod words;
 
@@ -74,6 +76,7 @@ pub use forgo_lib_syntax_highlight::{Language, Render, Scope};
 pub use forgo_lib_text::{Cursor, Cursors, Edit, Position, Selection, Text};
 pub use multicursor::ColumnMove;
 pub use outline::{Symbol, SymbolKind};
+pub use role::Role;
 pub use words::Stop;
 
 // Everything public can be shared and sent between threads.
