@@ -38,13 +38,13 @@ await check("the highlighting comes along", () => {
 
 await check("a language loaded on demand edits as VS Code edits it", async () => {
   assert.equal(await hl.loadLanguage("python", { fetch: fetchFile }), "python");
-  const doc = new hl.Document("def f():", "python");
-  const k = doc.enter({ line: 0, column: 8 }, { line: 0, column: 8 }, "    ");
-  assert.equal(k.text, "\n    ");
-  assert.deepEqual(k.head, { line: 1, column: 4 });
-  const t = doc.typing({ line: 1, column: 4 }, { line: 1, column: 4 }, "(");
-  assert.equal(t.text, "()");
-  doc.free();
+  const e = new hl.Engine("def f():", "python");
+  e.selections = [{ anchor: { line: 0, column: 8 }, head: { line: 0, column: 8 } }];
+  e.command("type", { text: "\n" });
+  e.command("type", { text: "(" });
+  assert.equal(e.text, "def f():\n    ()");
+  assert.deepEqual(e.selections[0].head, { line: 1, column: 5 });
+  e.free();
 });
 
 await check("a document kept highlighted as it's edited", () => {

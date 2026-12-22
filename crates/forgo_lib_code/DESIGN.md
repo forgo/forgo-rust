@@ -152,10 +152,6 @@ A rule that changes what typing does applies only when it applies at
 every cursor (VS Code's interceptors in `cursorTypeOperations.ts`).
 Otherwise every cursor types plainly.
 
-The single-cursor functions on `Document` (`typing`, `enter`,
-`backspace`, `toggle_line_comment`) serve the page's editor until it moves
-onto the protocol (step 6). Then the `Editor`'s commands replace them.
-
 ## Decisions
 
 - **2026-12-17.**

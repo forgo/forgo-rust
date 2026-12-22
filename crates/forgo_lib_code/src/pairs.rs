@@ -6,14 +6,87 @@
 //! Backspace between pairs the editor closed deletes both sides
 //! (`cursorDeleteOperations.ts`).
 
-use crate::editing::{BEFORE_BRACKETS, BEFORE_QUOTES, is_quote, pairs};
+use crate::document::TokenKind;
 use crate::editor::{AutoClosed, AutoClosing, AutoIndent, AutoSurround, Editor};
 use crate::edits::{After, Kind, Plan, Track, normalize_indentation};
 use crate::moves::len_utf16;
 use crate::rules::{Lines, indent_for_type, leading};
 use crate::words::{Class, class};
-use forgo_lib_languages::Configuration;
+use forgo_lib_languages::{Configuration, Pattern};
 use forgo_lib_text::{Applied, Position, Selection, Stickiness};
+
+/// The characters a pair is closed before, by default, for quotes and for
+/// brackets.
+const BEFORE_QUOTES: &str = ";:.,=}])> \n\t";
+const BEFORE_BRACKETS: &str = "'\"`;:.,=}])> \n\t";
+
+fn is_quote(c: &str) -> bool {
+    matches!(c, "'" | "\"" | "`")
+}
+
+/// A pair's rule for closing, with the kinds of text it isn't closed in.
+struct Pair<'c> {
+    pub open: &'c str,
+    pub close: &'c str,
+    not_in: &'c [String],
+    before_text: Option<&'c Pattern>,
+}
+
+impl Pair<'_> {
+    /// Whether typing `ch` after `before` completes the opening, where the
+    /// pair is closed.
+    fn opened_by(&self, before: &str, ch: &str) -> bool {
+        let rest = self.open.strip_suffix(ch);
+        rest.is_some_and(|rest| before.ends_with(rest))
+            && self
+                .before_text
+                .is_none_or(|p| p.is_match(&format!("{before}{ch}")))
+    }
+
+    fn allows(&self, kind: TokenKind) -> bool {
+        let name = match kind {
+            TokenKind::Other => return true,
+            TokenKind::Comment => "comment",
+            TokenKind::String => "string",
+            TokenKind::Regex => "regex",
+        };
+        !self.not_in.iter().any(|n| n == name)
+    }
+
+    /// A character in `0-9a-zA-Z` in neither the opening nor the closing.
+    fn neutral(&self) -> Option<char> {
+        ('0'..='9')
+            .chain('a'..='z')
+            .chain('A'..='Z')
+            .find(|&c| !self.open.contains(c) && !self.close.contains(c))
+    }
+}
+
+/// The pairs closed as they're typed: the configuration's, or its
+/// brackets.
+fn pairs(c: &Configuration) -> Vec<Pair<'_>> {
+    if c.auto_closing_pairs().is_empty() {
+        c.brackets()
+            .iter()
+            .map(|(open, close)| Pair {
+                open,
+                close,
+                not_in: &[],
+                before_text: None,
+            })
+            .collect()
+    } else {
+        c.auto_closing_pairs()
+            .iter()
+            .map(|p| Pair {
+                open: p.open(),
+                close: p.close(),
+                not_in: p.not_in(),
+                before_text: p.before_text(),
+            })
+            .collect()
+    }
+}
 
 /// A closing character the editor put in, tracked as the text changes (VS
 /// Code's `AutoClosedAction`).

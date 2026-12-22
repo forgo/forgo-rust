@@ -6,7 +6,7 @@ highlights it, as it's edited, with VS Code's editing rules, brackets,
 folding and an outline. Columns are in UTF-16 code units, as JavaScript
 counts them. It also has
 [forgo_lib_syntax_highlight_wasm](../forgo_lib_syntax_highlight_wasm)'s
-highlighting, in the same WebAssembly module: 1.69 MB, 556 KB gzipped.
+highlighting, in the same WebAssembly module: 1.66 MB, 544 KB gzipped.
 
 - **A document a line at a time.** `Document` paints a line as HTML or as
   ranges for the CSS Custom Highlight API. An edit highlights its lines
@@ -19,10 +19,6 @@ highlighting, in the same WebAssembly module: 1.69 MB, 556 KB gzipped.
   `takeEdits()` says what a command did to the text, for a view that moves
   what it shows. It draws nothing and binds no keys: those are the
   page's.
-- **Editing at one cursor, without an `Engine`:** `Document`'s `typing` closes pairs and
-  wraps selections, `enter` indents, `backspace` deletes pairs, and
-  `toggleLineComment` comments lines. Each returns its edit and the
-  selection after it.
 - **An editor surface** (`editor.js`), in plain JavaScript:
   - only the lines on screen are in the page, however long the text;
   - every cursor and selection, by VS Code's keys on macOS, Windows and
@@ -58,9 +54,6 @@ lineElement(0).innerHTML = doc.lineHtml(0);           // scope classes (with cod
 doc.edit({ line: 0, column: 3 }, { line: 0, column: 3 }, "x");
 doc.highlight(200);                                   // between frames: 200 lines at most
 const changed = doc.changed();                        // { start, end }: the lines to paint again
-
-const k = doc.typing({ line: 1, column: 4 }, { line: 1, column: 4 }, "(");
-k.text;                                               // "()": the pair closed
 doc.free();
 ```
 

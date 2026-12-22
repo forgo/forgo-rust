@@ -5,19 +5,18 @@
 //! terminal or a native app draws it.
 //!
 //! ```
-//! use forgo_lib_code::{Document, Language, Position};
+//! use forgo_lib_code::{Command, Editor, Language, Position, Selection};
 //!
 //! let rust = Language::find("rust").unwrap();
-//! let mut doc = Document::new(rust, "fn main() {\n    let x = f;\n}\n");
+//! let mut editor = Editor::new(rust, "fn main() {\n    let x = f;\n}\n");
 //!
 //! // Typing `(` before the `;` closes the pair, as VS Code does in Rust.
-//! let at = Position::new(1, 13);
-//! let typed = doc.typing(at, at, "(", &[]);
-//! assert_eq!(typed.edit.text, "()");
-//! doc.edit(typed.edit.from, typed.edit.to, &typed.edit.text);
-//! assert_eq!(doc.line(1), "    let x = f();");
+//! editor.set_selections(&[Selection::caret(Position::new(1, 13))]);
+//! editor.run(Command::Type("(".into()));
+//! assert_eq!(editor.text().line(1), "    let x = f();");
 //!
 //! // Its brackets, folding and outline.
+//! let doc = editor.document_mut();
 //! assert_eq!(doc.folding_ranges(4), vec![(0, 1)]);
 //! assert_eq!(doc.symbols(4)[0].name, "main");
 //! ```
@@ -26,9 +25,8 @@
 //!
 //! | To | Use |
 //! |---|---|
-//! | edit with many cursors, as VS Code does: its commands, undo | [`Editor`], [`Command`] |
+//! | edit with many cursors, as VS Code does in the language: its commands (pairs closed, Enter indented, comments toggled), undo | [`Editor`], [`Command`] |
 //! | keep an edited text highlighted, for a live editor | [`Document`], [`Document::edit`], [`Document::render_line`] |
-//! | edit as VS Code does in the language: pairs closed, Enter indented, comments toggled | [`Document::typing`], [`Document::enter`], [`Document::backspace`], [`Document::toggle_line_comment`] |
 //! | brackets as VS Code colours and matches them | [`Document::brackets`], [`Document::matching_bracket`] |
 //! | folding, by indentation and markers | [`Document::folding_ranges`] |
 //! | an outline: functions, classes, types, headings, with the lines each spans | [`Document::symbols`] |
@@ -52,7 +50,6 @@ pub struct ReadmeDoctests;
 mod case;
 mod comments;
 mod document;
-mod editing;
 mod editor;
 mod edits;
 mod find;
@@ -69,7 +66,6 @@ mod words;
 
 pub use case::Case;
 pub use document::{Bracket, Document, Edited};
-pub use editing::Typing;
 pub use editor::{
     AutoClosed, AutoClosing, AutoIndent, AutoSurround, Command, Direction, Editor, Options, Unit,
 };
@@ -85,7 +81,6 @@ const _: () = {
     const fn shareable<T: Send + Sync>() {}
     shareable::<Document<'static>>();
     shareable::<Bracket>();
-    shareable::<Typing>();
     shareable::<Symbol>();
     shareable::<Editor<'static>>();
     shareable::<Command>();
