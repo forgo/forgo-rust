@@ -588,10 +588,11 @@ fn cursor_honors_insert_spaces_configuration_on_tab() {
     }
 }
 
-/// VS Code's case registers a language with no rules: plain text.
+/// VS Code's case registers a language with no configuration.
 #[test]
 fn remove_auto_whitespace_on_removes_only_whitespace_the_cursor_added_2() {
-    let mut t = lines(&["    if (a) {", "        ", "", "", "    }"]);
+    let text = "    if (a) {\n        \n\n\n    }";
+    let mut t = with_language(language("{}", "[]"), text, Options::default());
     let check = |t: &Ed, expected: [&str; 5]| {
         for (i, line) in expected.iter().enumerate() {
             assert_eq!(t.line(i + 1), *line, "line {}", i + 1);

@@ -50,6 +50,67 @@ pub struct Options {
     /// How much of the language's rules indents (`editor.autoIndent`:
     /// full).
     pub auto_indent: AutoIndent,
+    /// When an opening bracket is closed as it's typed
+    /// (`editor.autoClosingBrackets`: as the language defines).
+    pub auto_closing_brackets: AutoClosing,
+    /// When a quote is (`editor.autoClosingQuotes`: as the language
+    /// defines).
+    pub auto_closing_quotes: AutoClosing,
+    /// When a block comment is (`editor.autoClosingComments`: as the
+    /// language defines).
+    pub auto_closing_comments: AutoClosing,
+    /// Which closing characters are typed over
+    /// (`editor.autoClosingOvertype`: those the editor put in).
+    pub auto_closing_overtype: AutoClosed,
+    /// Which pairs Backspace between them deletes whole
+    /// (`editor.autoClosingDelete`: those the editor closed).
+    pub auto_closing_delete: AutoClosed,
+    /// What typed over a selection surrounds it (`editor.autoSurround`:
+    /// brackets and quotes, as the language defines).
+    pub auto_surround: AutoSurround,
+}
+
+/// When a pair's opening is closed as it's typed (VS Code's
+/// `EditorAutoClosingStrategy`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AutoClosing {
+    /// Before any character, brackets even when a closing is waiting.
+    Always,
+    /// Before the characters the language says (`autoCloseBefore`).
+    #[default]
+    LanguageDefined,
+    /// Before spaces, tabs and the line's end.
+    BeforeWhitespace,
+    /// Never.
+    Never,
+}
+
+/// Which closing characters typing over and Backspace apply to (VS Code's
+/// `EditorAutoClosingEditStrategy`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AutoClosed {
+    /// Every one.
+    Always,
+    /// Those the editor put in, while the cursors stay between the pairs.
+    #[default]
+    Auto,
+    /// None.
+    Never,
+}
+
+/// What surrounds a selection it's typed over (VS Code's
+/// `EditorAutoSurroundStrategy`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AutoSurround {
+    /// The language's brackets and quotes.
+    #[default]
+    LanguageDefined,
+    /// Its quotes only.
+    Quotes,
+    /// Its brackets only.
+    Brackets,
+    /// Nothing.
+    Never,
 }
 
 /// How much of the language's rules indents lines as one types, presses
@@ -83,6 +144,12 @@ impl Default for Options {
             find_match_case: false,
             find_whole_word: false,
             auto_indent: AutoIndent::Full,
+            auto_closing_brackets: AutoClosing::LanguageDefined,
+            auto_closing_quotes: AutoClosing::LanguageDefined,
+            auto_closing_comments: AutoClosing::LanguageDefined,
+            auto_closing_overtype: AutoClosed::Auto,
+            auto_closing_delete: AutoClosed::Auto,
+            auto_surround: AutoSurround::LanguageDefined,
         }
     }
 }
@@ -427,6 +494,9 @@ pub struct Editor<'l> {
     pub(crate) auto_whitespace: Vec<usize>,
     /// The Cmd+D run in progress, until a selection changes otherwise.
     pub(crate) find: Option<crate::multicursor::Session>,
+    /// The closing characters the editor put in, one group for each time
+    /// it did, while every cursor stays between their pairs.
+    pub(crate) closed: Vec<Vec<crate::pairs::Closed>>,
     /// The column selection in progress, until another command.
     pub(crate) column: Option<crate::multicursor::ColumnSelect>,
 }
@@ -456,6 +526,7 @@ impl<'l> Editor<'l> {
             eol,
             auto_whitespace: Vec::new(),
             find: None,
+            closed: Vec::new(),
             column: None,
         }
     }
@@ -507,6 +578,7 @@ impl<'l> Editor<'l> {
             .collect();
         self.cursors.set_selections(&valid);
         self.find = None;
+        self.check_closed();
     }
 
     /// Replaces `from`..`to` with `text`, as an edit from outside the
@@ -541,6 +613,8 @@ impl<'l> Editor<'l> {
             .collect();
         self.cursors.set(carried);
         self.find = None;
+        self.carry_closed(&made);
+        self.check_closed();
         self.history.stop();
         self.history
             .record(made, &before, &self.cursors.selections());
@@ -561,6 +635,7 @@ impl<'l> Editor<'l> {
         let column = matches!(command, ColumnSelect { .. } | ColumnSelectMove(_));
         let before = self.cursors.selections();
         let changed = self.run_command(command);
+        self.check_closed();
         // A column selection goes on only through its own commands.
         if !column {
             self.column = None;
@@ -864,6 +939,15 @@ impl<'l> Editor<'l> {
         };
         match selections {
             Some(s) => {
+                let mut closed = std::mem::take(&mut self.closed);
+                if undo {
+                    let made = self.history.undoing();
+                    made.for_each(|m| crate::pairs::carry(&mut closed, m));
+                } else {
+                    let made = self.history.redoing();
+                    made.for_each(|m| crate::pairs::carry(&mut closed, m));
+                }
+                self.closed = closed;
                 self.set_selections(&s);
                 true
             }

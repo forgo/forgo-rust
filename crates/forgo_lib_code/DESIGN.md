@@ -113,7 +113,7 @@ ported cases read as they do in VS Code.
    - moved lines re-indented (done);
    - pairs: closing, typing over, surrounding, deleting a pair, electric
      characters and indenting as one types, with VS Code's all-or-nothing
-     rule across cursors;
+     rule across cursors (done);
    - comments: toggling line and block comments.
 
    Ported: the tests that need a language configuration.

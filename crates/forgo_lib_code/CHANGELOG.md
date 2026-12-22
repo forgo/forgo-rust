@@ -69,3 +69,12 @@ The first release (not yet published).
 - Moved lines, and the line they pass, re-indented by the language's rules
   (`MoveLinesUp`, `MoveLinesDown`). The last 5 of VS Code's move-lines
   tests are ported.
+- Typing by the language's rules at every cursor, as VS Code does: pairs
+  closed (`AutoClosing`), typed over and deleted (`AutoClosed`),
+  selections surrounded (`AutoSurround`), closing brackets lined up with
+  their openings, and lines indented as they're typed. 63 of VS Code's
+  cases are ported.
+- Plain text has VS Code's brackets and surrounding pairs, so Enter after
+  `{` indents there too.
+- What a line's text is (code, comment, string) is found about twelve
+  times faster, and so are its brackets.

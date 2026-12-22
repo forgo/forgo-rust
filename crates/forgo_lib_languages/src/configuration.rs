@@ -171,6 +171,7 @@ pub struct AutoClosingPair {
     open: String,
     close: String,
     not_in: Vec<String>,
+    before_text: Option<Pattern>,
 }
 
 impl AutoClosingPair {
@@ -187,6 +188,12 @@ impl AutoClosingPair {
     /// Where it isn't closed: `string`, `comment`.
     pub fn not_in(&self) -> &[String] {
         &self.not_in
+    }
+
+    /// What the line up to and with the opening must match for it to be
+    /// closed, if anything.
+    pub fn before_text(&self) -> Option<&Pattern> {
+        self.before_text.as_ref()
     }
 }
 
@@ -318,10 +325,15 @@ impl Configuration {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    let before_text = p
+                        .as_object()
+                        .and_then(|o| o.get("beforeText"))
+                        .and_then(|v| pattern(&v));
                     c.auto_closing_pairs.push(AutoClosingPair {
                         open,
                         close,
                         not_in,
+                        before_text,
                     });
                 }
             }

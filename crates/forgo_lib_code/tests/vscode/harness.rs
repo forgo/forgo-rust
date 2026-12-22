@@ -27,9 +27,9 @@ pub fn with_options(text: &str, options: Options) -> Ed {
 
 /// An editor of `text` in `language`, with `options`.
 pub fn with_language(language: &'static Language, text: &str, options: Options) -> Ed {
-    Ed {
-        e: Editor::with_options(language, text, options),
-    }
+    let mut e = Editor::with_options(language, text, options);
+    e.document_mut().highlight(usize::MAX);
+    Ed { e }
 }
 
 /// A language as VS Code's tests register one: a configuration

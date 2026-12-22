@@ -82,6 +82,7 @@ fn copy(text: &Text, s: Selection, down: bool, noop: bool) -> Plan {
             ..Track::of(text, s)
         }),
         auto_whitespace: false,
+        closes: None,
     }
 }
 
@@ -743,6 +744,7 @@ impl Editor<'_> {
             edits,
             after: After::Tracked(Track::of(text, primary)),
             auto_whitespace: false,
+            closes: None,
         };
         let rest = self
             .cursors

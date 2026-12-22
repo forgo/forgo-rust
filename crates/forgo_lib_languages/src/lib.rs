@@ -164,9 +164,21 @@ pub(crate) const fn plain() -> Language {
         &[],
         None,
         "text.plain",
-        None,
+        Some(PLAIN),
     )
 }
+
+/// How VS Code edits plain text (`languageConfigurationRegistry.ts`): the
+/// brackets pair, none of them coloured, and folding goes by indentation
+/// off-side.
+const PLAIN: &str = r#"{
+    "brackets": [["(", ")"], ["[", "]"], ["{", "}"]],
+    "surroundingPairs": [
+        ["{", "}"], ["[", "]"], ["(", ")"], ["<", ">"], ["\"", "\""], ["'", "'"], ["`", "`"]
+    ],
+    "colorizedBracketPairs": [],
+    "folding": { "offSide": true }
+}"#;
 
 /// Every language this build has: plain text, then VS Code's, by id.
 pub fn all() -> &'static [Language] {

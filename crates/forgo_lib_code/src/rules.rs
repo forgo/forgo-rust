@@ -458,6 +458,51 @@ pub(crate) fn inherit(
     Some(none(leading(&text(0)), Some(0)))
 }
 
+/// The indentation line `from.line` takes when `ch` is typed in place of
+/// `from`..`to` (VS Code's `getIndentActionForType`), if typing it changes
+/// what the rules say: it completes a line that's outdented (`}`), or
+/// opens a block on its own line after one that indents only the next.
+pub(crate) fn indent_for_type(
+    c: &Configuration,
+    o: &Options,
+    lines: &dyn Lines,
+    (from, to): (Position, Position),
+    ch: &str,
+    opens_pair: bool,
+) -> Option<String> {
+    if o.auto_indent < AutoIndent::Full {
+        return None;
+    }
+    let rules = Rules::of(c)?;
+    let (text, kinds) = lines.tokens(from.line);
+    let before = processed(c, &text, &kinds, 0..from.column);
+    let (after_text, after_kinds) = lines.tokens(to.line);
+    let after = processed(c, &after_text, &after_kinds, to.column..after_text.len());
+    let (around, typed) = (format!("{before}{after}"), format!("{before}{ch}{after}"));
+    if !rules.decrease(&around) && rules.decrease(&typed) {
+        let inherited = inherit(c, o.auto_indent, lines, from.line, false)?;
+        return Some(if inherited.indent {
+            inherited.indentation
+        } else {
+            unshift(&inherited.indentation, o)
+        });
+    }
+    if from == to
+        && from.line > 0
+        && opens_pair
+        && blank(&around)
+        && rules.indent_next(&lines.text(from.line - 1))
+        && rules.increase(&typed)
+    {
+        let inherited = inherit(c, o.auto_indent, lines, from.line, false)?;
+        // An indentation the user changed stays.
+        if shift(&inherited.indentation, o) == leading(&lines.text(from.line)) {
+            return Some(inherited.indentation);
+        }
+    }
+    None
+}
+
 /// One indent stop more than `indentation` (VS Code's `shiftIndent`).
 pub(crate) fn shift(indentation: &str, o: &Options) -> String {
     shifted(indentation, indentation.len(), false, o)
