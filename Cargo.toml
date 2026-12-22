@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/forgo",
     "crates/forgo_dev",
+    "crates/forgo_docs",
     "crates/forgo_lib_cli",
     "crates/forgo_lib_code",
     "crates/forgo_lib_code_wasm",

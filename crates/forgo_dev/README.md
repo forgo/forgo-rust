@@ -28,6 +28,7 @@ cargo x toml <get|set> <file> <key> ...
 cargo x semver <validate|explain|compare|sort|bump|matches|max|min> ...
 cargo x ci matrix
 cargo x deps check
+cargo x docs [CRATE...] [--out DIR] [--check]
 cargo x help
 ```
 
@@ -163,6 +164,12 @@ $ cargo x toml set --string crates/forgo_dev/Cargo.toml package.license MIT
   (one with a `source`) is listed in `.github/allowed-dependencies.txt`.
   It exits with code 1 if not.
 
+### `cargo x docs`
+
+Makes every library's documentation site from its Markdown, in
+`target/docs`, and checks that every link leads somewhere; `--check` only
+checks. [forgo_docs](../forgo_docs) does the work.
+
 ### `cargo x semver`
 
 Versions and requirements, with [forgo_lib_semver](../forgo_lib_semver):
@@ -248,6 +255,7 @@ returns the report, or an `Error`:
 | `version` | `cargo x version` |
 | `tomlcmd` | `cargo x toml` |
 | `ci`, `deps` | `cargo x ci matrix`, `cargo x deps check` |
+| `docs` | `cargo x docs`: runs `forgo_docs` |
 | `semver` | `cargo x semver` |
 | `templates` | the files `new` writes |
 | `fsx` | `Plan`: file changes applied together |
