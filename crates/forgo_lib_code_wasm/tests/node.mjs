@@ -126,6 +126,17 @@ await check("an engine run by VS Code's command IDs, at every cursor", async () 
   const pieces = e.lineTokens(0);
   assert.equal(pieces.map((p) => p.v).join(""), e.line(0));
   assert.deepEqual(pieces[0], { t: "keyword", v: "let" });
+  // The same line exactly as a VS Code theme has it, and back.
+  e.theme = "one-dark-pro";
+  const styled = e.lineTokens(1);
+  assert.equal(styled.map((p) => p.v).join(""), e.line(1));
+  assert.deepEqual(styled[0], { t: "text", v: "use", s: "color:#61afef" });
+  assert.match(styled[1].s, /^color:#/);
+  assert.equal(e.themeColors.background, "#282c34");
+  assert.throws(() => (e.theme = "nope"), /nope/);
+  assert.equal(e.theme, null);
+  assert.equal(e.themeColors, null);
+  assert.deepEqual(e.lineTokens(0), pieces);
   e.setLanguage("json");
   assert.ok(e.lineHtml(0).includes(".json"), e.lineHtml(0));
   e.free();

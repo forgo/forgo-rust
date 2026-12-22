@@ -31,6 +31,19 @@
     check("an open comment reaches the next line", lines.children[1].querySelector('[class^="hl-comment.block"]') !== null);
     check("the text is the edited text", doc.text === "/* fn a() {}\nlet s = 1;");
     doc.free();
+
+    // Code as nodes, by role and in a theme; markup in it stays text.
+    const source = 'let s = "<img src=x>";\n// é';
+    const show = (options) => {
+      const code = document.createElement("code");
+      code.append(...hl.highlighter(options)(source, "rust"));
+      return document.body.appendChild(code);
+    };
+    const plain = show();
+    check("the nodes make up the text", plain.textContent === source && !plain.querySelector("img"));
+    check("by role", plain.querySelector(".tok.tok-keyword")?.textContent === "let" && plain.querySelector(".tok-comment")?.textContent === "// é");
+    const themed = show({ theme: "one-dark-pro" });
+    check("in a theme", themed.textContent === source && getComputedStyle(themed.querySelector("span")).color === "rgb(198, 120, 221)");
   } catch (e) {
     failures.push(`threw: ${e}`);
   }

@@ -11,6 +11,8 @@ let roles = null;
 /** A text highlighted a line at a time, over the WebAssembly's `Document` or `Engine`. */
 export class View {
   #doc;
+  #theme = null;
+  #themeColors = null;
 
   constructor(doc) {
     this.#doc = doc;
@@ -51,11 +53,57 @@ export class View {
   }
 
   /**
+   * A built-in VS Code theme for `lineTokens`, by name (see `themes`), or
+   * null for none: then a view colours by role.
+   */
+  get theme() {
+    return this.#theme;
+  }
+
+  set theme(name) {
+    this.#themeColors = null;
+    this.#theme = null;
+    if (!name) return;
+    const [foreground, background] = wasm.colors(name);
+    const flat = wasm.editorColors(name);
+    const colors = { foreground, background };
+    for (let k = 0; k + 1 < flat.length; k += 2) colors[flat[k]] = flat[k + 1];
+    this.#themeColors = colors;
+    this.#theme = name;
+  }
+
+  /**
+   * The theme's colours for what's around the code, `{ foreground,
+   * background, "editorCursor.foreground", … }` by VS Code's names, or null
+   * without a theme.
+   */
+  get themeColors() {
+    return this.#themeColors && { ...this.#themeColors };
+  }
+
+  #styled(i) {
+    const colors = this.#themeColors;
+    const brackets = Object.keys(colors).filter((k) => k.startsWith("bracket."));
+    const flat = this.#doc.lineStyles(i, this.#theme);
+    const out = [];
+    for (let k = 0; k < flat.length; k += 2) {
+      let s = flat[k];
+      if (s === "bracket.unexpected") s = `color:${colors["editorBracketHighlight.unexpectedBracket.foreground"]}`;
+      else if (s.startsWith("bracket.")) s = brackets.length ? `color:${colors[brackets[s.slice(8) % brackets.length]]}` : "";
+      out.push(s ? { t: "text", v: flat[k + 1], s } : { t: "text", v: flat[k + 1] });
+    }
+    return out;
+  }
+
+  /**
    * Line `i` in pieces, `[{ t, v }]`: the `v`s make up the line, and each
    * `t` is its role (`keyword`, `string`, `fn`, `text`, …), for a palette
-   * of the page's own.
+   * of the page's own. With a `theme`, each piece has its exact style
+   * instead, as CSS declarations: `[{ t: "text", v, s }]` (no `s`: the
+   * theme's `foreground`).
    */
   lineTokens(i) {
+    if (this.#theme) return this.#styled(i);
     roles ??= wasm.roleNames();
     const flat = this.#doc.lineTokens(i);
     const text = this.#doc.line(i);

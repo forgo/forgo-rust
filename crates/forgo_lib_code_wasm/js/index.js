@@ -5,3 +5,4 @@
 export * from "./highlighting.js";
 export { Document } from "./document.js";
 export { Engine } from "./engine.js";
+export { highlighter } from "./highlighter.js";
