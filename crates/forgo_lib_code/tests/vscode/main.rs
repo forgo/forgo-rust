@@ -10,6 +10,7 @@ mod copy_lines;
 mod cursor;
 mod cursor_move;
 mod editing;
+mod indentation;
 mod lines;
 mod move_lines;
 mod multicursor;

@@ -47,6 +47,27 @@ pub struct Options {
     /// Cmd+D from a selection matches whole words only: the Find widget's
     /// Match Whole Word (false).
     pub find_whole_word: bool,
+    /// How much of the language's rules indents (`editor.autoIndent`:
+    /// full).
+    pub auto_indent: AutoIndent,
+}
+
+/// How much of the language's rules indents lines as one types, presses
+/// Enter, Tab and moves lines (VS Code's `editor.autoIndent`), each level
+/// with those before it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum AutoIndent {
+    /// None: Enter puts in a line break alone.
+    None,
+    /// The line's indentation is kept.
+    Keep,
+    /// And brackets indent: Enter after an open bracket, or between a pair.
+    Brackets,
+    /// And the language's on-enter rules.
+    Advanced,
+    /// And its indentation rules.
+    #[default]
+    Full,
 }
 
 impl Default for Options {
@@ -61,6 +82,7 @@ impl Default for Options {
             trim_auto_whitespace: true,
             find_match_case: false,
             find_whole_word: false,
+            auto_indent: AutoIndent::Full,
         }
     }
 }

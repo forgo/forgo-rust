@@ -106,11 +106,49 @@ ported cases read as they do in VS Code.
    - sort, reverse, remove duplicates, trim trailing whitespace and change
      case (done). Ported: the rest of the line-operation tests, and VS
      Code's sort-lines and trim-whitespace tests.
-5. **The language's rules at every cursor**: pairs, surrounding, Enter and
-   comments, with VS Code's all-or-nothing rule across cursors. Ported:
-   the tests that need a language configuration.
+5. **The language's rules at every cursor** (see below):
+   - the rules' sources, and indentation (done): Enter by on-enter and
+     indentation rules, Tab's indentation for a blank line, the shift
+     command's lines out of line;
+   - moved lines re-indented;
+   - pairs: closing, typing over, surrounding, deleting a pair, electric
+     characters and indenting as one types, with VS Code's all-or-nothing
+     rule across cursors;
+   - comments: toggling line and block comments.
+
+   Ported: the tests that need a language configuration.
 6. **The protocol**: `command(name, args)` in `forgo_lib_code_wasm`. The
    page's editor moves onto it, dropping its own undo and selection code.
+
+### The language's rules
+
+VS Code's editing rules for a language come from two places. An
+`Editor` takes both from its document's `Language`:
+
+- **The configuration**, VS Code's `language-configuration.json`
+  (`forgo_lib_languages::Configuration`): brackets, pairs to close and to
+  surround with, where pairs close, on-enter rules, indentation rules and
+  comments. `Language::with_configuration` gives a language another one.
+  That's how VS Code's tests, ported, register languages of their own,
+  and how an embedder brings a language the registry doesn't have.
+- **What each part of a line is:** code, a comment, a string or a regex
+  (VS Code's `StandardTokenType`). It comes from the highlighting: the
+  grammar's scope names, classed as vscode-textmate classes them. VS
+  Code's tests use small tokenizers of their own. The ported tests use the
+  same ones written as TextMate grammars (`Grammars::add_json`).
+
+Rules that read a line read it as VS Code's `IndentationLineProcessor`
+does: with the brackets inside strings, comments and regexes taken out.
+`Options::auto_indent` is VS Code's `editor.autoIndent`: none, keep,
+brackets, advanced, or full (the default).
+
+A rule that changes what typing does applies only when it applies at
+every cursor (VS Code's interceptors in `cursorTypeOperations.ts`).
+Otherwise every cursor types plainly.
+
+The single-cursor functions on `Document` (`typing`, `enter`,
+`backspace`, `toggle_line_comment`) serve the page's editor until it moves
+onto the protocol (step 6). Then the `Editor`'s commands replace them.
 
 ## Decisions
 

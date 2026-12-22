@@ -12,6 +12,7 @@ use crate::case::{Case, transform};
 use crate::editor::Editor;
 use crate::edits::{After, Kind, Plan, Track, enter_at};
 use crate::moves::{at_utf16, is_js_space};
+use crate::rules::Lines;
 use crate::words;
 use forgo_lib_text::{Position, Selection, Text};
 use std::cmp::Ordering;
@@ -293,16 +294,15 @@ impl Editor<'_> {
     /// (`editor.action.insertLineAfter`), with the indentation Enter
     /// gives, the caret on it. An undo step starts with it.
     pub(crate) fn insert_line(&mut self, before: bool) -> bool {
-        let text = self.document.as_text();
-        let plans = self
-            .cursors
-            .selections()
+        let selections = self.cursors.selections();
+        let (lines, c, o) = self.rules();
+        let end = |line: usize| Position::new(line, lines.text(line).len());
+        let plans = selections
             .into_iter()
             .map(|s| {
                 let line = s.head.line;
                 if !before {
-                    let end = line_end(text, line);
-                    return enter_at(text, &self.options, s, end, end);
+                    return enter_at(&lines, c, o, s, end(line), end(line));
                 }
                 if line == 0 {
                     let at = Position::new(0, 0);
@@ -311,8 +311,7 @@ impl Editor<'_> {
                         ..Plan::new(s, at, at, "\n")
                     };
                 }
-                let end = line_end(text, line - 1);
-                enter_at(text, &self.options, s, end, end)
+                enter_at(&lines, c, o, s, end(line - 1), end(line - 1))
             })
             .collect();
         self.history.stop();

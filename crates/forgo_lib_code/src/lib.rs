@@ -60,12 +60,13 @@ mod lines;
 mod moves;
 mod multicursor;
 mod outline;
+mod rules;
 mod words;
 
 pub use case::Case;
 pub use document::{Bracket, Document};
 pub use editing::Typing;
-pub use editor::{Command, Direction, Editor, Options, Unit};
+pub use editor::{AutoIndent, Command, Direction, Editor, Options, Unit};
 pub use edits::Clipboard;
 pub use forgo_lib_syntax_highlight::{Language, Render, Scope};
 pub use forgo_lib_text::{Cursor, Cursors, Edit, Position, Selection, Text};
