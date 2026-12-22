@@ -82,3 +82,7 @@ The first release (not yet published).
   `AddLineComment`, `RemoveLineComment` and `ToggleBlockComment`, with
   `Options::comment_space` and `comment_skips_blank_lines`. 48 of the 51
   tests of VS Code's comment commands are ported.
+- For a protocol: commands by VS Code's IDs (`Command::from_id`,
+  `Command::ids`), the edits made, in UTF-16, for a view to follow
+  (`Document::keep_edits`, `take_edits`, `Edited`), and another language
+  for the same text and history (`Editor::set_language`).

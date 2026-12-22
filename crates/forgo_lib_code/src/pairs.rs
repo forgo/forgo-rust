@@ -77,8 +77,7 @@ impl<'l> Editor<'l> {
         if self.closed.is_empty() {
             return;
         }
-        let mut selections = self.cursors.selections();
-        selections.sort_by_key(|s| (s.start(), s.end()));
+        let selections = self.cursors.in_order();
         self.closed.retain(|group| {
             let mut around: Vec<_> = group.iter().map(|c| c.pair).collect();
             around.sort();

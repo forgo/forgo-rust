@@ -56,6 +56,7 @@ mod editing;
 mod editor;
 mod edits;
 mod find;
+mod ids;
 mod indent;
 mod lines;
 mod moves;
@@ -66,7 +67,7 @@ mod rules;
 mod words;
 
 pub use case::Case;
-pub use document::{Bracket, Document};
+pub use document::{Bracket, Document, Edited};
 pub use editing::Typing;
 pub use editor::{
     AutoClosed, AutoClosing, AutoIndent, AutoSurround, Command, Direction, Editor, Options, Unit,
