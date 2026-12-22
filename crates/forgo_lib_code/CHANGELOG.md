@@ -93,3 +93,4 @@ The first release (not yet published).
   ported.
 - Lines folded away are passed over by the moves up and down
   (`Editor::set_hidden`). VS Code's 8 "foldedLine" cases are ported.
+- `Options::read_only`: no command edits or undoes (`Command::edits`).

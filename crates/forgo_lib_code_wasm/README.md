@@ -25,8 +25,16 @@ highlighting, in the same WebAssembly module: 1.69 MB, 556 KB gzipped.
   selection after it.
 - **An editor surface** (`editor.js`), in plain JavaScript:
   - only the lines on screen are in the page, however long the text;
-  - a caret and a selection, by keyboard and mouse;
-  - typing, IME, cut, copy, paste, undo and redo.
+  - every cursor and selection, by VS Code's keys on macOS, Windows and
+    Linux (`keys.js`) and its mouse: Cmd+D, Alt+click, Shift+Alt+drag for
+    columns, line numbers;
+  - typing, IME, undo and redo, and cut, copy and paste with a piece for
+    each cursor;
+  - folding and sticky scroll.
+
+  It only draws. The `Engine` keeps the text, the cursors and the undo
+  history. A keystroke in 20,000 lines takes 3 ms with one cursor and 8 ms
+  with 1,000 (Firefox, Apple silicon, lines on screen rendered).
 
   It moves to forgo-ui's `<forgo-code-editor>`, which takes this package
   as its engine ([ARCHITECTURE.md](../../ARCHITECTURE.md)).
@@ -69,14 +77,16 @@ engine.command("undo");
 navigator.clipboard.writeText(engine.copy().text);    // copy() is also what `paste` takes
 ```
 
-The editor, over a document. Its parent sets its size.
+The editor, over an engine. Its parent sets its size.
 
 ```js
 import { Editor } from "./pkg/editor.js";
 
 const editor = new Editor(document.querySelector("#code"), { text, language: "rust", theme: "one-dark-pro" });
 editor.setSelection({ line: 10, column: 0 }, { line: 12, column: 4 });
-editor.element.addEventListener("selectionchange", (e) => console.log(e.detail.head));
+editor.command("editor.action.commentLine");          // any command, by VS Code's ID
+editor.setOptions({ tabSize: 2, autoClosingBrackets: "never" });
+editor.element.addEventListener("selectionchange", (e) => console.log(e.detail.selections));
 editor.element.addEventListener("change", () => save(editor.text));
 ```
 

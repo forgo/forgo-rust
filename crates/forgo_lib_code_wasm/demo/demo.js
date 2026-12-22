@@ -150,14 +150,14 @@ function outlineSoon() {
 }
 
 function stats() {
-  $("lines").textContent = editor.document.lineCount.toLocaleString("en");
-  $("progress").textContent = editor.document.highlight(0) ? "All lines highlighted" : "Highlighting";
+  $("lines").textContent = editor.engine.lineCount.toLocaleString("en");
+  $("progress").textContent = editor.engine.highlight(0) ? "All lines highlighted" : "Highlighting";
 }
 editor.element.addEventListener("change", stats);
 editor.element.addEventListener("change", outlineSoon);
 editor.element.addEventListener("selectionchange", (e) => {
-  const { head } = e.detail;
-  $("place").textContent = `Line ${(head.line + 1).toLocaleString("en")}, column ${head.column + 1}`;
+  const { head, selections } = e.detail;
+  $("place").textContent = `Line ${(head.line + 1).toLocaleString("en")}, column ${head.column + 1}${selections.length > 1 ? ` (${selections.length} cursors)` : ""}`;
 });
 setInterval(stats, 250);
 stats();
@@ -184,28 +184,28 @@ async function test() {
     check("a sample in a language fetched on demand", editor.language === "typescript" && languages.value === "typescript");
     check("its lines are highlighted", editor.element.querySelector('.hl-editor-line [class*="hl-storage.type"]') !== null);
     // It edits by its configuration, fetched with it: `(` closed.
-    const end = { line: editor.document.lineCount - 1, column: 0 };
+    const end = { line: editor.engine.lineCount - 1, column: 0 };
     editor.setSelection(end);
     editor.element.querySelector("textarea").dispatchEvent(
       new InputEvent("beforeinput", { inputType: "insertText", data: "(", bubbles: true, cancelable: true }),
     );
-    check("pairs close in a language fetched on demand", editor.document.line(end.line) === "()");
+    check("pairs close in a language fetched on demand", editor.engine.line(end.line) === "()");
     editor.undo();
     themes.value = "solarized-light";
     themes.dispatchEvent(new Event("change"));
     check("the page takes the theme's colours", getComputedStyle(document.body).backgroundColor === "rgb(253, 246, 227)");
     samples.value = "large";
     samples.dispatchEvent(new Event("change"));
-    for (let i = 0; i < 100 && editor.document.lineCount < 20000; i++) await settle();
+    for (let i = 0; i < 100 && editor.engine.lineCount < 20000; i++) await settle();
     stats();
     check("the large file", $("lines").textContent === "20,000");
     check("only a screen of it in the page", editor.element.querySelectorAll(".hl-editor-line").length < 120);
     languages.value = "ini";
     languages.dispatchEvent(new Event("change"));
     for (let i = 0; i < 100 && editor.language === "rust"; i++) await settle();
-    check("another language for the same text", editor.language !== "rust" && editor.document.lineCount === 20000);
+    check("another language for the same text", editor.language !== "rust" && editor.engine.lineCount === 20000);
     editor.undo();
-    check("undo the large file", editor.document.lineCount < 20000);
+    check("undo the large file", editor.engine.lineCount < 20000);
   } catch (e) {
     failures.push(`threw: ${e}`);
   }

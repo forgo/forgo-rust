@@ -74,6 +74,9 @@ pub struct Options {
     /// Line comments leave blank lines among others alone
     /// (`editor.comments.ignoreEmptyLines`: true).
     pub comment_skips_blank_lines: bool,
+    /// No command edits, or undoes (`editor.readOnly`). Edits from outside
+    /// still go in ([`Editor::replace`]).
+    pub read_only: bool,
 }
 
 /// When a pair's opening is closed as it's typed (VS Code's
@@ -158,6 +161,7 @@ impl Default for Options {
             auto_surround: AutoSurround::LanguageDefined,
             comment_space: true,
             comment_skips_blank_lines: true,
+            read_only: false,
         }
     }
 }
@@ -535,6 +539,50 @@ pub enum Command {
     Redo,
 }
 
+impl Command {
+    /// Whether it edits the text, or undoes: what a read-only editor
+    /// doesn't do. The others only move cursors and select.
+    pub fn edits(&self) -> bool {
+        use Command::*;
+        !matches!(
+            self,
+            MoveTo { .. }
+                | CreateCursor { .. }
+                | LastCursorMoveToSelect { .. }
+                | WordSelect { .. }
+                | LastCursorWordSelect { .. }
+                | LineSelect { .. }
+                | LastCursorLineSelect { .. }
+                | Left { .. }
+                | Right { .. }
+                | Up { .. }
+                | Down { .. }
+                | PageUp { .. }
+                | PageDown { .. }
+                | Home { .. }
+                | End { .. }
+                | Top { .. }
+                | Bottom { .. }
+                | CursorMove { .. }
+                | WordLeft { .. }
+                | WordRight { .. }
+                | AddSelectionToNextFindMatch
+                | AddSelectionToPreviousFindMatch
+                | MoveSelectionToNextFindMatch
+                | MoveSelectionToPreviousFindMatch
+                | SelectHighlights
+                | InsertCursorAbove
+                | InsertCursorBelow
+                | InsertCursorAtEndOfEachLineSelected
+                | ColumnSelect { .. }
+                | ColumnSelectMove(_)
+                | SelectAll
+                | CancelSelection
+                | RemoveSecondaryCursors
+        )
+    }
+}
+
 /// A document with many cursors and an undo history, running VS Code's
 /// editing commands ([`Command`]) at every cursor, as VS Code does.
 ///
@@ -730,6 +778,9 @@ impl<'l> Editor<'l> {
     /// Runs `command` at every cursor; whether the text changed.
     pub fn run(&mut self, command: Command) -> bool {
         use Command::*;
+        if self.options.read_only && command.edits() {
+            return false;
+        }
         let session = matches!(
             command,
             AddSelectionToNextFindMatch
