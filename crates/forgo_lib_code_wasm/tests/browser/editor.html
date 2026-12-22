@@ -6,10 +6,13 @@
 <div id="editor" style="width: 640px; height: 320px"></div>
 <div id="editing" style="width: 640px; height: 200px"></div>
 <div id="rules" style="width: 640px; height: 160px"></div>
+<div id="many" style="width: 640px; height: 200px"></div>
 <pre id="result">running</pre>
 <script type="module">
   import * as hl from "../../pkg/index.js";
-  import { Editor } from "../../pkg/editor.js";
+  import { Editor, keymap, system } from "../../pkg/editor.js";
+  const on = system();
+  const mod = on === "mac" ? { metaKey: true } : { ctrlKey: true };
   const failures = [];
   const check = (name, ok) => { if (!ok) failures.push(name); };
   try {
@@ -79,7 +82,7 @@
     check(`a double click selects a word (${JSON.stringify(editor.selection)} ${JSON.stringify(editor.selectedText)})`, editor.selectedText === "f1002");
 
     // Everything, for copy.
-    key("a", { metaKey: true, ctrlKey: true });
+    key("a", { ...mod });
     check("select all", editor.selectedText === text && input.value === text);
     editor.destroy();
     check("destroyed", !document.getElementById("editor").firstChild);
@@ -93,25 +96,27 @@
     ed.element.addEventListener("change", () => changes++);
     const type = (data) => inp.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, bubbles: true, cancelable: true }));
     const press = (k, extra = {}) => inp.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...extra }));
-    const undo = () => press("z", { metaKey: true, ctrlKey: true });
-    const redo = () => press("z", { metaKey: true, ctrlKey: true, shiftKey: true });
+    const undo = () => press("z", { ...mod });
+    const redo = () => press("z", { ...mod, shiftKey: true });
     ed.setSelection({ line: 1, column: 14 });
     for (const c of "// y") type(c);
-    check("typing inserts", ed.document.line(1) === "    let x = 1;// y");
+    check("typing inserts", ed.engine.line(1) === "    let x = 1;// y");
     check("change events", changes === 4);
     press("Enter");
-    check("enter keeps the indentation", ed.document.line(2) === "    " && JSON.stringify(ed.selection.head) === '{"line":2,"column":4}');
+    check("enter keeps the indentation", ed.engine.line(2) === "    " && JSON.stringify(ed.selection.head) === '{"line":2,"column":4}');
     type("z");
     press("Backspace");
-    check("backspace", ed.document.line(2) === "    ");
+    check("backspace", ed.engine.line(2) === "    ");
     undo();
-    check("undo", ed.document.line(2) === "    z");
+    check("undo", ed.engine.line(2) === "    z");
     undo();
+    check("undo, again: the line break and what followed", ed.text === "fn main() {\n    let x = 1;// y\n}");
     undo();
-    check("undo, again", ed.text === "fn main() {\n    let x = 1;// y\n}");
+    check("a space after a word started a step, as in VS Code", ed.text === "fn main() {\n    let x = 1;//\n}");
     undo();
     check("typing is one step", ed.text === "fn main() {\n    let x = 1;\n}");
     check("the caret goes back", JSON.stringify(ed.selection.head) === '{"line":1,"column":14}');
+    redo();
     redo();
     check("redo", ed.text === "fn main() {\n    let x = 1;// y\n}");
 
@@ -126,34 +131,34 @@
     };
     ed.setSelection({ line: 0, column: 3 }, { line: 0, column: 7 });
     clip("paste", "start\r\nup");
-    check("paste replaces the selection, breaks as \\n", ed.document.line(0) === "fn start" && ed.document.line(1) === "up() {");
+    check("paste replaces the selection, breaks as \\n", ed.engine.line(0) === "fn start" && ed.engine.line(1) === "up() {");
     ed.setSelection({ line: 0, column: 3 }, { line: 0, column: 8 });
-    check("cut", clip("cut") === "start" && ed.document.line(0) === "fn ");
+    check("cut", clip("cut") === "start" && ed.engine.line(0) === "fn ");
     ed.setSelection({ line: 1, column: 2 });
     check("copy with nothing selected takes the line", clip("copy") === "up() {\n");
 
     // Text dropped (or pasted on a phone) comes as input.
     ed.setSelection({ line: 0, column: 3 });
     inp.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertFromDrop", data: "dr", bubbles: true, cancelable: true }));
-    check("a drop inserts", ed.document.line(0) === "fn dr");
+    check("a drop inserts", ed.engine.line(0) === "fn dr");
     undo();
 
     // Tab and Shift+Tab.
     ed.setSelection({ line: 1, column: 0 });
     press("Tab");
-    check("tab indents to the next stop", ed.document.line(1) === "    up() {");
+    check("tab indents to the next stop", ed.engine.line(1) === "    up() {");
     ed.setSelection({ line: 1, column: 0 }, { line: 3, column: 1 });
     press("Tab");
-    check("tab indents the selected lines", ed.document.line(2) === "        let x = 1;// y" && ed.document.line(3) === "    }");
+    check("tab indents the selected lines", ed.engine.line(2) === "        let x = 1;// y" && ed.engine.line(3) === "    }");
     press("Tab", { shiftKey: true });
-    check("shift+tab outdents them", ed.document.line(1) === "    up() {" && ed.document.line(3) === "}");
+    check("shift+tab outdents them", ed.engine.line(1) === "    up() {" && ed.engine.line(3) === "}");
 
     // An IME's composition goes in whole when it's done.
     ed.setSelection({ line: 3, column: 1 });
     inp.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
     type("ignored while composing");
     inp.dispatchEvent(new CompositionEvent("compositionend", { data: "é", bubbles: true }));
-    check("composition", ed.document.line(3) === "}é");
+    check("composition", ed.engine.line(3) === "}é");
 
     // Opening a comment highlights the lines after it at once.
     ed.setSelection({ line: 0, column: 0 });
@@ -161,7 +166,7 @@
     type("*");
     const shownLines = ed.element.querySelectorAll(".hl-editor-line");
     check("a comment opened reaches the next lines", shownLines[2].querySelector('[class^="hl-comment.block"]') !== null);
-    check("the gutter counts the lines", ed.element.querySelectorAll(".hl-editor-number").length === ed.document.lineCount);
+    check("the gutter counts the lines", ed.element.querySelectorAll(".hl-editor-number").length === ed.engine.lineCount);
 
     // The language's rules: pairs closed and typed over, Enter between
     // brackets, Backspace between a pair, comments toggled.
@@ -182,14 +187,14 @@
     check("enter between braces", rs.text === "fn f() {\n    \n}" && JSON.stringify(rs.selection.head) === '{"line":1,"column":4}');
     rtype("[");
     rpress("Backspace");
-    check("backspace between a pair deletes both", rs.document.line(1) === "    ");
+    check("backspace between a pair deletes both", rs.engine.line(1) === "    ");
     rtype("x");
-    rpress("/", { metaKey: true, ctrlKey: true });
-    check("a comment toggled on", rs.document.line(1) === "    // x");
-    rpress("/", { metaKey: true, ctrlKey: true });
-    check("and off", rs.document.line(1) === "    x");
-    rpress("z", { metaKey: true, ctrlKey: true });
-    check("undo a toggle", rs.document.line(1) === "    // x");
+    rpress("/", { ...mod });
+    check("a comment toggled on", rs.engine.line(1) === "    // x");
+    rpress("/", { ...mod });
+    check("and off", rs.engine.line(1) === "    x");
+    rpress("z", { ...mod });
+    check("undo a toggle", rs.engine.line(1) === "    // x");
     // Brackets: coloured by depth (not in strings), the pair at the caret boxed.
     rs.setText("fn g(a: [u8; 2]) { \"(\" }");
     rs.setSelection({ line: 0, column: 5 });
@@ -215,11 +220,11 @@
     check("an outer fold (its closing line stays shown)", shownCount() === before - 3 && rs.selection.head.line === 0);
     rs.setSelection({ line: 2, column: 0 });
     check("a caret into a fold unfolds it", rs.folded.length === 0 && shownCount() === before);
-    rpress("[", { metaKey: true, altKey: true, ctrlKey: true, shiftKey: true, code: "BracketLeft" });
+    rpress("[", { ...mod, [on === "mac" ? "altKey" : "shiftKey"]: true, code: "BracketLeft" });
     check("fold by key", rs.folded.join() === "1");
     rs.setSelection({ line: 0, column: 0 });
     rpress("Enter");
-    check("folds move with their lines", rs.folded.join() === "2" && rs.document.line(2) === "    if x {");
+    check("folds move with their lines", rs.folded.join() === "2" && rs.engine.line(2) === "    if x {");
     rs.unfoldAll();
     rs.destroy();
 
@@ -234,10 +239,115 @@
     check("none at the top", st.stickyLines.length === 0);
     st.destroy();
 
+    // Many cursors: Cmd+D (Ctrl+D), typed at, drawn, copied and pasted.
+    const m = new Editor(document.getElementById("many"), { text: "let a = b;\nlet b = a;\nlet c = a;\n\tend", language: "rust" });
+    const min = m.element.querySelector("textarea");
+    m.focus();
+    const mtype = (data) => min.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data, bubbles: true, cancelable: true }));
+    const mpress = (k, extra = {}) => {
+      const e = new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...extra });
+      min.dispatchEvent(e);
+      return e.defaultPrevented;
+    };
+    const heads = () => m.selections.map((s) => `${s.head.line}:${s.head.column}`).join(" ");
+    const carets = () => m.element.querySelectorAll(".hl-editor-caret").length;
+    let mchanges = 0;
+    let said = null;
+    m.element.addEventListener("change", (e) => (mchanges += 1, said = e.detail.edits));
+    m.setSelection({ line: 0, column: 4 });
+    for (let i = 0; i < 3; i++) mpress("d", mod);
+    check(`the next occurrences selected (${heads()})`, heads() === "0:5 1:9 2:9");
+    check("each drawn", carets() === 3 && m.element.querySelectorAll('.hl-editor-selection > [class=""]').length === 3);
+    mtype("x");
+    check("typed at each", m.text === "let x = b;\nlet b = x;\nlet c = x;\n\tend");
+    check("one change event, three edits", mchanges === 1 && said.length === 3);
+    check("the lines shown are the text's", [...m.element.querySelectorAll(".hl-editor-line")].map((l) => l.textContent).join("\n") === m.text);
+    mpress("ArrowLeft", { shiftKey: true });
+    const copied = new ClipboardEvent("copy", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
+    min.dispatchEvent(copied);
+    check("a copy has every selection's text", copied.clipboardData.getData("text/plain") === "x\nx\nx");
+    check("and each cursor's piece", JSON.parse(copied.clipboardData.getData("vscode-editor-data")).multicursorText.length === 3);
+    mpress("End");
+    const paste = new ClipboardEvent("paste", { clipboardData: new DataTransfer(), bubbles: true, cancelable: true });
+    for (const t of ["text/plain", "vscode-editor-data"]) paste.clipboardData.setData(t, copied.clipboardData.getData(t));
+    min.dispatchEvent(paste);
+    check("a paste has a piece at each cursor", m.text === "let x = b;x\nlet b = x;x\nlet c = x;x\n\tend");
+    m.undo();
+    check("undone at every cursor", m.text === "let x = b;\nlet b = x;\nlet c = x;\n\tend" && m.selections.length === 3);
+    check("Escape leaves the primary", mpress("Escape") && m.selections.length === 1 && carets() === 1);
+    check("another Escape is the page's", !mpress("Escape"));
+    // The mouse: Alt+click, its drag, a line's number, a column selection.
+    const at = (line, column, extra = {}) => {
+      const row = m.element.querySelectorAll(".hl-editor-line")[line];
+      const nodes = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      let node = nodes.nextNode();
+      let left = column;
+      while (left > node.data.length) { left -= node.data.length; node = nodes.nextNode(); }
+      const range = document.createRange();
+      range.setStart(node, left);
+      range.setEnd(node, left);
+      const r = range.getBoundingClientRect();
+      const y = row.getBoundingClientRect().top + m.lineHeight / 2;
+      return { clientX: r.left, clientY: y, button: 0, detail: 1, bubbles: true, cancelable: true, ...extra };
+    };
+    // (Points are found only on screen.)
+    m.element.scrollIntoView();
+    const lines0 = m.element.querySelector(".hl-editor-lines");
+    const down = (where, target = lines0) => target.dispatchEvent(new MouseEvent("mousedown", where));
+    const drag = (where) => window.dispatchEvent(new MouseEvent("mousemove", where));
+    const up = () => window.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    down(at(0, 3)); up();
+    down(at(1, 3, { altKey: true })); drag(at(1, 5, { altKey: true })); up();
+    check(`an Alt+click adds a cursor, and drags it (${heads()})`, heads() === "0:3 1:5" && m.selectedText.includes(" b"));
+    down(at(1, 4, { altKey: true })); up();
+    check("another takes it away", heads() === "0:3");
+    down(at(0, 1)); up();
+    down(at(2, 3, { altKey: true, shiftKey: true })); up();
+    check(`Shift+Alt selects a column (${JSON.stringify(m.selections)})`, m.selectedText === "et\net\net");
+    down(at(1, 0, { clientX: 0 }), m.element.querySelectorAll(".hl-editor-number")[1]);
+    drag(at(2, 2)); up();
+    check(`line numbers select lines (${JSON.stringify(m.selection)})`, m.selectedText === "let b = x;\nlet c = x;\n");
+    down(at(0, 5, { detail: 2 })); drag(at(1, 1, { detail: 0 })); up();
+    check(`a double click drags by words (${JSON.stringify(m.selection)})`, m.selectedText === "x = b;\nlet");
+    // Keys pressed one after the other, and lines moved.
+    m.setSelection({ line: 0, column: 0 });
+    check("the first of two keys is taken", mpress("k", mod));
+    mpress("c", mod);
+    check(`Cmd+K Cmd+C comments (${m.text.split("\n")[0]})`, m.text.startsWith("// let x"));
+    mpress("ArrowDown", { altKey: true });
+    check("Alt+Down moves the line", m.text.startsWith("let b = x;\n// let x"));
+    // Up and down over folded lines, at every cursor.
+    m.setText("a {\n    b\n}\nc {\n    d\n}\ne");
+    m.fold(0);
+    m.fold(3);
+    m.selections = [0, 3].map((line) => ({ anchor: { line, column: 0 }, head: { line, column: 0 } }));
+    mpress("ArrowDown");
+    check(`every cursor passes over folded lines (${heads()})`, heads() === "2:0 5:0" && m.folded.join() === "0,3");
+    m.setSelection({ line: 0, column: 1 });
+    mtype("!");
+    check("typing on a folded line keeps it folded", m.folded.join() === "0,3" && m.engine.line(0) === "a! {");
+    m.setOptions({ tabSize: 2, indentSize: 2, autoClosingBrackets: "never" });
+    mtype("(");
+    check("settings by VS Code's names", m.engine.line(0) === "a!( {");
+    m.readOnly = true;
+    check("read-only, Tab goes on to the next element", !mpress("Tab"));
+    m.destroy();
+    // VS Code's keys on each system.
+    const bound = (system, key, extra = {}) => {
+      const b = keymap(system)(new KeyboardEvent("keydown", { key, ...extra }));
+      return b?.id ?? b;
+    };
+    check("word moves", bound("mac", "ArrowLeft", { altKey: true }) === "cursorWordLeft" && bound("linux", "ArrowRight", { ctrlKey: true, shiftKey: true }) === "cursorWordEndRightSelect");
+    check("macOS's own", bound("mac", "a", { ctrlKey: true }) === "cursorMove" && bound("win", "a", { ctrlKey: true }) === "editor.action.selectAll");
+    check("cursors above", bound("linux", "ArrowUp", { shiftKey: true, altKey: true }) === "editor.action.insertCursorAbove" && bound("win", "ArrowUp", { shiftKey: true, altKey: true }) === "editor.action.copyLinesUpAction");
+    check("a letter Option changed", bound("mac", "ˆ", { altKey: true, shiftKey: true, code: "KeyI" }) === "editor.action.insertCursorAtEndOfEachLineSelected");
+    check("a key as it's typed, wherever it is", bound("win", "/", { ctrlKey: true, code: "Digit7" }) === "editor.action.commentLine");
+    check("typing isn't bound", bound("mac", "d") === null && bound("win", "@", { ctrlKey: true, altKey: true, code: "KeyQ" }) === null);
+
     ed.readOnly = true;
     type("x");
     press("Backspace");
-    check("read-only", ed.document.line(0).startsWith("/*fn"));
+    check("read-only", ed.engine.line(0).startsWith("/*fn"));
     ed.destroy();
   } catch (e) {
     failures.push(`threw: ${e}\n${e.stack}`);

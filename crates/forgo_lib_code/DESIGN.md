@@ -123,8 +123,8 @@ ported cases read as they do in VS Code.
      Code's names. After a command the page asks for the edits made, the
      lines to paint again and the selections;
    - the mouse's commands, and moves over folded lines (done);
-   - the page's editor moved onto it, with every cursor drawn, dropping its
-     own undo and selection code.
+   - the page's editor moved onto it, with every cursor drawn, its own undo
+     and selection code dropped (done).
 
 ### The language's rules
 

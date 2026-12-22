@@ -432,6 +432,7 @@ fn set(o: &mut Options, name: &str, v: Value<'_>) -> Option<()> {
             }
         }
         "comments.insertSpace" => o.comment_space = v.as_bool()?,
+        "readOnly" => o.read_only = v.as_bool()?,
         "comments.ignoreEmptyLines" => o.comment_skips_blank_lines = v.as_bool()?,
         _ => return None,
     }
@@ -512,9 +513,15 @@ mod tests {
             let text = "fn a() {\n    b(\"c\"); // d\n}\nb\n";
             let mut e = Engine::new(text, "rust").unwrap();
             e.set_selections(&[1, 4, 1, 4, 2, 0, 3, 1]);
+            let edits = Command::from_id(id).unwrap().edits();
             if e.command(id, "").unwrap() {
+                assert!(edits, "{id}");
                 e.command("undo", "").unwrap();
             }
+            assert_eq!(e.text(), text, "{id}");
+            // A read-only editor's selections still move.
+            e.set_options(r#"{ "readOnly": true }"#).unwrap();
+            assert!(!e.command(id, "").unwrap(), "{id}");
             assert_eq!(e.text(), text, "{id}");
         }
     }

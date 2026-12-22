@@ -39,6 +39,8 @@ export interface Options {
   autoClosingOvertype?: AutoClosed;
   autoClosingDelete?: AutoClosed;
   autoSurround?: "languageDefined" | "quotes" | "brackets" | "never";
+  /** No command edits (`replace` still does). */
+  readOnly?: boolean;
   "comments.insertSpace"?: boolean;
   "comments.ignoreEmptyLines"?: boolean;
 }

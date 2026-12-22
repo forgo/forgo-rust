@@ -21,3 +21,8 @@ The first release (not yet published).
   Code's settings by name (`setOptions`), `copy`, `replace`,
   `setLanguage`, `setHiddenLines`, `takeEdits`, and all that `Document` shows. The
   WebAssembly is 1.69 MB with it (556 KB gzipped).
+- The editor surface (`editor.js`) over `Engine`: many cursors, VS Code's
+  keys (`keys.js`: `keymap`, for macOS, Windows and Linux) and mouse, a
+  clipboard piece for each cursor, `command`, `selections` and
+  `setOptions`. `editor.engine` replaces `editor.document`, and `change`
+  has every edit made (`detail.edits`).
