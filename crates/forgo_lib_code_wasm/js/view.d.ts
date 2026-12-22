@@ -18,6 +18,21 @@ export interface Symbol {
   depth: number;
 }
 
+/** What a piece of code is, coarsely. */
+export type Role =
+  | "text"
+  | "keyword"
+  | "fn"
+  | "type"
+  | "tag"
+  | "attr"
+  | "property"
+  | "string"
+  | "number"
+  | "entity"
+  | "comment"
+  | "punct";
+
 /** What a `Document` and an `Engine` both show of their text. */
 export declare class View {
   readonly lineCount: number;
@@ -29,6 +44,12 @@ export declare class View {
   /** The lines whose highlighting changed since last asked (`end` not included), or null. */
   changed(): { start: number; end: number } | null;
   lineHtml(i: number, options?: { format?: "classes" | "short" | "inline"; theme?: string; brackets?: boolean }): string;
+  /** A built-in VS Code theme for `lineTokens`, or null to colour by role. */
+  theme: string | null;
+  /** The theme's colours by VS Code's names, with `foreground` and `background`; null without a theme. */
+  readonly themeColors: Record<string, string> | null;
+  /** The line in pieces, each with its role, or with a `theme`, its style (`s`: CSS declarations). */
+  lineTokens(i: number): { t: Role; v: string; s?: string }[];
   foldingRanges(tabSize?: number): { start: number; end: number }[];
   symbols(tabSize?: number): Symbol[];
   matchingBracket(place: Place): [{ line: number; column: number; length: number }, { line: number; column: number; length: number }] | null;

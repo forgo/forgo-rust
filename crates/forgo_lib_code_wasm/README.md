@@ -6,7 +6,7 @@ highlights it, as it's edited, with VS Code's editing rules, brackets,
 folding and an outline. Columns are in UTF-16 code units, as JavaScript
 counts them. It also has
 [forgo_lib_syntax_highlight_wasm](../forgo_lib_syntax_highlight_wasm)'s
-highlighting, in the same WebAssembly module: 1.66 MB, 544 KB gzipped.
+highlighting, in the same WebAssembly module: 1.67 MB, 549 KB gzipped.
 
 - **A document a line at a time.** `Document` paints a line as HTML or as
   ranges for the CSS Custom Highlight API. An edit highlights its lines
@@ -68,6 +68,14 @@ engine.takeEdits();                                   // [{ from, to, text }], a
 engine.selections;                                    // [{ anchor, head }], the primary first
 engine.command("undo");
 navigator.clipboard.writeText(engine.copy().text);    // copy() is also what `paste` takes
+```
+
+In forgo-ui's components, coloured by the page's own palette, or exactly
+as a VS Code theme has it:
+
+```js
+document.querySelector("forgo-code-editor").engine = new code.Engine(text, "rust");
+document.querySelector("forgo-code").highlighter = code.highlighter({ theme: "one-dark-pro" });
 ```
 
 The editor, over an engine. Its parent sets its size.

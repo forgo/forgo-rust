@@ -63,6 +63,7 @@ await check("a document kept highlighted as it's edited", () => {
   assert.deepEqual(doc.changed(), { start: 0, end: 3 });
   assert.ok(doc.lineHtml(2).includes("hl-comment.block"), doc.lineHtml(2));
   assert.ok(doc.lineHtml(2, { format: "inline" }).includes('style="color:#'));
+  assert.deepEqual(doc.lineTokens(2), [{ t: "comment", v: "[2]" }]);
   const r = doc.lineRanges(2);
   assert.equal(r.offsets.length % 3, 0);
   assert.ok(r.css.includes("::highlight(hl-"));
@@ -122,6 +123,20 @@ await check("an engine run by VS Code's command IDs, at every cursor", async () 
   assert.throws(() => e.command("nope"), /no command "nope"/);
   assert.throws(() => e.command("type"), /type: no text/);
   assert.throws(() => e.setOptions({ tabSize: "wide" }), /tabSize/);
+  const pieces = e.lineTokens(0);
+  assert.equal(pieces.map((p) => p.v).join(""), e.line(0));
+  assert.deepEqual(pieces[0], { t: "keyword", v: "let" });
+  // The same line exactly as a VS Code theme has it, and back.
+  e.theme = "one-dark-pro";
+  const styled = e.lineTokens(1);
+  assert.equal(styled.map((p) => p.v).join(""), e.line(1));
+  assert.deepEqual(styled[0], { t: "text", v: "use", s: "color:#61afef" });
+  assert.match(styled[1].s, /^color:#/);
+  assert.equal(e.themeColors.background, "#282c34");
+  assert.throws(() => (e.theme = "nope"), /nope/);
+  assert.equal(e.theme, null);
+  assert.equal(e.themeColors, null);
+  assert.deepEqual(e.lineTokens(0), pieces);
   e.setLanguage("json");
   assert.ok(e.lineHtml(0).includes(".json"), e.lineHtml(0));
   e.free();
