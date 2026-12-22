@@ -3,7 +3,7 @@
 //! code units).
 
 use forgo_lib_code::Position;
-use forgo_lib_syntax_highlight::{Render, Scope, html};
+use forgo_lib_syntax_highlight::{FontStyle, Render, Scope, Theme, html};
 use forgo_lib_syntax_highlight_wasm::{RangeRender, Ranges, theme};
 
 /// A text being edited, highlighted as it changes: forgo_lib_code's
@@ -126,6 +126,14 @@ impl Document {
         View(&mut self.doc).line_tokens(i)
     }
 
+    /// Line `i` in pieces in a built-in theme's styles, flat: each one's CSS
+    /// declarations (empty for the theme's default), then its text. A
+    /// bracket's are `bracket.N`, by its depth modulo 30, or
+    /// `bracket.unexpected`, for the caller to colour.
+    pub fn line_styles(&mut self, i: usize, theme_name: &str) -> Result<Vec<String>, String> {
+        View(&mut self.doc).line_styles(i, theme_name)
+    }
+
     /// The document's outline: each symbol's name, kind (`function`,
     /// `class`, …), and `[line, column (UTF-16), last line, depth]`, flat.
     pub fn symbols(&mut self, tab_size: usize) -> (Vec<String>, Vec<String>, Vec<usize>) {
@@ -205,28 +213,45 @@ impl View<'_> {
         };
         let mut w = html::Writer::new(&options.with_pre(false));
         if brackets {
-            let marks = self
-                .0
-                .brackets(i)
-                .into_iter()
-                .map(|b| {
-                    let name = match b.depth {
-                        Some(d) => format!("editor.bracket.{}", d % 30),
-                        None => "editor.bracket.unexpected".to_string(),
-                    };
-                    (b.column, b.column + b.len, Scope::new(&name))
-                })
-                .collect();
-            let mut marked = Marked {
-                out: &mut w,
-                marks,
-                at: 0,
-            };
-            self.0.render_line(i, &mut NoBreak(&mut marked));
+            self.render_marked(i, &mut w);
         } else {
             self.0.render_line(i, &mut NoBreak(&mut w));
         }
         Ok(w.finish())
+    }
+
+    /// Line `i` into `out`, each bracket in its code in a scope of its own:
+    /// `editor.bracket.N` by its depth, or `editor.bracket.unexpected`.
+    fn render_marked(&mut self, i: usize, out: &mut impl Render) {
+        let marks = self
+            .0
+            .brackets(i)
+            .into_iter()
+            .map(|b| {
+                let name = match b.depth {
+                    Some(d) => format!("editor.bracket.{}", d % 30),
+                    None => "editor.bracket.unexpected".to_string(),
+                };
+                (b.column, b.column + b.len, Scope::new(&name))
+            })
+            .collect();
+        let mut marked = Marked { out, marks, at: 0 };
+        self.0.render_line(i, &mut NoBreak(&mut marked));
+    }
+
+    pub(crate) fn line_styles(
+        &mut self,
+        i: usize,
+        theme_name: &str,
+    ) -> Result<Vec<String>, String> {
+        check(self.0, i)?;
+        let mut styled = Styled {
+            theme: theme(theme_name)?,
+            open: Vec::new(),
+            out: Vec::new(),
+        };
+        self.render_marked(i, &mut styled);
+        Ok(styled.out)
     }
 
     pub(crate) fn line_tokens(&mut self, i: usize) -> Result<Vec<u32>, String> {
@@ -287,6 +312,66 @@ impl View<'_> {
         self.0.render_line(i, &mut NoBreak(&mut r));
         Ok(r.finish())
     }
+}
+
+/// A line's text in pieces, each after its style in a theme.
+struct Styled {
+    theme: &'static Theme,
+    open: Vec<Scope>,
+    out: Vec<String>,
+}
+
+impl Render for Styled {
+    fn push(&mut self, scope: Scope) {
+        self.open.push(scope);
+    }
+
+    fn pop(&mut self) {
+        self.open.pop();
+    }
+
+    fn text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let bracket = self.open.last().and_then(|s| {
+            let name = s.as_str().strip_prefix("editor.bracket.");
+            name.map(|n| format!("bracket.{n}"))
+        });
+        let style = bracket.unwrap_or_else(|| declarations(self.theme, &self.open));
+        // Joined to the piece before in the same style.
+        match self.out.as_mut_slice() {
+            [.., last, piece] if *last == style => piece.push_str(text),
+            _ => self.out.extend([style, text.to_string()]),
+        }
+    }
+}
+
+/// The CSS declarations of `theme`'s style inside `scopes`; empty for its
+/// default style.
+fn declarations(theme: &Theme, scopes: &[Scope]) -> String {
+    let (style, default) = (theme.style(scopes), theme.default_style());
+    let mut out = Vec::new();
+    if style.foreground != default.foreground {
+        out.push(format!("color:{}", style.foreground));
+    }
+    if style.background != default.background && style.background.a != 0 {
+        out.push(format!("background-color:{}", style.background));
+    }
+    let has = |f| style.font_style.contains(f);
+    if has(FontStyle::BOLD) {
+        out.push("font-weight:bold".to_string());
+    }
+    if has(FontStyle::ITALIC) {
+        out.push("font-style:italic".to_string());
+    }
+    match (has(FontStyle::UNDERLINE), has(FontStyle::STRIKETHROUGH)) {
+        (true, true) => out.push("text-decoration:underline line-through".to_string()),
+        (true, false) => out.push("text-decoration:underline".to_string()),
+        (false, true) => out.push("text-decoration:line-through".to_string()),
+        (false, false) => {}
+    }
+    out.join(";")
 }
 
 /// A line's scopes and text, with byte ranges of it (`marks`) in scopes of
@@ -432,6 +517,22 @@ mod tests {
         assert_eq!(html.matches("hl-editor.bracket").count(), 4, "{html}");
         assert_eq!(doc.matching_bracket(0, 1).unwrap(), [0, 0, 1, 0, 11, 1]);
         assert!(doc.matching_bracket(0, 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn styles_in_a_theme() {
+        let mut doc = Document::new("[\"a\", 1]\n]", "json").unwrap();
+        let line = doc.line_styles(0, "one-dark-pro").unwrap();
+        let text: String = line.iter().skip(1).step_by(2).map(String::as_str).collect();
+        assert_eq!(text, "[\"a\", 1]");
+        assert_eq!(line[..2], ["bracket.0", "["]);
+        let at = line.iter().position(|p| p == "\"a\"").unwrap();
+        assert_eq!(line[at - 1], "color:#98c379");
+        assert_eq!(
+            doc.line_styles(1, "one-dark-pro").unwrap()[0],
+            "bracket.unexpected"
+        );
+        assert!(doc.line_styles(0, "nope").is_err());
     }
 
     #[test]

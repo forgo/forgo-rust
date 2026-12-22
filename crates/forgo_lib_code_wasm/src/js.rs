@@ -85,6 +85,12 @@ impl Document {
         js(self.0.line_tokens(i))
     }
 
+    /// Line `i` in pieces in a theme: each one's CSS, then its text, flat.
+    #[wasm_bindgen(js_name = lineStyles)]
+    pub fn line_styles(&mut self, i: usize, theme: &str) -> Result<Vec<String>, JsError> {
+        js(self.0.line_styles(i, theme))
+    }
+
     /// The document's outline: see [`crate::Document::symbols`].
     pub fn symbols(&mut self, tab_size: usize) -> Outline {
         let (names, kinds, places) = self.0.symbols(tab_size);
@@ -241,6 +247,12 @@ impl Engine {
     #[wasm_bindgen(js_name = lineTokens)]
     pub fn line_tokens(&mut self, i: usize) -> Result<Vec<u32>, JsError> {
         js(self.0.line_tokens(i))
+    }
+
+    /// Line `i` in pieces in a theme: each one's CSS, then its text, flat.
+    #[wasm_bindgen(js_name = lineStyles)]
+    pub fn line_styles(&mut self, i: usize, theme: &str) -> Result<Vec<String>, JsError> {
+        js(self.0.line_styles(i, theme))
     }
 
     /// The outline: see [`crate::Document::symbols`].

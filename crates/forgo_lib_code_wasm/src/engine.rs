@@ -339,6 +339,11 @@ impl Engine {
         View(self.editor.document_mut()).line_tokens(i)
     }
 
+    /// As [`Document::line_styles`](crate::Document::line_styles).
+    pub fn line_styles(&mut self, i: usize, theme: &str) -> Result<Vec<String>, String> {
+        View(self.editor.document_mut()).line_styles(i, theme)
+    }
+
     /// As [`Document::symbols`](crate::Document::symbols).
     pub fn symbols(&mut self, tab_size: usize) -> (Vec<String>, Vec<String>, Vec<usize>) {
         View(self.editor.document_mut()).symbols(tab_size)
