@@ -95,28 +95,35 @@ The view asks; the engine answers. Places are `{ line, column }`, both from
 
 | Call | Gives | For |
 |---|---|---|
-| `lineCount` | number | the scroll height |
-| `line(i)` | string | copying, measuring |
-| `tokens(i)` | `[{ t, v }]`, the `v`s making up the line | painting: `t` is the classes for the piece |
-| `selections` / `setSelections(list)` | `[{ anchor, head }]` | the caret and selections |
-| `command(name, args)` | `{ changed: { start, end, delta }, selections } \| null` | every edit and move, as one transaction |
-| `decorations(start, end)` | brackets, matches, folds | what's drawn over the text |
-| `foldingRanges()`, `symbols()` | ranges, outline | gutter, sticky scroll, outline |
-| `work(ms)` | `true` when done | highlighting in idle time |
-| `stylesheet(theme)` | CSS text | VS Code themes, adopted into the shadow root |
-| `dispose()` | | |
+| `lineCount`, `line(i)`, `text` | the text | the scroll height, copying, measuring |
+| `lineHtml(i, options)`, `lineRanges(i)` | a line as HTML, or as ranges to colour | painting: scope classes, or inline styles |
+| `selections` (read and set) | `[{ anchor, head }]`, the primary first | the carets and selections |
+| `command(id, args)` | whether the text changed | every edit and move, at every cursor, as one step to undo |
+| `takeEdits()` | `[{ from, to, text }]` | moving what's shown after a command |
+| `changed()` | the lines to paint again | highlighting that reached further |
+| `matchingBracket(place)`, `foldingRanges()`, `symbols()` | brackets, ranges, outline | boxes, gutter, sticky scroll |
+| `setHiddenLines(ranges)` | | moves that pass over folded lines |
+| `copy()` | the text, and a piece for each cursor | the clipboard |
+| `setOptions(options)`, `setLanguage(id)` | | VS Code's settings, by its names |
+| `highlight(lines)` | `true` when all are | highlighting in idle time |
+| `free()` | | |
+
+`Engine` in `forgo_lib_code_wasm` is this protocol (`engine.d.ts` has its
+types). Step 4 adds what the view needs for its own palette: a line as
+pieces with their roles.
 
 - **Command names are VS Code's command IDs:** `type`, `deleteLeft`,
   `cursorDown`, `editor.action.addSelectionToNextFindMatch`,
   `editor.action.commentLine`. So VS Code keybindings carry over, and VS
   Code's tests describe the behaviour.
 - **Cost.** One keystroke is one call and one transaction, and the view
-  pulls tokens only for the lines on screen. Today a keystroke costs about
-  2 ms of the page's time, the DOM included, in a 2,000-line file.
+  asks only for the lines on screen. In a 20,000-line file a keystroke
+  takes 3 ms with one cursor and 8 ms with 1,000, the DOM included.
 - **Theming, in `<forgo-code>` and `<forgo-code-editor>` only:**
-  - *Default: forgo-ui's palette.* `t` names roles (`keyword`, `string`,
-    `comment`, `function`, `type`, …) that map to `--forgo-code-<role>`.
-  - *Opt-in: a VS Code theme*, exact. `t` names scope classes, styled by
+  - *Default: forgo-ui's palette.* Each piece of a line has a role
+    (`keyword`, `string`, `comment`, `function`, `type`, …), mapped to
+    `--forgo-code-<role>`.
+  - *Opt-in: a VS Code theme*, exact. Pieces have scope classes, styled by
     `stylesheet(theme)`, scoped to the component.
 
   The rest of forgo-ui keeps its own theme representation.
@@ -157,12 +164,11 @@ benchmarks prove it.
       brackets, folding and outline.
    5. `forgo_lib_code_wasm` (done, #114), split from
       `forgo_lib_syntax_highlight_wasm`, which is 148 KB smaller for it.
-3. **Many selections** in `forgo_lib_text` and `forgo_lib_code`, with VS
-   Code's command set. VS Code's cursor and editing tests serve as
-   conformance.
+3. **Many selections** (done, #116 to #131) in `forgo_lib_text` and
+   `forgo_lib_code`, with VS Code's command set, 391 of VS Code's own tests
+   as conformance, and the browser's `Engine` and page editor over them.
 4. **forgo-ui:**
    - `<forgo-code-editor>` and its plain-text engine;
-   - `forgo_lib_code_wasm` speaking the protocol;
    - forgo-rust's highlighter for `<forgo-code>`;
    - the two theming modes.
 
