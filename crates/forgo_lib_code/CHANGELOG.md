@@ -66,3 +66,6 @@ The first release (not yet published).
   rules, read with the brackets in strings, comments and regexes left
   out; `Options::auto_indent` (`AutoIndent`). 31 of VS Code's cases for
   them are ported, and the last two of its `ShiftCommand` tests.
+- Moved lines, and the line they pass, re-indented by the language's rules
+  (`MoveLinesUp`, `MoveLinesDown`). The last 5 of VS Code's move-lines
+  tests are ported.

@@ -110,7 +110,7 @@ ported cases read as they do in VS Code.
    - the rules' sources, and indentation (done): Enter by on-enter and
      indentation rules, Tab's indentation for a blank line, the shift
      command's lines out of line;
-   - moved lines re-indented;
+   - moved lines re-indented (done);
    - pairs: closing, typing over, surrounding, deleting a pair, electric
      characters and indenting as one types, with VS Code's all-or-nothing
      rule across cursors;
