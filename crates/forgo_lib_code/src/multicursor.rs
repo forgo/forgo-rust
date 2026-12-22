@@ -174,19 +174,20 @@ impl Editor<'_> {
     /// none past the first or last line.
     pub(crate) fn insert_cursor(&mut self, up: bool) -> bool {
         self.history.stop();
-        let text = self.document.as_text();
+        let rows = self.rows();
         let tab = self.options.tab_size;
         let mut out = Vec::with_capacity(self.cursors.len() * 2);
         for &c in self.cursors.all() {
             out.push(c);
             let s = c.selection;
             let (anchor, anchor_leftover) =
-                moves::vertical(text, s.anchor, c.anchor_leftover, 1, up, false, tab);
-            let (head, leftover) = moves::vertical(text, s.head, c.leftover, 1, up, false, tab);
+                moves::vertical(rows, s.anchor, c.anchor_leftover, 1, up, false, tab);
+            let (head, leftover) = moves::vertical(rows, s.head, c.leftover, 1, up, false, tab);
             out.push(Cursor {
                 selection: Selection::new(anchor, head),
                 leftover,
                 anchor_leftover,
+                origin: None,
             });
         }
         self.cursors.set(out);
@@ -285,8 +286,9 @@ impl Editor<'_> {
         };
         let (ltr, rtl) = (c.from_column < c.to_column, c.from_column > c.to_column);
         let mut out = Vec::new();
-        for i in 0..count {
-            let line = line_at(i);
+        let rows = self.rows();
+        let shown = || (0..count).map(line_at).filter(|&l| !rows.is_hidden(l));
+        for line in shown() {
             let l = text.line(line);
             let start = column_from_visible(l, c.from_column, tab);
             let end = column_from_visible(l, c.to_column, tab);
@@ -303,8 +305,7 @@ impl Editor<'_> {
             ));
         }
         if out.is_empty() {
-            for i in 0..count {
-                let line = line_at(i);
+            for line in shown() {
                 out.push(Selection::caret(Position::new(line, text.line(line).len())));
             }
         }
@@ -359,7 +360,8 @@ impl Editor<'_> {
                 } else {
                     self.options.page_size
                 };
-                c.to_line = c.to_line.saturating_sub(n);
+                let rows = self.rows();
+                c.to_line = rows.line(rows.row(c.to_line).saturating_sub(n));
             }
             ColumnMove::Down | ColumnMove::PageDown => {
                 let n = if to == ColumnMove::Down {
@@ -367,7 +369,8 @@ impl Editor<'_> {
                 } else {
                     self.options.page_size
                 };
-                c.to_line = (c.to_line + n).min(text.line_count() - 1);
+                let rows = self.rows();
+                c.to_line = rows.line(rows.row(c.to_line) + n);
             }
         }
         self.column_select(c)

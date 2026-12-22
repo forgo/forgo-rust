@@ -223,6 +223,12 @@ impl Engine {
         self.0.set_selections(&flat);
     }
 
+    /// The lines folded away: see [`crate::Engine::set_hidden`].
+    #[wasm_bindgen(js_name = setHidden)]
+    pub fn set_hidden(&mut self, flat: Vec<usize>) {
+        self.0.set_hidden(&flat);
+    }
+
     /// What copying takes: its text, whether it's a caret's whole line
     /// (`"1"`, else empty), and each cursor's piece if there are several.
     pub fn copy(&self) -> Vec<String> {

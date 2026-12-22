@@ -86,3 +86,10 @@ The first release (not yet published).
   `Command::ids`), the edits made, in UTF-16, for a view to follow
   (`Document::keep_edits`, `take_edits`, `Edited`), and another language
   for the same text and history (`Editor::set_language`).
+- What the mouse does, as VS Code's commands: `CreateCursor`,
+  `LastCursorMoveToSelect`, `WordSelect`, `LastCursorWordSelect`,
+  `LineSelect` and `LastCursorLineSelect`. A word or a line selected first
+  stays whole as the selection is extended. 7 of VS Code's cases are
+  ported.
+- Lines folded away are passed over by the moves up and down
+  (`Editor::set_hidden`). VS Code's 8 "foldedLine" cases are ported.

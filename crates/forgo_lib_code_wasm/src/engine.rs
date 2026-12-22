@@ -103,7 +103,11 @@ impl Engine {
     ///   [`copy`](Engine::copy) gives them;
     /// - `cursorMove`: `to`, `by`, `value`, `select`, and `visible` (`{
     ///   first, last }`, the lines on screen) for the viewport's moves;
-    /// - `_moveTo`, `_moveToSelect`: `position` (`{ line, column }`);
+    /// - what the mouse does, with a `position` (`{ line, column }`):
+    ///   `_moveTo`, `_moveToSelect`, `createCursor` (and `wholeLine`),
+    ///   `_lastCursorMoveToSelect`, `_wordSelect`, `_wordSelectDrag`,
+    ///   `lastCursorWordSelect`, `_lineSelect`, `_lineSelectDrag`,
+    ///   `lastCursorLineSelect`, `lastCursorLineSelectDrag`;
     /// - `columnSelect`: `line`, `column` (a visible column, from 0),
     ///   `extend`;
     /// - `deleteInsideWord`: `onlyWord`;
@@ -141,18 +145,37 @@ impl Engine {
                 })?,
                 whole_lines: a.flag("pasteOnNewLine")?,
             },
-            "_moveTo" | "_moveToSelect" => {
-                let (line, column) = a.need("position", |v| two(v, "line", "column"))?;
-                Command::MoveTo {
-                    position: self.place(line, column),
-                    select: id == "_moveToSelect",
-                }
-            }
+            "_moveTo" | "_moveToSelect" => Command::MoveTo {
+                position: self.position(&a)?,
+                select: id == "_moveToSelect",
+            },
+            "createCursor" => Command::CreateCursor {
+                position: self.position(&a)?,
+                whole_line: a.flag("wholeLine")?,
+            },
+            "_lastCursorMoveToSelect" => Command::LastCursorMoveToSelect {
+                position: self.position(&a)?,
+            },
+            "_wordSelect" | "_wordSelectDrag" => Command::WordSelect {
+                position: self.position(&a)?,
+                drag: id == "_wordSelectDrag",
+            },
+            "lastCursorWordSelect" => Command::LastCursorWordSelect {
+                position: self.position(&a)?,
+            },
+            "_lineSelect" | "_lineSelectDrag" => Command::LineSelect {
+                position: self.position(&a)?,
+                drag: id == "_lineSelectDrag",
+            },
+            "lastCursorLineSelect" | "lastCursorLineSelectDrag" => Command::LastCursorLineSelect {
+                position: self.position(&a)?,
+                drag: id == "lastCursorLineSelectDrag",
+            },
             "cursorMove" => Command::CursorMove {
                 to: a.need("to", |v| direction(v.as_str()?))?,
                 by: a.or("by", Unit::Default, |v| match v.as_str()? {
                     "halfLine" => Some(Unit::HalfLine),
-                    "character" | "line" | "wrappedLine" => Some(Unit::Default),
+                    "character" | "line" | "wrappedLine" | "foldedLine" => Some(Unit::Default),
                     _ => None,
                 })?,
                 value: a.or("value", 1, number)?,
@@ -239,6 +262,20 @@ impl Engine {
     /// the text as it was just before.
     pub fn take_edits(&mut self) -> Vec<Edited> {
         self.editor.document_mut().take_edits()
+    }
+
+    /// The lines a view has folded away, `[first, last]` for each range,
+    /// flat: moving up and down passes over them. Said again after an edit
+    /// that moves them.
+    pub fn set_hidden(&mut self, flat: &[usize]) {
+        let ranges = flat.as_chunks::<2>().0.iter().map(|&[a, b]| (a, b));
+        self.editor.set_hidden(ranges.collect());
+    }
+
+    /// A command's `position`.
+    fn position(&self, a: &Args<'_>) -> Result<Position, String> {
+        let (line, column) = a.need("position", |v| two(v, "line", "column"))?;
+        Ok(self.place(line, column))
     }
 
     /// The nearest place to `line`, `column` there is.
@@ -425,6 +462,11 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(e.selections(), [0, 3, 0, 3]);
+        let there = r#"{ "position": { "line": 1, "column": 1 } }"#;
+        e.command("createCursor", there).unwrap();
+        e.command("lastCursorWordSelect", there).unwrap();
+        assert_eq!(e.selections(), [0, 3, 0, 3, 1, 0, 1, 3]);
+        e.command("removeSecondaryCursors", "").unwrap();
         e.command(
             "cursorMove",
             r#"{ "to": "right", "value": 2, "select": true }"#,

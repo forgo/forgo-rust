@@ -59,6 +59,7 @@ mod find;
 mod ids;
 mod indent;
 mod lines;
+mod mouse;
 mod moves;
 mod multicursor;
 mod outline;

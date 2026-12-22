@@ -43,6 +43,15 @@ export class Engine extends View {
     this.#engine.setSelections(Uint32Array.from(flat, (n) => Math.max(0, Math.min(n, 0xffffffff))));
   }
 
+  /**
+   * Says which lines a view has folded away, `[{ start, end }]` (both
+   * hidden): moving up and down passes over them. Say it again after an
+   * edit that moves them.
+   */
+  setHiddenLines(ranges) {
+    this.#engine.setHidden(Uint32Array.from(ranges.flatMap((r) => [r.start, r.end])));
+  }
+
   /** Sets the settings given, by VS Code's names; the others stay. */
   setOptions(options) {
     this.#engine.setOptions(JSON.stringify(options));

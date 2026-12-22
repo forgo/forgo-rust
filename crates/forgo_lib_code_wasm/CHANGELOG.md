@@ -19,5 +19,5 @@ The first release (not yet published).
 - `Engine` (`engine.js`, `engine.d.ts`): forgo_lib_code's `Editor`, run by
   VS Code's command IDs (`command(id, args)`), with its selections, VS
   Code's settings by name (`setOptions`), `copy`, `replace`,
-  `setLanguage`, `takeEdits`, and all that `Document` shows. The
-  WebAssembly is 1.67 MB with it (550 KB gzipped).
+  `setLanguage`, `setHiddenLines`, `takeEdits`, and all that `Document` shows. The
+  WebAssembly is 1.69 MB with it (556 KB gzipped).

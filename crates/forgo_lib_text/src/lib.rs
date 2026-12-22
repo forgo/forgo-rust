@@ -36,7 +36,7 @@ mod selection;
 
 pub use batch::{Applied, Batch, Editable, Made, Stickiness};
 pub use history::History;
-pub use selection::{Cursor, Cursors, Selection};
+pub use selection::{Cursor, Cursors, Origin, Selection, Whole};
 
 use std::fmt;
 

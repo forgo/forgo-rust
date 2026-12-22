@@ -76,6 +76,29 @@ pub struct Cursor {
     pub leftover: usize,
     /// The anchor's (for adding cursors above and below).
     pub anchor_leftover: usize,
+    /// What was selected first, when that's a word or a line.
+    pub origin: Option<Origin>,
+}
+
+/// What a selection started as (VS Code's `selectionStart` and its kind):
+/// it stays whole as the selection is extended either way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Origin {
+    /// Where it starts.
+    pub from: Position,
+    /// Where it ends.
+    pub to: Position,
+    /// What it is.
+    pub of: Whole,
+}
+
+/// What's selected whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Whole {
+    /// A word (a double-click).
+    Word,
+    /// A line (a triple-click).
+    Line,
 }
 
 impl Cursor {
@@ -85,12 +108,41 @@ impl Cursor {
             selection,
             leftover: 0,
             anchor_leftover: 0,
+            origin: None,
         }
     }
 
     /// A caret at `at`.
     pub const fn caret(at: Position) -> Cursor {
         Cursor::new(Selection::caret(at))
+    }
+
+    /// `from` to `to` selected at once, to stay whole when extended.
+    pub const fn whole(from: Position, to: Position, of: Whole) -> Cursor {
+        Cursor {
+            origin: Some(Origin { from, to, of }),
+            ..Cursor::new(Selection::new(from, to))
+        }
+    }
+
+    /// Extended to `head`: from its anchor, or from the far end of what was
+    /// selected first.
+    pub fn extended(self, head: Position) -> Cursor {
+        let anchor = match self.origin {
+            Some(Origin { from, to, .. }) => {
+                if head <= from {
+                    to
+                } else {
+                    from
+                }
+            }
+            None => self.selection.anchor,
+        };
+        Cursor {
+            selection: Selection::new(anchor, head),
+            leftover: 0,
+            ..self
+        }
     }
 }
 
@@ -365,7 +417,7 @@ mod tests {
         let mut c = Cursors::new(Cursor {
             selection: sel((0, 0), (0, 4)),
             leftover: 3,
-            anchor_leftover: 0,
+            ..Cursor::default()
         });
         c.add(Cursor::new(sel((0, 2), (0, 7))));
         assert_eq!(c.primary().leftover, 0);
@@ -373,7 +425,7 @@ mod tests {
         let mut c = Cursors::new(Cursor {
             selection: Selection::caret(p(0, 4)),
             leftover: 3,
-            anchor_leftover: 0,
+            ..Cursor::default()
         });
         c.add(Cursor::caret(p(0, 4)));
         assert_eq!(c.primary().leftover, 3);

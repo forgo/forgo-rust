@@ -215,12 +215,59 @@ pub enum Unit {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
     /// One cursor at `position`, or the primary selecting to it (`_moveTo`,
-    /// `_moveToSelect`: a click, a shift-click).
+    /// `_moveToSelect`: a click, a shift-click): by words or lines, if it
+    /// started as one.
     MoveTo {
         /// Where.
         position: Position,
         /// Select from the primary's anchor.
         select: bool,
+    },
+    /// Another cursor at `position`, or with several cursors, the one
+    /// there taken away (`createCursor`: an Alt+click).
+    CreateCursor {
+        /// Where.
+        position: Position,
+        /// Select its whole line.
+        whole_line: bool,
+    },
+    /// The cursor added last selecting to `position`
+    /// (`_lastCursorMoveToSelect`: an Alt+click dragged).
+    LastCursorMoveToSelect {
+        /// Where.
+        position: Position,
+    },
+    /// The word at `position`, or the blanks between words, as the one
+    /// selection (`_wordSelect`: a double-click), or the primary extended
+    /// to it by whole words (`_wordSelectDrag`).
+    WordSelect {
+        /// Where.
+        position: Position,
+        /// Extend the primary.
+        drag: bool,
+    },
+    /// The same for the cursor added last, extended if it's a selection
+    /// (`lastCursorWordSelect`).
+    LastCursorWordSelect {
+        /// Where.
+        position: Position,
+    },
+    /// The line at `position` with its break, as the one selection
+    /// (`_lineSelect`: a triple-click, a click on its number), or the
+    /// primary extended to it by whole lines (`_lineSelectDrag`).
+    LineSelect {
+        /// Where.
+        position: Position,
+        /// Extend the primary.
+        drag: bool,
+    },
+    /// The same for the cursor added last (`lastCursorLineSelect`,
+    /// `lastCursorLineSelectDrag`).
+    LastCursorLineSelect {
+        /// Where.
+        position: Position,
+        /// Extend it.
+        drag: bool,
     },
     /// A character left; a selection collapses to its start
     /// (`cursorLeft`, `cursorLeftSelect`).
@@ -518,6 +565,8 @@ pub struct Editor<'l> {
     pub(crate) closed: Vec<Vec<crate::pairs::Closed>>,
     /// The column selection in progress, until another command.
     pub(crate) column: Option<crate::multicursor::ColumnSelect>,
+    /// The lines folded away, as ranges in order and apart.
+    hidden: Vec<(usize, usize)>,
 }
 
 impl<'l> Editor<'l> {
@@ -547,6 +596,7 @@ impl<'l> Editor<'l> {
             find: None,
             closed: Vec::new(),
             column: None,
+            hidden: Vec::new(),
         }
     }
 
@@ -586,6 +636,31 @@ impl<'l> Editor<'l> {
     /// Changes the options (VS Code's `updateOptions`).
     pub fn set_options(&mut self, options: Options) {
         self.options = options;
+    }
+
+    /// The lines a view has folded away, as ranges (`(first, last)`): moving
+    /// up and down passes over them, and so do column selections and the
+    /// cursors added above and below. They're the text's lines as it is
+    /// now: say them again after an edit that moves them.
+    pub fn set_hidden(&mut self, mut ranges: Vec<(usize, usize)>) {
+        ranges.retain(|r| r.0 <= r.1);
+        ranges.sort_unstable();
+        ranges.dedup_by(|next, kept| {
+            let meets = next.0 <= kept.1 + 1;
+            if meets {
+                kept.1 = kept.1.max(next.1);
+            }
+            meets
+        });
+        self.hidden = ranges;
+    }
+
+    /// The lines shown.
+    pub(crate) fn rows(&self) -> moves::Rows<'_> {
+        moves::Rows {
+            text: self.document.as_text(),
+            hidden: &self.hidden,
+        }
     }
 
     /// The cursors.
@@ -697,12 +772,34 @@ impl<'l> Editor<'l> {
             } => self.column_select_to(line, column, extend),
             ColumnSelectMove(to) => self.column_select_move(to),
             MoveTo { position, select } => {
-                self.history.stop();
-                let at = moves::valid(self.text(), position);
-                let primary = *self.cursors.primary();
-                let cursor = moves::moved(primary, at, select, 0);
-                self.cursors.set(vec![cursor]);
-                false
+                let cursor = if select {
+                    self.extended_to(*self.cursors.primary(), position)
+                } else {
+                    Cursor::caret(moves::valid(self.text(), position))
+                };
+                self.one_cursor(cursor)
+            }
+            CreateCursor {
+                position,
+                whole_line,
+            } => self.create_cursor(position, whole_line),
+            LastCursorMoveToSelect { position } => {
+                self.last_cursor(|e, c| e.extended_to(c, position))
+            }
+            WordSelect { position, drag } => {
+                let cursor = self.word_select(*self.cursors.primary(), position, drag);
+                self.one_cursor(cursor)
+            }
+            LastCursorWordSelect { position } => self.last_cursor(|e, c| {
+                let drag = !c.selection.is_empty();
+                e.word_select(c, position, drag)
+            }),
+            LineSelect { position, drag } => {
+                let cursor = self.line_select(*self.cursors.primary(), position, drag);
+                self.one_cursor(cursor)
+            }
+            LastCursorLineSelect { position, drag } => {
+                self.last_cursor(|e, c| e.line_select(c, position, drag))
             }
             Left { select } => self.each(|text, _, c| {
                 let s = c.selection;
@@ -832,6 +929,7 @@ impl<'l> Editor<'l> {
     /// or end (down), with the head's wanted column.
     fn vertical(&mut self, count: usize, up: bool, select: bool) -> bool {
         let tab = self.options.tab_size;
+        let hidden = std::mem::take(&mut self.hidden);
         self.each(|text, _, c| {
             let s = c.selection;
             let from = if select || s.is_empty() {
@@ -841,9 +939,15 @@ impl<'l> Editor<'l> {
             } else {
                 s.end()
             };
-            let (at, leftover) = moves::vertical(text, from, c.leftover, count, up, true, tab);
+            let rows = moves::Rows {
+                text,
+                hidden: &hidden,
+            };
+            let (at, leftover) = moves::vertical(rows, from, c.leftover, count, up, true, tab);
             moves::moved(c, at, select, leftover)
-        })
+        });
+        self.hidden = hidden;
+        false
     }
 
     /// VS Code's `cursorMove` (`CursorMoveCommands.simpleMove`,
@@ -941,6 +1045,7 @@ impl<'l> Editor<'l> {
                 false
             }
             ViewportIfOutside => self.each(|text, _, c| {
+                let rows = moves::Rows { text, hidden: &[] };
                 let head = c.selection.head;
                 if first <= head.line && head.line < last {
                     return c;
@@ -952,7 +1057,7 @@ impl<'l> Editor<'l> {
                 };
                 let up = target < head.line;
                 let count = head.line.abs_diff(target);
-                let (at, leftover) = moves::vertical(text, head, c.leftover, count, up, false, tab);
+                let (at, leftover) = moves::vertical(rows, head, c.leftover, count, up, false, tab);
                 moves::moved(c, at, select, leftover)
             }),
         }
