@@ -4,15 +4,12 @@
 //! deleting and inserting lines, joining them, transposing characters,
 //! deleting to a line's start or end, sorting and reversing lines,
 //! removing duplicates and trailing whitespace, and changing case.
-//!
-//! Moving lines re-indents them by the language's rules in VS Code; that
-//! comes with step 3e, and here lines move as they do in plain text.
 
 use crate::case::{Case, transform};
 use crate::editor::Editor;
 use crate::edits::{After, Kind, Plan, Track, enter_at};
 use crate::moves::{at_utf16, is_js_space};
-use crate::rules::Lines;
+use crate::rules::{Lines, leading, moved, offset_by};
 use crate::words;
 use forgo_lib_text::{Position, Selection, Text};
 use std::cmp::Ordering;
@@ -180,6 +177,16 @@ impl Editor<'_> {
                 _ => blocks.push((first, last, vec![i])),
             }
         }
+        blocks.retain(|b| if down { b.1 + 1 < count } else { b.0 > 0 });
+        // The passed line's text, and what the moved lines' indentation
+        // gains, by the language's rules.
+        let (lines, c, o) = self.rules();
+        let ruled: Vec<Option<(String, isize)>> = blocks
+            .iter()
+            .map(|b| moved(c?, o, &lines, b.0, b.1, down))
+            .collect();
+        let text = self.document.as_text();
+        let o = &self.options;
         let mut plans: Vec<Plan> = all
             .iter()
             .map(|&s| Plan {
@@ -187,38 +194,70 @@ impl Editor<'_> {
                 ..Plan::none(s)
             })
             .collect();
-        for (first, last, cursors) in blocks {
-            if (down && last + 1 >= count) || (!down && first == 0) {
-                continue;
-            }
-            let owner = cursors[0];
+        for ((first, last, cursors), ruled) in blocks.into_iter().zip(ruled) {
+            let passed = if down { last + 1 } else { first - 1 };
+            let (passing, offset) = ruled.unwrap_or((text.line(passed).to_string(), 0));
+            // Each moved line's indentation, before and after.
+            let indents: Vec<(usize, String)> = (first..=last)
+                .map(|l| {
+                    let old = leading(text.line(l));
+                    let new = match offset {
+                        0 => old.to_string(),
+                        _ => offset_by(old, offset, o),
+                    };
+                    (old.len(), new)
+                })
+                .collect();
+            let edits = &mut plans[cursors[0]].edits;
             if down {
-                let swap = last + 1;
                 let at = Position::new(first, 0);
-                plans[owner].edits = vec![
-                    (at, at, format!("{}\n", text.line(swap))),
-                    (line_end(text, last), line_end(text, swap), String::new()),
-                ];
+                edits.push((at, at, format!("{passing}\n")));
+                edits.push((line_end(text, last), line_end(text, passed), String::new()));
             } else {
-                let swap = first - 1;
-                let end = line_end(text, last);
-                plans[owner].edits = vec![
-                    (
-                        Position::new(swap, 0),
-                        Position::new(first, 0),
-                        String::new(),
-                    ),
-                    (end, end, format!("\n{}", text.line(swap))),
-                ];
+                edits.push((
+                    Position::new(passed, 0),
+                    Position::new(first, 0),
+                    String::new(),
+                ));
             }
-            // The block's lines keep their columns, a line on.
-            let by = |p: Position| {
-                let line = if down { p.line + 1 } else { p.line - 1 };
-                Position::new(line, p.column)
+            for (l, (old, new)) in (first..).zip(&indents) {
+                if text.line(l)[..*old] != **new {
+                    edits.push((Position::new(l, 0), Position::new(l, *old), new.clone()));
+                }
+            }
+            if !down {
+                let end = line_end(text, last);
+                edits.push((end, end, format!("\n{passing}")));
+            }
+            // The cursors go with their lines, keeping their places in the
+            // text or in the indentation.
+            let by = |p: Position, stays: bool| {
+                let column = match p.line.checked_sub(first).and_then(|i| indents.get(i)) {
+                    Some((old, new)) => reindented(p.column, *old, new.len(), stays),
+                    None => p.column,
+                };
+                Position::new(if down { p.line + 1 } else { p.line - 1 }, column)
             };
             for i in cursors {
                 let s = all[i];
-                plans[i].after = After::At(Selection::new(by(s.anchor), by(s.head)));
+                let (start, end) = (s.start(), s.end());
+                let to = if s.is_empty() {
+                    Selection::caret(by(start, start == line_end(text, start.line)))
+                } else {
+                    let mut to = by(end, true);
+                    // VS Code's `_moveEndLineSelectionShrink`: an end in
+                    // indentation taken away stays a column in.
+                    let gone = end.line.checked_sub(first).and_then(|i| indents.get(i));
+                    if start.line < end.line
+                        && gone.is_some_and(|(old, new)| {
+                            new.is_empty() && *old > 0 && (1..=*old).contains(&end.column)
+                        })
+                    {
+                        to.column = 1;
+                    }
+                    Selection::spanning(by(start, false), to, s.is_reversed())
+                };
+                plans[i].after = After::At(to);
             }
         }
         self.line_step(plans)
@@ -773,6 +812,20 @@ fn collate(a: &str, b: &str) -> Ordering {
             .collect()
     };
     key(a).cmp(&key(b)).then_with(|| case(a).cmp(&case(b)))
+}
+
+/// Where column `column` of a line goes when its indentation, `old` long,
+/// becomes `new` long: as VS Code tracks a place (`nodeAcceptEdit`),
+/// `stays` when it doesn't move past text put in right at it.
+fn reindented(column: usize, old: usize, new: usize, stays: bool) -> usize {
+    let shared = old.min(new);
+    if column > old {
+        column - old + new
+    } else if column < shared || (column == shared && (old > new || stays)) {
+        column
+    } else {
+        new
+    }
 }
 
 /// Lines `first..=last` joined as VS Code's join does it, and how far

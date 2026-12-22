@@ -83,6 +83,27 @@ impl Lines for WithLine<'_> {
     }
 }
 
+/// The lines read through `map`, line `content.0`'s text (not its
+/// tokens) as `content.1` (VS Code's `MoveLinesCommand.createVirtualModel`).
+pub(crate) struct Mapped<'b> {
+    pub base: &'b dyn Lines,
+    pub map: &'b dyn Fn(usize) -> usize,
+    pub content: Option<(usize, String)>,
+}
+
+impl Lines for Mapped<'_> {
+    fn text(&self, n: usize) -> String {
+        match &self.content {
+            Some((at, text)) if *at == n => text.clone(),
+            _ => self.base.text((self.map)(n)),
+        }
+    }
+
+    fn tokens(&self, n: usize) -> (String, Kinds) {
+        self.base.tokens((self.map)(n))
+    }
+}
+
 /// The brackets taken out of strings, comments and regexes: the
 /// configuration's, and those it colours.
 fn brackets(c: &Configuration) -> Vec<&str> {
@@ -513,6 +534,179 @@ pub(crate) fn tab_indent(
         indentation = normalize_indentation(&shift(&indentation, o), o);
     }
     (!indentation.is_empty()).then_some(indentation)
+}
+
+/// The indentation line `n` should have (VS Code's
+/// `getGoodIndentForLine`).
+pub(crate) fn good_indent(
+    c: &Configuration,
+    o: &Options,
+    lines: &dyn Lines,
+    n: usize,
+) -> Option<String> {
+    let auto = o.auto_indent;
+    if auto < AutoIndent::Full {
+        return None;
+    }
+    let rules = Rules::of(c)?;
+    let indent = inherit(c, auto, lines, n, true)?;
+    let decrease = || rules.decrease(&rules.line(lines, n));
+    if let Some(from) = indent.line {
+        let apply = (from..n.saturating_sub(1)).all(|l| blank(&lines.text(l)));
+        if apply {
+            let text = lines.text(from);
+            if let Some((action, append, remove)) = on_enter(c, auto, "", &text, "") {
+                let mut indentation = leading(&text).to_string();
+                indentation.truncate(indentation.len().saturating_sub(remove));
+                match action {
+                    Indent::Indent | Indent::IndentOutdent => indentation = shift(&indentation, o),
+                    Indent::Outdent => indentation = unshift(&indentation, o),
+                    Indent::None => {}
+                }
+                if decrease() {
+                    indentation = unshift(&indentation, o);
+                }
+                if let Some(a) = append {
+                    indentation.push_str(a);
+                }
+                return Some(leading(&indentation).to_string());
+            }
+        }
+    }
+    Some(match (decrease(), indent.indent) {
+        (true, true) | (false, false) => indent.indentation,
+        (true, false) => unshift(&indent.indentation, o),
+        (false, true) => shift(&indent.indentation, o),
+    })
+}
+
+/// The spaces indentation is worth, a tab as `tab_size` wherever it is
+/// (VS Code's `getSpaceCnt`).
+fn spaces(indentation: &str, o: &Options) -> isize {
+    let width = |c| if c == '\t' { o.tab_size } else { 1 };
+    indentation.chars().map(width).sum::<usize>() as isize
+}
+
+/// Indentation worth `spaces` (VS Code's `generateIndent`).
+fn indentation_of(spaces: isize, o: &Options) -> String {
+    let spaces = spaces.max(0) as usize;
+    if o.insert_spaces {
+        return " ".repeat(spaces);
+    }
+    "\t".repeat(spaces / o.tab_size) + &" ".repeat(spaces % o.tab_size)
+}
+
+/// `line` with its indentation worth `offset` spaces more, or less.
+pub(crate) fn offset_by(line: &str, offset: isize, o: &Options) -> String {
+    indentation_of(spaces(leading(line), o) + offset, o)
+}
+
+/// What the rules make of lines `first..=last` moved past the line below
+/// (`down`) or above: that line's text in its new place, and the spaces
+/// the moved lines' indentation gains (VS Code's `MoveLinesCommand` with
+/// `autoIndent` full, for a language with indentation rules). `None`
+/// leaves every line as it is.
+pub(crate) fn moved(
+    c: &Configuration,
+    o: &Options,
+    lines: &dyn Lines,
+    first: usize,
+    last: usize,
+    down: bool,
+) -> Option<(String, isize)> {
+    if o.auto_indent < AutoIndent::Full {
+        return None;
+    }
+    let rules = Rules::of(c)?;
+    if first == last && lines.text(first).is_empty() {
+        return None;
+    }
+    let content = |line: &str| line.trim_start_matches(is_js_space).to_string();
+    // How far `line` is from the indentation Enter gives after line
+    // `above` (`parseEnterResult`).
+    let after_enter = |line: usize, above: usize| {
+        let end = Position::new(above, lines.text(above).len());
+        let enter = enter_action(c, o.auto_indent, lines, end, end)?;
+        let prefix = match enter.indent {
+            Indent::None | Indent::Indent => enter.indentation + &enter.append,
+            Indent::IndentOutdent => enter.indentation,
+            Indent::Outdent => unshift(&enter.indentation, o) + &enter.append,
+        };
+        let text = lines.text(line);
+        if !content(&text).contains(&content(&prefix)) {
+            return None;
+        }
+        let mut indentation = leading(&prefix).to_string();
+        if rules.decrease(&text) {
+            indentation = unshift(&indentation, o);
+        }
+        Some(spaces(&indentation, o) - spaces(leading(&text), o))
+    };
+    // The same after the nearest line before `below` with something on it
+    // (`matchEnterRule`).
+    let after_text = |line: usize, below: usize| {
+        let above = (0..below)
+            .rev()
+            .find(|&l| leading(&lines.text(l)) != lines.text(l))?;
+        after_enter(line, above)
+    };
+    let gain = |indentation: Option<String>| {
+        indentation.map_or(0, |i| {
+            spaces(&i, o) - spaces(leading(&lines.text(first)), o)
+        })
+    };
+    if !down {
+        let passed = first - 1;
+        let offset = after_text(first, passed).unwrap_or_else(|| {
+            let map = |n| if n == passed { first } else { n };
+            let view = Mapped {
+                base: lines,
+                map: &map,
+                content: None,
+            };
+            gain(good_indent(c, o, &view, passed))
+        });
+        return Some((lines.text(passed), offset));
+    }
+    let passed = last + 1;
+    let text = lines.text(passed);
+    let ruled = |offset| offset_by(&text, offset, o) + &content(&text);
+    let text = match after_text(passed, first) {
+        // Matched, the indentation is made again, in the editor's units.
+        Some(offset) => ruled(offset),
+        None => {
+            let map = |n| if n == first { passed } else { n };
+            let view = Mapped {
+                base: lines,
+                map: &map,
+                content: None,
+            };
+            let good = good_indent(c, o, &view, first);
+            match good.map(|i| spaces(&i, o) - spaces(leading(&text), o)) {
+                None | Some(0) => text,
+                Some(offset) => ruled(offset),
+            }
+        }
+    };
+    let matched = if leading(&text) == text {
+        after_text(first, first)
+    } else {
+        after_enter(first, passed)
+    };
+    let offset = matched.unwrap_or_else(|| {
+        let map = |n| match n {
+            n if n == first => passed,
+            n if n > first && n <= passed => n - 1,
+            n => n,
+        };
+        let view = Mapped {
+            base: lines,
+            map: &map,
+            content: Some((first, text.clone())),
+        };
+        gain(good_indent(c, o, &view, first + 1))
+    });
+    Some((text, offset))
 }
 
 #[cfg(test)]
