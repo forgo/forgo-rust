@@ -99,6 +99,18 @@ await check("an engine run by VS Code's command IDs, at every cursor", async () 
   e.command("cursorRight");
   e.command("paste", copied);
   assert.equal(e.text, "let éé = 1;\nuse(éé);");
+  // The mouse's commands, and moving over lines folded away.
+  e.command("_moveTo", { position: { line: 0, column: 0 } });
+  e.command("createCursor", { position: { line: 1, column: 0 } });
+  assert.equal(e.selections.length, 2);
+  e.command("_wordSelect", { position: { line: 1, column: 1 } });
+  assert.deepEqual(e.selections, [{ anchor: { line: 1, column: 0 }, head: { line: 1, column: 3 } }]);
+  e.command("paste", { text: "a\nb\nc" });
+  e.setHiddenLines([{ start: 1, end: 2 }]);
+  e.command("cursorUp");
+  assert.equal(e.selections[0].head.line, 0);
+  e.setHiddenLines([]);
+  e.command("undo");
   // Places past the end, and the language's own rules.
   e.selections = [{ anchor: { line: 9, column: 0 }, head: { line: Infinity, column: Infinity } }];
   e.command("type", { text: "{" });

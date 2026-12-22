@@ -482,3 +482,72 @@ fn move_by_blank_lines() {
         assert_eq!(t.cursors(), [format!("[{al},{ac} -> {hl},{hc}]")], "{name}");
     }
 }
+
+// "Cursor move command - foldedLine unit": lines counted as they show.
+
+/// Lines hidden (VS Code's, from 1), a caret at the start of line `from`,
+/// then each move and the line it goes to.
+#[track_caller]
+fn folded(hidden: &[(usize, usize)], from: usize, moves: &[(Direction, usize, usize)]) {
+    let mut t = lines(&["line1", "line2", "line3", "line4", "line5"]);
+    t.e.set_hidden(hidden.iter().map(|&(a, b)| (a - 1, b - 1)).collect());
+    t.move_to(from, 1, false);
+    for &(to, value, line) in moves {
+        t.run(Command::CursorMove {
+            to,
+            by: Unit::Default,
+            value,
+            select: false,
+            visible: (0, 4),
+        });
+        assert_eq!(t.vs(t.e.selections()[0].head).0, line);
+    }
+}
+
+#[test]
+fn move_down_by_folded_line_skips_a_fold_below_the_cursor() {
+    folded(
+        &[(4, 4)],
+        2,
+        &[(Direction::Down, 1, 3), (Direction::Down, 1, 5)],
+    );
+}
+
+#[test]
+fn move_up_by_folded_line_skips_a_fold_above_the_cursor() {
+    folded(
+        &[(3, 3)],
+        4,
+        &[(Direction::Up, 1, 2), (Direction::Up, 1, 1)],
+    );
+}
+
+#[test]
+fn move_down_by_folded_line_with_count_treats_each_fold_as_one_step() {
+    folded(&[(3, 3)], 1, &[(Direction::Down, 3, 5)]);
+}
+
+#[test]
+fn move_down_by_folded_line_skips_a_multi_line_fold_as_one_step() {
+    folded(&[(2, 4)], 1, &[(Direction::Down, 1, 5)]);
+}
+
+#[test]
+fn move_down_by_folded_line_at_last_line_stays_at_last_line() {
+    folded(&[], 5, &[(Direction::Down, 1, 5)]);
+}
+
+#[test]
+fn move_up_by_folded_line_at_first_line_stays_at_first_line() {
+    folded(&[], 1, &[(Direction::Up, 1, 1)]);
+}
+
+#[test]
+fn move_down_by_folded_line_with_count_clamps_to_last_visible_line_after_fold() {
+    folded(&[(2, 4)], 1, &[(Direction::Down, 2, 5)]);
+}
+
+#[test]
+fn move_up_by_folded_line_with_count_clamps_to_first_visible_line_before_fold() {
+    folded(&[(2, 4)], 5, &[(Direction::Up, 2, 1)]);
+}

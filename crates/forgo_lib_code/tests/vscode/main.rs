@@ -13,6 +13,7 @@ mod cursor_move;
 mod editing;
 mod indentation;
 mod lines;
+mod mouse;
 mod move_lines;
 mod multicursor;
 mod pairs;

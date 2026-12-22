@@ -4,7 +4,7 @@
 //! text's ends.
 
 use forgo_lib_text::chars::{column_from_visible, next_char_len, prev_char_len, visible_column};
-use forgo_lib_text::{Cursor, Position, Selection, Text};
+use forgo_lib_text::{Cursor, Position, Text};
 
 /// The place before `p`: a character to the left, or the end of the line
 /// above.
@@ -53,12 +53,63 @@ pub(crate) fn valid(text: &Text, p: Position) -> Position {
     Position::new(p.line, column)
 }
 
-/// VS Code's `MoveOperations.vertical`: `count` lines up (`up`) or down
+/// The lines shown, as rows: those not folded away.
+#[derive(Clone, Copy)]
+pub(crate) struct Rows<'a> {
+    pub text: &'a Text,
+    /// Ranges of hidden lines, first and last, in order and apart.
+    pub hidden: &'a [(usize, usize)],
+}
+
+impl Rows<'_> {
+    /// The row line `line` is on; of a hidden line, the row it's folded
+    /// into (the one above).
+    pub(crate) fn row(&self, line: usize) -> usize {
+        let mut gone = 0;
+        for &(first, last) in self.hidden {
+            if line < first {
+                break;
+            }
+            if line <= last {
+                return (first - gone).saturating_sub(1);
+            }
+            gone += last - first + 1;
+        }
+        line - gone
+    }
+
+    /// The line on row `row`: the last one shown, past them all.
+    pub(crate) fn line(&self, row: usize) -> usize {
+        let mut line = row;
+        for &(first, last) in self.hidden {
+            if line < first {
+                break;
+            }
+            line += last - first + 1;
+        }
+        let last = self.text.line_count() - 1;
+        if line <= last {
+            return line;
+        }
+        // The text's last lines may be hidden.
+        let tail = self.hidden.iter().rev().find(|h| h.0 <= last);
+        match tail {
+            Some(&(first, end)) if end >= last => first.saturating_sub(1),
+            _ => last,
+        }
+    }
+
+    pub(crate) fn is_hidden(&self, line: usize) -> bool {
+        self.hidden.iter().any(|h| h.0 <= line && line <= h.1)
+    }
+}
+
+/// VS Code's `MoveOperations.vertical`: `count` rows up (`up`) or down
 /// from `p`, keeping visible column `visible(p) + leftover`; past the first
 /// or last line, to its start or end (`edge_moves`), or at most `p`'s
 /// column. The place, and the leftover it now wants.
 pub(crate) fn vertical(
-    text: &Text,
+    rows: Rows<'_>,
     p: Position,
     leftover: usize,
     count: usize,
@@ -66,26 +117,28 @@ pub(crate) fn vertical(
     edge_moves: bool,
     tab_size: usize,
 ) -> (Position, usize) {
+    let text = rows.text;
     let want = visible_column(text.line(p.line), p.column, tab_size) + leftover;
-    let last = text.line_count() - 1;
+    let last = rows.line(usize::MAX / 2);
+    let (row, last_row) = (rows.row(p.line), rows.row(last));
     let was_at_edge = if up {
         p == Position::new(0, 0)
     } else {
-        p == end_of_text(text)
+        p == Position::new(last, text.line(last).len())
     };
-    let at = if up && count > p.line {
+    let at = if up && count > row {
         let column = if edge_moves {
             0
         } else {
             p.column.min(text.line(0).len())
         };
         Position::new(0, column)
-    } else if !up && p.line + count > last {
+    } else if !up && row + count > last_row {
         let len = text.line(last).len();
         let column = if edge_moves { len } else { p.column.min(len) };
         valid(text, Position::new(last, column))
     } else {
-        let line = if up { p.line - count } else { p.line + count };
+        let line = rows.line(if up { row - count } else { row + count });
         Position::new(line, column_from_visible(text.line(line), want, tab_size))
     };
     let leftover = if was_at_edge {
@@ -109,15 +162,14 @@ pub(crate) fn first_non_blank(text: &Text, line: usize) -> usize {
 pub(crate) fn moved(cursor: Cursor, head: Position, select: bool, leftover: usize) -> Cursor {
     if select {
         Cursor {
-            selection: Selection::new(cursor.selection.anchor, head),
             leftover,
-            anchor_leftover: cursor.anchor_leftover,
+            ..cursor.extended(head)
         }
     } else {
         Cursor {
-            selection: Selection::caret(head),
             leftover,
             anchor_leftover: leftover,
+            ..Cursor::caret(head)
         }
     }
 }

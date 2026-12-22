@@ -64,14 +64,24 @@ export interface CommandArguments {
       | "viewPortCenter"
       | "viewPortBottom"
       | "viewPortIfOutside";
-    by?: "character" | "halfLine" | "line" | "wrappedLine";
+    by?: "character" | "halfLine" | "line" | "wrappedLine" | "foldedLine";
     value?: number;
     select?: boolean;
     /** The first and last lines on screen, for the viewport's moves. */
     visible?: { first: number; last: number };
   };
+  /** What the mouse does. */
   _moveTo: { position: Place };
   _moveToSelect: { position: Place };
+  createCursor: { position: Place; wholeLine?: boolean };
+  _lastCursorMoveToSelect: { position: Place };
+  _wordSelect: { position: Place };
+  _wordSelectDrag: { position: Place };
+  lastCursorWordSelect: { position: Place };
+  _lineSelect: { position: Place };
+  _lineSelectDrag: { position: Place };
+  lastCursorLineSelect: { position: Place };
+  lastCursorLineSelectDrag: { position: Place };
   /** A column selection to `line` and a visible column (a tab counted as wide as it shows). */
   columnSelect: { line: number; column: number; extend?: boolean };
 }
@@ -93,6 +103,8 @@ export class Engine extends View {
   command(id: string): boolean;
   /** The primary first. */
   selections: Selection[];
+  /** The lines a view has folded away (both ends hidden). */
+  setHiddenLines(ranges: { start: number; end: number }[]): void;
   setOptions(options: Options): void;
   setLanguage(language: string): void;
   copy(): Copied;

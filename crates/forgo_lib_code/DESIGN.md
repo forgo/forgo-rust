@@ -122,6 +122,7 @@ ported cases read as they do in VS Code.
      Code's IDs, with the arguments and the options as JSON under VS
      Code's names. After a command the page asks for the edits made, the
      lines to paint again and the selections;
+   - the mouse's commands, and moves over folded lines (done);
    - the page's editor moved onto it, with every cursor drawn, dropping its
      own undo and selection code.
 
