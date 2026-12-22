@@ -117,89 +117,32 @@ impl Document {
         theme_name: &str,
         brackets: bool,
     ) -> Result<String, String> {
-        self.check(i)?;
-        let options = match format {
-            "classes" | "" => html::Options::scopes(),
-            "short" => html::Options::short(),
-            "inline" => html::Options::inline(theme(theme_name)?),
-            other => return Err(format!("no format {other:?}: classes, short or inline")),
-        };
-        let mut w = html::Writer::new(&options.with_pre(false));
-        if brackets {
-            let marks = self
-                .doc
-                .brackets(i)
-                .into_iter()
-                .map(|b| {
-                    let name = match b.depth {
-                        Some(d) => format!("editor.bracket.{}", d % 30),
-                        None => "editor.bracket.unexpected".to_string(),
-                    };
-                    (b.column, b.column + b.len, Scope::new(&name))
-                })
-                .collect();
-            let mut marked = Marked {
-                out: &mut w,
-                marks,
-                at: 0,
-            };
-            self.doc.render_line(i, &mut NoBreak(&mut marked));
-        } else {
-            self.doc.render_line(i, &mut NoBreak(&mut w));
-        }
-        Ok(w.finish())
+        View(&mut self.doc).line_html_with(i, format, theme_name, brackets)
     }
 
     /// The document's outline: each symbol's name, kind (`function`,
     /// `class`, …), and `[line, column (UTF-16), last line, depth]`, flat.
     pub fn symbols(&mut self, tab_size: usize) -> (Vec<String>, Vec<String>, Vec<usize>) {
-        let symbols = self.doc.symbols(tab_size);
-        let mut names = Vec::with_capacity(symbols.len());
-        let mut kinds = Vec::with_capacity(symbols.len());
-        let mut places = Vec::with_capacity(symbols.len() * 4);
-        for s in symbols {
-            let column = self.utf16(Position::new(s.line, s.column))[1];
-            places.extend([s.line, column, s.end, s.depth]);
-            names.push(s.name);
-            kinds.push(s.kind.name().to_string());
-        }
-        (names, kinds, places)
+        View(&mut self.doc).symbols(tab_size)
     }
 
     /// The ranges of lines that fold (VS Code's indentation and folding
     /// markers), flat: `[first, last, first, last, …]`, outermost first.
     pub fn folding_ranges(&mut self, tab_size: usize) -> Vec<usize> {
-        self.doc
-            .folding_ranges(tab_size)
-            .into_iter()
-            .flat_map(|(a, b)| [a, b])
-            .collect()
+        View(&mut self.doc).folding_ranges(tab_size)
     }
 
     /// The bracket touching `[line, column]` (UTF-16) and its pair, each
     /// `[line, column, length]` in UTF-16, flat; empty if there's none.
     pub fn matching_bracket(&mut self, line: usize, column: usize) -> Result<Vec<usize>, String> {
-        let at = self.position(line, column)?;
-        let Some(pair) = self.doc.matching_bracket(at, 2000) else {
-            return Ok(Vec::new());
-        };
-        let mut out = Vec::with_capacity(6);
-        for (p, len) in pair {
-            let [l, c] = self.utf16(p);
-            let text = &self.doc.line(p.line)[p.column..p.column + len];
-            out.extend([l, c, text.encode_utf16().count()]);
-        }
-        Ok(out)
+        View(&mut self.doc).matching_bracket(line, column)
     }
 
     /// Line `i` as ranges for the CSS Custom Highlight API, from the line's
     /// start (as [`forgo_lib_syntax_highlight_wasm::ranges`] gives them for a whole text), its line
     /// break left out.
     pub fn line_ranges(&mut self, i: usize, theme_name: &str) -> Result<Ranges, String> {
-        self.check(i)?;
-        let mut r = RangeRender::new(theme(theme_name)?);
-        self.doc.render_line(i, &mut NoBreak(&mut r));
-        Ok(r.finish())
+        View(&mut self.doc).line_ranges(i, theme_name)
     }
 
     /// Typing `text` with the selection from `anchor` to `head` (each
@@ -280,9 +223,8 @@ impl Document {
             .collect()
     }
 
-    /// A byte position as UTF-16 `[line, column]`.
     fn utf16(&self, p: Position) -> [usize; 2] {
-        [p.line, self.doc.as_text().utf16_column(p)]
+        utf16(&self.doc, p)
     }
 
     /// The keystroke's edit made, and told in UTF-16.
@@ -303,22 +245,128 @@ impl Document {
     }
 
     fn check(&self, i: usize) -> Result<(), String> {
-        if i < self.doc.line_count() {
-            Ok(())
-        } else {
-            Err(format!(
-                "no line {i}: the document has {}",
-                self.doc.line_count()
-            ))
-        }
+        check(&self.doc, i)
     }
 
-    /// Line `line`, UTF-16 column `column`, as a byte position.
     fn position(&self, line: usize, column: usize) -> Result<Position, String> {
-        self.doc
-            .as_text()
-            .from_utf16(line, column)
-            .map_err(|e| e.to_string())
+        position(&self.doc, line, column)
+    }
+}
+
+/// A byte position as UTF-16 `[line, column]`.
+pub(crate) fn utf16(doc: &forgo_lib_code::Document<'_>, p: Position) -> [usize; 2] {
+    [p.line, doc.as_text().utf16_column(p)]
+}
+
+pub(crate) fn check(doc: &forgo_lib_code::Document<'_>, i: usize) -> Result<(), String> {
+    let lines = doc.line_count();
+    if i < lines {
+        Ok(())
+    } else {
+        Err(format!("no line {i}: the document has {lines}"))
+    }
+}
+
+/// Line `line`, UTF-16 column `column`, as a byte position.
+pub(crate) fn position(
+    doc: &forgo_lib_code::Document<'_>,
+    line: usize,
+    column: usize,
+) -> Result<Position, String> {
+    let text = doc.as_text();
+    text.from_utf16(line, column).map_err(|e| e.to_string())
+}
+
+/// A document as the page shows it: what [`Document`] and
+/// [`Engine`](crate::Engine) both give of theirs.
+pub(crate) struct View<'a>(pub &'a mut forgo_lib_code::Document<'static>);
+
+impl View<'_> {
+    pub(crate) fn line_html_with(
+        &mut self,
+        i: usize,
+        format: &str,
+        theme_name: &str,
+        brackets: bool,
+    ) -> Result<String, String> {
+        check(self.0, i)?;
+        let options = match format {
+            "classes" | "" => html::Options::scopes(),
+            "short" => html::Options::short(),
+            "inline" => html::Options::inline(theme(theme_name)?),
+            other => return Err(format!("no format {other:?}: classes, short or inline")),
+        };
+        let mut w = html::Writer::new(&options.with_pre(false));
+        if brackets {
+            let marks = self
+                .0
+                .brackets(i)
+                .into_iter()
+                .map(|b| {
+                    let name = match b.depth {
+                        Some(d) => format!("editor.bracket.{}", d % 30),
+                        None => "editor.bracket.unexpected".to_string(),
+                    };
+                    (b.column, b.column + b.len, Scope::new(&name))
+                })
+                .collect();
+            let mut marked = Marked {
+                out: &mut w,
+                marks,
+                at: 0,
+            };
+            self.0.render_line(i, &mut NoBreak(&mut marked));
+        } else {
+            self.0.render_line(i, &mut NoBreak(&mut w));
+        }
+        Ok(w.finish())
+    }
+
+    pub(crate) fn symbols(&mut self, tab_size: usize) -> (Vec<String>, Vec<String>, Vec<usize>) {
+        let symbols = self.0.symbols(tab_size);
+        let mut names = Vec::with_capacity(symbols.len());
+        let mut kinds = Vec::with_capacity(symbols.len());
+        let mut places = Vec::with_capacity(symbols.len() * 4);
+        for s in symbols {
+            let column = utf16(self.0, Position::new(s.line, s.column))[1];
+            places.extend([s.line, column, s.end, s.depth]);
+            names.push(s.name);
+            kinds.push(s.kind.name().to_string());
+        }
+        (names, kinds, places)
+    }
+
+    pub(crate) fn folding_ranges(&mut self, tab_size: usize) -> Vec<usize> {
+        self.0
+            .folding_ranges(tab_size)
+            .into_iter()
+            .flat_map(|(a, b)| [a, b])
+            .collect()
+    }
+
+    pub(crate) fn matching_bracket(
+        &mut self,
+        line: usize,
+        column: usize,
+    ) -> Result<Vec<usize>, String> {
+        let at = position(self.0, line, column)?;
+        let Some(pair) = self.0.matching_bracket(at, 2000) else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::with_capacity(6);
+        for (p, len) in pair {
+            let [l, c] = utf16(self.0, p);
+            let text = &self.0.line(p.line)[p.column..p.column + len];
+            out.extend([l, c, text.encode_utf16().count()]);
+        }
+        Ok(out)
+    }
+
+    pub(crate) fn line_ranges(&mut self, i: usize, theme_name: &str) -> Result<Ranges, String> {
+        check(self.0, i)?;
+        let mut r = RangeRender::new(theme(theme_name)?);
+        self.0.render_line(i, &mut NoBreak(&mut r));
+        Ok(r.finish())
     }
 }
 

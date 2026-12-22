@@ -1,13 +1,16 @@
-// An editor surface over forgo_lib_code's Document: only the
-// lines on screen are in the page, highlighted as VS Code highlights them
-// as the text is edited; a caret and a selection, moved by keyboard and
-// mouse; typing, IME, cut, copy, paste, undo and redo. A hidden textarea
-// that follows the caret takes the focus, the keys and the input.
+// An editor surface over forgo_lib_code's Engine: only the lines on screen
+// are in the page, highlighted as VS Code highlights them as the text is
+// edited; every cursor and selection, moved by VS Code's keys and mouse;
+// typing, IME, cut, copy, paste, undo and redo. The Engine keeps the text,
+// the cursors and what can be undone; this draws them, and tells it what
+// the keys, the mouse and the clipboard ask for. A hidden textarea that
+// follows the caret takes the focus, the keys and the input.
 //
 // Positions are { line, column }, from 0, columns in UTF-16 code units (as
 // JavaScript strings count).
 
-import { Document, stylesheet, colors, editorColors } from "./index.js";
+import { Engine, stylesheet, colors, editorColors } from "./index.js";
+import { keymap, system } from "./keys.js";
 
 /** Lines rendered beyond the screen, above and below. */
 const OVERSCAN = 8;
@@ -17,7 +20,7 @@ const SLICE = 6;
 const BASE_CSS = `
 .hl-editor { position: relative; overflow: hidden; outline: none;
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
-  font-size: 13px; line-height: 1.5; tab-size: 4; cursor: text; }
+  font-size: 13px; line-height: 1.5; cursor: text; }
 .hl-editor-scroller { position: absolute; inset: 0; overflow: auto; background-color: inherit; }
 .hl-editor-sizer { position: relative; display: flex; min-width: 100%; background-color: inherit; }
 .hl-editor-gutter { position: sticky; left: 0; z-index: 2; flex: none; background-color: inherit;
@@ -42,14 +45,15 @@ const BASE_CSS = `
 .hl-editor-content { position: relative; flex: auto; }
 .hl-editor-lines { position: absolute; left: 0; top: 0; min-width: 100%; }
 .hl-editor-line { height: var(--hl-line-height); padding: 0 16px 0 4px; white-space: pre; }
-.hl-editor-selection, .hl-editor-caret { pointer-events: none; }
+.hl-editor-selection, .hl-editor-carets { pointer-events: none; }
+.hl-editor-carets { position: absolute; left: 0; top: 0; z-index: 1; }
 .hl-editor-selection { position: absolute; inset: 0; }
 .hl-editor-selection > div { position: absolute;
   background-color: var(--hl-selection, color-mix(in srgb, currentColor 22%, transparent)); }
 .hl-editor-selection > .hl-current-line { left: 0; right: 0; background-color: var(--hl-current-line, transparent); }
 .hl-editor-selection > .hl-bracket-match { box-sizing: border-box; background-color: var(--hl-match-background, transparent);
   border: 1px solid var(--hl-match-border, color-mix(in srgb, currentColor 50%, transparent)); }
-.hl-editor-caret { position: absolute; width: 2px; background-color: var(--hl-caret, currentColor); z-index: 1;
+.hl-editor-caret { position: absolute; width: 2px; background-color: var(--hl-caret, currentColor);
   animation: hl-editor-blink 1.1s steps(1) infinite; }
 .hl-editor:not(:focus-within) .hl-editor-caret { visibility: hidden; }
 @keyframes hl-editor-blink { 50% { opacity: 0; } }
@@ -71,7 +75,15 @@ function insertCss(key, css) {
   document.head.appendChild(style);
 }
 
-const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+/** The type VS Code puts what its `paste` takes on the clipboard as, beside the text. */
+const CLIPBOARD = "vscode-editor-data";
+
+/** Commands that leave the view where it is (as VS Code's do). */
+const STILL = new Set([
+  "editor.action.selectAll",
+  "editor.action.selectHighlights",
+  "editor.action.insertCursorAtEndOfEachLineSelected",
+]);
 
 function compare(a, b) {
   return a.line - b.line || a.column - b.column;
@@ -110,25 +122,19 @@ function editorCss(themeClass, c) {
   return css;
 }
 
-/** Characters in a word, for double-clicks and word moves. */
-const WORD = /[\p{L}\p{N}_$]/u;
+const normal = (text) => text.replace(/\r\n?/g, "\n");
 
-/** Typing within this many milliseconds is one step to undo. */
-const GROUP = 1000;
+const isCaret = (s) => compare(s.anchor, s.head) === 0;
 
-/** Where `text` inserted at `p` ends. */
-function advance(p, text) {
-  const lines = text.split("\n");
-  if (lines.length === 1) return { line: p.line, column: p.column + text.length };
-  return { line: p.line + lines.length - 1, column: lines[lines.length - 1].length };
-}
+/** A selection's ends, in order. */
+const ends = (s) => (compare(s.anchor, s.head) <= 0 ? [s.anchor, s.head] : [s.head, s.anchor]);
 
 /**
  * An editor over a text: `new Editor(parent, { text, language, theme })`.
  * The parent sets its size (it fills it).
  */
 export class Editor {
-  #doc;
+  #engine;
   #theme;
   #root;
   #scroller;
@@ -138,7 +144,7 @@ export class Editor {
   #content;
   #selection;
   #lines;
-  #caret;
+  #carets;
   #input;
   #lineHeight = 0;
   /** Lines rendered: [first, last). */
@@ -149,31 +155,27 @@ export class Editor {
   /** Each line's HTML, as last highlighted. */
   #html = new Map();
   #width = 0;
-  #anchor = { line: 0, column: 0 };
-  #head = { line: 0, column: 0 };
-  /** The column vertical moves aim for. */
-  #goal = null;
+  /** Every selection, the primary first, as the engine last had them. */
+  #selections = [];
   #idle = false;
   #frame = 0;
   #resize;
-  #drag = null;
-  #readOnly;
-  #indent;
-  /** Edits done and undone: { from, removed, inserted, before, after, kind, time }. */
-  #done = [];
-  #undone = [];
+  #options;
+  #keymap = keymap();
+  /** Tab moves the focus on, instead of indenting (VS Code's Toggle Tab Key Moves Focus). */
+  #tabMoves = false;
+  /** A character's width, in pixels. */
+  #charWidth = 0;
   #composing = false;
   #language;
   /** Lines pinned at the top (sticky scroll), and whether it's on. */
   #sticky;
   #stickyOn;
-  /** Closing characters the editor put in, to type over or delete with their opening. */
-  #closed = [];
   /** The first lines of the ranges folded. */
   #folded = new Set();
   /** The ranges that fold (`{ start, end }`), or null to find again. */
   #ranges = null;
-  /** The outline (`Document.symbols`), or null to find again. */
+  /** The outline (`Engine.symbols`), or null to find again. */
   #symbols = null;
   /** The lines shown, in order, when some are folded (else every line). */
   #rows = null;
@@ -189,13 +191,15 @@ export class Editor {
       readOnly = false,
       indent = "    ",
       stickyScroll = true,
+      options = {},
     } = {},
   ) {
     this.#stickyOn = stickyScroll;
-    this.#doc = new Document(text.replace(/\r\n?/g, "\n"), language);
+    const size = indent.startsWith("\t") ? 4 : indent.length;
+    this.#options = { tabSize: size, indentSize: size, insertSpaces: !indent.startsWith("\t"), readOnly, ...options };
+    this.#engine = new Engine(normal(text), language, this.#options);
+    this.#selections = this.#engine.selections;
     this.#language = language;
-    this.#readOnly = readOnly;
-    this.#indent = indent;
     insertCss("base", BASE_CSS);
 
     const root = element("div", "hl-editor", parent);
@@ -211,9 +215,9 @@ export class Editor {
     this.#content = element("div", "hl-editor-content", this.#sizer);
     this.#selection = element("div", "hl-editor-selection", this.#content);
     this.#lines = element("div", "hl-editor-lines", this.#content);
-    this.#caret = element("div", "hl-editor-caret", this.#content);
+    this.#carets = element("div", "hl-editor-carets", this.#content);
     const input = element("textarea", "hl-editor-input", this.#content);
-    input.readOnly = readOnly;
+    input.readOnly = this.#options.readOnly;
     input.spellcheck = false;
     input.setAttribute("autocomplete", "off");
     input.setAttribute("autocapitalize", "off");
@@ -223,9 +227,12 @@ export class Editor {
 
     // The line height, from a line as the stylesheet sets it.
     const probe = element("div", "hl-editor-line", this.#lines);
-    probe.textContent = "x";
+    const letters = element("span", "", probe);
+    letters.textContent = "x".repeat(32);
     this.#lineHeight = probe.getBoundingClientRect().height || 20;
+    this.#charWidth = letters.getBoundingClientRect().width / 32 || 8;
     probe.remove();
+    root.style.tabSize = String(this.#options.tabSize);
     root.style.setProperty("--hl-line-height", `${this.#lineHeight}px`);
 
     this.#scroller.addEventListener("scroll", () => {
@@ -241,7 +248,10 @@ export class Editor {
     input.addEventListener("paste", (e) => this.#paste(e));
     input.addEventListener("compositionstart", () => this.#compose(true));
     input.addEventListener("compositionend", (e) => this.#compose(false, e.data));
-    this.#content.addEventListener("mousedown", (e) => this.#mouseDown(e));
+    this.#content.addEventListener("mousedown", (e) => this.#mouseDown(e, false));
+    this.#numbers.addEventListener("mousedown", (e) => {
+      if (!e.target.closest(".hl-editor-fold")) this.#mouseDown(e, true);
+    });
     root.addEventListener("mousedown", (e) => {
       if (e.target !== input) e.preventDefault();
       input.focus({ preventScroll: true });
@@ -254,9 +264,9 @@ export class Editor {
     this.#highlightIdle();
   }
 
-  /** The Document shown. */
-  get document() {
-    return this.#doc;
+  /** The Engine under it: its lines, highlighting and brackets. Edits and selections go through the editor. */
+  get engine() {
+    return this.#engine;
   }
 
   /** The theme: a built-in theme's name. */
@@ -284,19 +294,20 @@ export class Editor {
 
   /** Highlights the text as another language (its grammar added already). The text, selection and history stay. */
   set language(name) {
-    const doc = new Document(this.#doc.text, name);
-    this.#doc.free();
-    this.#doc = doc;
+    this.#engine.setLanguage(name);
     this.#language = name;
     this.#html.clear();
     this.#elements.clear();
-    this.#render();
+    this.#ranges = null;
+    this.#symbols = null;
+    if (this.#folded.size) this.#foldsChanged();
+    else this.#render();
     this.#highlightIdle();
   }
 
   /** The whole text. */
   get text() {
-    return this.#doc.text;
+    return this.#engine.text;
   }
 
   /** The editor's element. */
@@ -314,65 +325,115 @@ export class Editor {
     return { first: this.#first, last: this.#last };
   }
 
-  /** The selection: where it started (anchor) and where the caret is (head). */
+  /** The primary selection: where it started (anchor) and where its caret is (head). */
   get selection() {
-    return { anchor: { ...this.#anchor }, head: { ...this.#head } };
+    const { anchor, head } = this.#selections[0];
+    return { anchor: { ...anchor }, head: { ...head } };
   }
 
-  /** The selected text. */
+  /** Every selection, the primary first. */
+  get selections() {
+    return this.#selections.map(({ anchor, head }) => ({ anchor: { ...anchor }, head: { ...head } }));
+  }
+
+  /** Sets them (those that touch become one), and scrolls the primary's caret into view. */
+  set selections(all) {
+    this.#engine.selections = all;
+    this.#sync();
+  }
+
+  /** The selected text: each selection's, in the text's order, a line break between. */
   get selectedText() {
-    const [from, to] = this.#ordered();
-    return this.#between(from, to);
+    return this.#selections.every(isCaret) ? "" : this.#engine.copy().text;
   }
 
-  /** Whether it can't be edited. */
+  /** The settings, by VS Code's names (`tabSize`, `autoClosingBrackets`, …). */
+  get options() {
+    return { ...this.#options };
+  }
+
+  /** Sets the settings given; the others stay. */
+  setOptions(options) {
+    this.#engine.setOptions(options);
+    this.#options = { ...this.#options, ...options };
+    this.#input.readOnly = this.#options.readOnly;
+    this.#root.style.tabSize = String(this.#options.tabSize);
+    if (options.tabSize) {
+      this.#ranges = null;
+      this.#symbols = null;
+    }
+    this.#render();
+  }
+
+  /** Whether it can't be edited (`setText` still works). */
   get readOnly() {
-    return this.#readOnly;
+    return this.#options.readOnly;
   }
 
   set readOnly(value) {
-    this.#readOnly = Boolean(value);
-    this.#input.readOnly = this.#readOnly;
+    this.setOptions({ readOnly: Boolean(value) });
   }
 
-  /** Replaces the selection with `text` (as pasting it does). */
+  /**
+   * Runs a command by VS Code's ID, with its arguments: the engine's (see
+   * `Engine.command`) and the editor's own (folding and scrolling).
+   * Whether the text changed.
+   */
+  command(id, args) {
+    const lh = this.#lineHeight;
+    const page = Math.max(1, Math.floor(this.#scroller.clientHeight / lh) - 2);
+    const scroll = (rows) => (this.#scroller.scrollTop += rows * lh);
+    const own = {
+      "editor.fold": () => this.fold(),
+      "editor.unfold": () => this.unfold(),
+      "editor.toggleFold": () => this.unfold() || this.fold(),
+      "editor.foldAll": () => this.foldAll(),
+      "editor.unfoldAll": () => this.unfoldAll(),
+      scrollLineUp: () => scroll(-1),
+      scrollLineDown: () => scroll(1),
+      scrollPageUp: () => scroll(-page),
+      scrollPageDown: () => scroll(page),
+      "editor.action.toggleTabFocusMode": () => (this.#tabMoves = !this.#tabMoves),
+    };
+    if (Object.hasOwn(own, id)) {
+      own[id]();
+      return false;
+    }
+    const paged = /Page(Up|Down)(Select)?$/.exec(id);
+    if (paged) {
+      this.#engine.setOptions({ pageSize: page });
+      scroll(paged[1] === "Up" ? -page : page);
+    }
+    const changed = this.#engine.command(id, args);
+    this.#sync(!STILL.has(id));
+    return changed;
+  }
+
+  /** Replaces every selection with `text` (as pasting it does). */
   replaceSelection(text) {
-    this.#insert(text, "paste");
+    this.command("paste", { text: normal(text) });
   }
 
   /** Replaces the whole text (a step to undo). */
   setText(text) {
-    this.#apply({ line: 0, column: 0 }, this.#end(), text, "set");
+    const line = this.#engine.lineCount - 1;
+    this.#engine.replace({ line: 0, column: 0 }, { line, column: this.#engine.line(line).length }, normal(text));
+    this.#sync();
   }
 
-  /** Undoes the last edit; whether there was one. */
+  /** Undoes the last step; whether there was one. */
   undo() {
-    const step = this.#done.pop();
-    if (!step) return false;
-    const end = advance(step.from, step.inserted);
-    this.#change(step.from, end, step.removed);
-    this.#undone.push(step);
-    this.#select(step.before.anchor, step.before.head);
-    this.#reveal();
-    return true;
+    return this.command("undo");
   }
 
-  /** Does again the last edit undone; whether there was one. */
+  /** Does again the last step undone; whether there was one. */
   redo() {
-    const step = this.#undone.pop();
-    if (!step) return false;
-    const end = advance(step.from, step.removed);
-    this.#change(step.from, end, step.inserted);
-    this.#done.push(step);
-    this.#select(step.after.anchor, step.after.head);
-    this.#reveal();
-    return true;
+    return this.command("redo");
   }
 
   /** Selects from `anchor` to `head` (a caret, if only `anchor`), and scrolls the caret into view. */
   setSelection(anchor, head = anchor) {
-    this.#select(this.#clamp(anchor), this.#clamp(head));
-    this.#reveal();
+    this.selections = [{ anchor, head }];
   }
 
   /** Focuses the editor. */
@@ -391,7 +452,7 @@ export class Editor {
     cancelAnimationFrame(this.#frame);
     this.#resize?.disconnect();
     this.#root.remove();
-    this.#doc.free();
+    this.#engine.free();
   }
 
   /** The ranges of lines that fold: `{ start, end }`, the start shown. */
@@ -399,9 +460,9 @@ export class Editor {
     return this.#foldingRanges();
   }
 
-  /** The document's outline: its functions, classes, types and headings (see `Document.symbols`). */
+  /** The document's outline: its functions, classes, types and headings (see `Engine.symbols`). */
   get symbols() {
-    this.#symbols ??= this.#doc.symbols(this.#indent.startsWith("\t") ? 4 : this.#indent.length);
+    this.#symbols ??= this.#engine.symbols(this.#options.tabSize);
     return this.#symbols;
   }
 
@@ -411,7 +472,7 @@ export class Editor {
   }
 
   /** Folds the range starting at `line` (or the innermost containing it). */
-  fold(line = this.#head.line) {
+  fold(line = this.#selections[0].head.line) {
     const range =
       this.#foldingRanges().find((r) => r.start === line) ??
       this.#foldingRanges()
@@ -420,16 +481,12 @@ export class Editor {
     if (!range) return false;
     this.#folded.add(range.start);
     this.#foldsChanged();
-    // The caret out of what's hidden.
-    if (this.#head.line > range.start && this.#head.line <= range.end) {
-      const p = { line: range.start, column: this.#doc.line(range.start).length };
-      this.#select(p, p);
-    }
+    this.#selectShown();
     return true;
   }
 
   /** Unfolds the range starting at `line` (or every one folded around it). */
-  unfold(line = this.#head.line) {
+  unfold(line = this.#selections[0].head.line) {
     let changed = this.#folded.delete(line);
     for (const r of this.#foldingRanges()) {
       if (r.start < line && line <= r.end && this.#folded.delete(r.start)) changed = true;
@@ -442,8 +499,7 @@ export class Editor {
   foldAll() {
     for (const r of this.#foldingRanges()) this.#folded.add(r.start);
     this.#foldsChanged();
-    const p = this.#clamp({ line: this.#lineAt(this.#row(this.#head.line)), column: 0 });
-    this.#select(p, p);
+    this.#selectShown();
   }
 
   /** Unfolds every range. */
@@ -452,14 +508,29 @@ export class Editor {
     this.#foldsChanged();
   }
 
+  /** Carets out of the lines folded away: to the end of the line they're folded into. */
+  #selectShown() {
+    const rowOf = this.#rowOf;
+    if (!rowOf || this.#selections.every((s) => rowOf[s.head.line] >= 0)) return;
+    this.#engine.selections = this.#selections.map((s) => {
+      if (rowOf[s.head.line] >= 0) return s;
+      let line = s.head.line;
+      while (rowOf[line] < 0) line--;
+      const p = { line, column: this.#engine.line(line).length };
+      return { anchor: p, head: p };
+    });
+    this.#sync(false);
+  }
+
   #foldingRanges() {
-    this.#ranges ??= this.#doc.foldingRanges(this.#indent.startsWith("\t") ? 4 : this.#indent.length);
+    this.#ranges ??= this.#engine.foldingRanges(this.#options.tabSize);
     return this.#ranges;
   }
 
   /** The rows again after folding or unfolding, and the lines rendered again. */
   #foldsChanged() {
-    const n = this.#doc.lineCount;
+    const n = this.#engine.lineCount;
+    const hidden = [];
     if (this.#folded.size === 0) {
       this.#rows = null;
       this.#rowOf = null;
@@ -473,11 +544,15 @@ export class Editor {
         if (i <= hiddenTo) continue;
         rowOf[i] = rows.length;
         rows.push(i);
-        if (this.#folded.has(i)) hiddenTo = Math.max(hiddenTo, ends.get(i));
+        if (this.#folded.has(i)) {
+          hiddenTo = ends.get(i);
+          hidden.push({ start: i + 1, end: hiddenTo });
+        }
       }
       this.#rows = this.#folded.size ? rows : null;
       this.#rowOf = this.#folded.size ? rowOf : null;
     }
+    this.#engine.setHiddenLines(hidden);
     this.#elements.clear();
     this.#render();
   }
@@ -489,12 +564,12 @@ export class Editor {
 
   /** The line on a row. */
   #lineAt(row) {
-    if (!this.#rows) return Math.max(0, Math.min(this.#doc.lineCount - 1, row));
+    if (!this.#rows) return Math.max(0, Math.min(this.#engine.lineCount - 1, row));
     return this.#rows[Math.max(0, Math.min(this.#rows.length - 1, row))];
   }
 
   #rowCount() {
-    return this.#rows ? this.#rows.length : this.#doc.lineCount;
+    return this.#rows ? this.#rows.length : this.#engine.lineCount;
   }
 
   /** A line's top, in pixels (null if folded away). */
@@ -515,7 +590,7 @@ export class Editor {
 
   #render() {
     const lh = this.#lineHeight;
-    const n = this.#doc.lineCount;
+    const n = this.#engine.lineCount;
     const top = this.#scroller.scrollTop;
     const height = this.#scroller.clientHeight || lh * 30;
     const rowCount = this.#rowCount();
@@ -528,7 +603,7 @@ export class Editor {
     // The lines on screen highlighted as their text now is (an edit may
     // change lines after it), and those whose highlighting changed since
     // their HTML was written forgotten.
-    if (last > first) this.#doc.lineHtml(last - 1, { format: "classes", theme: this.#theme });
+    if (last > first) this.#engine.lineHtml(last - 1, { format: "classes", theme: this.#theme });
     this.#takeChanged(true);
     const elements = new Map();
     const lines = [];
@@ -554,7 +629,8 @@ export class Editor {
       elements.set(i, e);
       lines.push(e);
       const number = document.createElement("div");
-      number.className = i === this.#head.line ? "hl-editor-number hl-current" : "hl-editor-number";
+      number.className = i === this.#selections[0].head.line ? "hl-editor-number hl-current" : "hl-editor-number";
+      number.dataset.line = String(i);
       number.textContent = String(i + 1);
       if (starts?.has(i)) {
         const folded = this.#folded.has(i);
@@ -577,7 +653,7 @@ export class Editor {
     this.#numbers.replaceChildren(...numbers);
     this.#numbers.style.top = `${firstRow * lh}px`;
     // Folding ranges found when there's time (as VS Code does), for the gutter.
-    if (!this.#ranges || (!this.#symbols && this.#doc.highlight(0))) this.#findRangesIdle();
+    if (!this.#ranges || (!this.#symbols && this.#engine.highlight(0))) this.#findRangesIdle();
     this.#renderSticky();
     // As wide as the widest line seen.
     for (const e of lines) this.#width = Math.max(this.#width, e.scrollWidth);
@@ -590,7 +666,7 @@ export class Editor {
   #lineHtml(i) {
     let html = this.#html.get(i);
     if (html === undefined) {
-      html = this.#doc.lineHtml(i, { format: "classes", theme: this.#theme, brackets: true });
+      html = this.#engine.lineHtml(i, { format: "classes", theme: this.#theme, brackets: true });
       this.#html.set(i, html);
     }
     return html;
@@ -598,7 +674,7 @@ export class Editor {
 
   /** Forgets the HTML of lines whose highlighting changed (if `forget`). */
   #takeChanged(forget) {
-    const changed = this.#doc.changed();
+    const changed = this.#engine.changed();
     if (!changed || !forget) return changed;
     for (let i = changed.start; i < changed.end; i++) this.#html.delete(i);
     return changed;
@@ -614,7 +690,7 @@ export class Editor {
       if (!this.#root.isConnected) return;
       const start = performance.now();
       let done = false;
-      while (!done && performance.now() - start < SLICE) done = this.#doc.highlight(64);
+      while (!done && performance.now() - start < SLICE) done = this.#engine.highlight(64);
       const changed = this.#takeChanged(true);
       if (changed && changed.start < this.#last && changed.end > this.#first) this.#schedule();
       if (!done) this.#highlightIdle();
@@ -676,8 +752,7 @@ export class Editor {
         e.preventDefault();
         e.stopPropagation();
         this.#input.focus({ preventScroll: true });
-        const p = { line, column: this.#doc.line(line).length };
-        this.#select(p, p);
+        this.setSelection({ line, column: this.#engine.line(line).length });
         this.#scroller.scrollTop = this.#row(line) * lh;
         this.#render();
       });
@@ -712,7 +787,7 @@ export class Editor {
         changed = true;
       }
       // The outline needs every line highlighted: once they are.
-      if (!this.#symbols && this.#doc.highlight(0)) {
+      if (!this.#symbols && this.#engine.highlight(0)) {
         this.symbols;
         changed = true;
       }
@@ -722,20 +797,6 @@ export class Editor {
 
 
   // Positions -------------------------------------------------------------
-
-  #clamp(p) {
-    const line = Math.max(0, Math.min(this.#doc.lineCount - 1, p.line));
-    const length = this.#doc.line(line).length;
-    let column = Math.max(0, Math.min(length, p.column));
-    // Not inside a surrogate pair.
-    const text = this.#doc.line(line);
-    if (column > 0 && column < length && /[\uDC00-\uDFFF]/.test(text[column])) column--;
-    return { line, column };
-  }
-
-  #ordered() {
-    return compare(this.#anchor, this.#head) <= 0 ? [this.#anchor, this.#head] : [this.#head, this.#anchor];
-  }
 
   /** The x of a column of a rendered line, from the content's left edge; null if not rendered. */
   #x(line, column) {
@@ -771,10 +832,8 @@ export class Editor {
   #placeAt(x, y) {
     const lh = this.#lineHeight;
     const box = this.#content.getBoundingClientRect();
-    const n = this.#doc.lineCount;
     const row = Math.max(0, Math.min(this.#rowCount() - 1, Math.floor((y - box.top) / lh)));
     const line = this.#lineAt(row);
-    void n;
     const e = this.#elements.get(line);
     if (!e) return { line, column: 0 };
     const midY = box.top + row * lh + lh / 2;
@@ -793,111 +852,124 @@ export class Editor {
       const range = document.createRange();
       range.setStart(e, 0);
       range.setEnd(node, offset);
-      return this.#clamp({ line, column: range.toString().length });
+      return { line, column: Math.min(range.toString().length, this.#engine.line(line).length) };
     }
-    const length = this.#doc.line(line).length;
+    const length = this.#engine.line(line).length;
     return { line, column: x < e.getBoundingClientRect().left + 8 ? 0 : length };
   }
 
-  // The selection ---------------------------------------------------------
+  // The selections --------------------------------------------------------
 
-  #select(anchor, head, keepGoal = false, keystroke = false) {
-    // A caret folded away: what hides it unfolded (as VS Code reveals it).
-    if (this.#rowOf && this.#rowOf[head.line] < 0) this.unfold(head.line);
-    if (!keystroke) this.#closed = this.#closed.filter((c) => c.line === head.line && c.column >= head.column);
-    this.#anchor = anchor;
-    this.#head = head;
-    if (!keepGoal) this.#goal = null;
+  /** What a command did, shown: its edits, then the selections, a caret scrolled into view if `reveal`. */
+  #sync(reveal = true) {
+    const before = this.#selections;
+    const edits = this.#engine.takeEdits();
+    this.#selections = this.#engine.selections;
+    if (edits.length > 0) this.#shown(edits);
+    // Carets folded away: what hides them unfolded (as VS Code reveals them).
+    for (const { head } of this.#selections) {
+      if (this.#rowOf && this.#rowOf[head.line] < 0) this.unfold(head.line);
+    }
+    const all = this.#selections;
+    const same =
+      all.length === before.length &&
+      all.every((s, i) => compare(s.anchor, before[i].anchor) === 0 && compare(s.head, before[i].head) === 0);
+    if (!same) this.#selected();
+    // A cursor added is the one to see, else the primary.
+    if (reveal) this.#reveal(all[all.length > before.length ? all.length - 1 : 0].head);
+  }
+
+  /** The selections changed: drawn, and said. */
+  #selected() {
     this.#drawSelection();
-    // The textarea holds the selected text, selected, for copy.
+    this.#fillInput();
+    const line = String(this.#selections[0].head.line);
+    for (const number of this.#numbers.children) number.classList.toggle("hl-current", number.dataset.line === line);
+    const detail = { ...this.selection, selections: this.selections };
+    this.#root.dispatchEvent(new CustomEvent("selectionchange", { detail }));
+  }
+
+  /** The textarea holds the selected text, selected, for copy. */
+  #fillInput() {
+    if (this.#composing) return;
     const input = this.#input;
-    const text = compare(anchor, head) === 0 ? "" : this.selectedText;
+    const text = this.selectedText;
     if (input.value !== text) input.value = text;
     if (document.activeElement === input) input.select();
-    let line = this.#first;
-    for (const number of this.#numbers.children) {
-      number.classList.toggle("hl-current", line === head.line);
-      line++;
-    }
-    this.#root.dispatchEvent(new CustomEvent("selectionchange", { detail: this.selection }));
   }
 
   #drawSelection() {
     const lh = this.#lineHeight;
-    const [from, to] = this.#ordered();
     const rects = [];
-    if (compare(from, to) === 0 && this.#elements.has(from.line)) {
-      // The caret's line, behind the text.
-      const line = document.createElement("div");
-      line.className = "hl-current-line";
-      line.style.top = `${this.#top(from.line)}px`;
-      line.style.height = `${lh}px`;
-      rects.push(line);
+    const carets = [];
+    const shown = (line) => this.#elements.has(line) && this.#top(line) !== null;
+    const box = (className, line, x1, x2) => {
+      const e = document.createElement("div");
+      e.className = className;
+      e.style.top = `${this.#top(line)}px`;
+      if (x1 !== undefined) {
+        e.style.left = `${x1}px`;
+        e.style.width = `${Math.max(0, x2 - x1)}px`;
+      }
+      e.style.height = `${lh}px`;
+      return e;
+    };
+    // The carets' lines, behind the text, when nothing's selected.
+    const drawn = this.#selections.filter((s) => {
+      const [from, to] = ends(s);
+      return from.line < this.#last && to.line >= this.#first;
+    });
+    if (this.#selections.every(isCaret)) {
+      for (const line of new Set(drawn.map((s) => s.head.line))) {
+        if (shown(line)) rects.push(box("hl-current-line", line));
+      }
     }
-    // The bracket at the caret and its pair, boxed.
-    // (During an edit the caret may not have moved yet: its place clamped.)
-    for (const b of this.#doc.matchingBracket(this.#clamp(this.#head)) ?? []) {
-      const x1 = this.#x(b.line, b.column);
-      const x2 = this.#x(b.line, b.column + b.length);
-      if (x1 === null || x2 === null || this.#top(b.line) === null) continue;
-      const box = document.createElement("div");
-      box.className = "hl-bracket-match";
-      box.style.top = `${this.#top(b.line)}px`;
-      box.style.left = `${x1}px`;
-      box.style.width = `${x2 - x1}px`;
-      box.style.height = `${lh}px`;
-      rects.push(box);
+    // The bracket at each caret and its pair, boxed.
+    if (this.#selections.length <= 100) {
+      for (const { head } of drawn.filter(isCaret)) {
+        for (const b of this.#engine.matchingBracket(head) ?? []) {
+          if (!shown(b.line)) continue;
+          rects.push(box("hl-bracket-match", b.line, this.#x(b.line, b.column), this.#x(b.line, b.column + b.length)));
+        }
+      }
     }
-    if (compare(from, to) !== 0) {
-      const start = Math.max(from.line, this.#first);
-      const end = Math.min(to.line, this.#last - 1);
-      for (let i = start; i <= end; i++) {
-        const x1 = this.#x(i, i === from.line ? from.column : 0);
-        // A line's break shows selected as a bit more width.
-        const x2 =
-          i === to.line ? this.#x(i, to.column) : this.#x(i, this.#doc.line(i).length) + lh / 2;
-        if (x1 === null || x2 === null || this.#top(i) === null) continue;
-        const r = document.createElement("div");
-        r.style.top = `${this.#top(i)}px`;
-        r.style.left = `${x1}px`;
-        r.style.width = `${Math.max(0, x2 - x1)}px`;
-        r.style.height = `${lh}px`;
-        rects.push(r);
+    for (const s of drawn) {
+      const [from, to] = ends(s);
+      if (!isCaret(s)) {
+        for (let i = Math.max(from.line, this.#first); i <= Math.min(to.line, this.#last - 1); i++) {
+          if (!shown(i)) continue;
+          const x1 = this.#x(i, i === from.line ? from.column : 0);
+          // A line's break shows selected as a bit more width.
+          const x2 = i === to.line ? this.#x(i, to.column) : this.#x(i, this.#engine.line(i).length) + lh / 2;
+          rects.push(box("", i, x1, x2));
+        }
+      }
+      if (shown(s.head.line)) {
+        const x = this.#x(s.head.line, s.head.column);
+        carets.push(box("hl-editor-caret", s.head.line, x - 1, x + 1));
+        if (s === this.#selections[0]) {
+          // The input follows the primary caret (for IME windows).
+          this.#input.style.top = `${this.#top(s.head.line)}px`;
+          this.#input.style.left = `${x}px`;
+        }
       }
     }
     this.#selection.replaceChildren(...rects);
-    const x = this.#x(this.#head.line, this.#head.column);
-    const caret = this.#caret;
-    if (x === null) {
-      caret.style.display = "none";
-    } else {
-      caret.style.display = "";
-      caret.style.top = `${this.#top(this.#head.line)}px`;
-      caret.style.left = `${x - 1}px`;
-      caret.style.height = `${lh}px`;
-      // The input follows the caret (for IME windows, later).
-      this.#input.style.top = `${this.#top(this.#head.line)}px`;
-      this.#input.style.left = `${x}px`;
-      // Restart the blink.
-      caret.style.animation = "none";
-      void caret.offsetWidth;
-      caret.style.animation = "";
-    }
+    this.#carets.replaceChildren(...carets);
   }
 
-  /** Scrolls the caret into view. */
-  #reveal() {
+  /** Scrolls `place` into view. */
+  #reveal(place) {
     const lh = this.#lineHeight;
     const s = this.#scroller;
-    const top = Math.max(0, this.#row(this.#head.line)) * lh;
+    const top = Math.max(0, this.#row(place.line)) * lh;
     const before = s.scrollTop;
     if (top < s.scrollTop) s.scrollTop = top;
     else if (top + lh > s.scrollTop + s.clientHeight) s.scrollTop = top + lh - s.clientHeight;
-    if (s.scrollTop !== before || !this.#elements.has(this.#head.line)) this.#render();
-    const x = this.#x(this.#head.line, this.#head.column);
+    if (s.scrollTop !== before || !this.#elements.has(place.line)) this.#render();
+    const x = this.#x(place.line, place.column);
     if (x !== null) {
-      const gutter = this.#gutter.offsetWidth;
-      const visible = s.clientWidth - gutter;
+      const visible = s.clientWidth - this.#gutter.offsetWidth;
       if (x < s.scrollLeft) s.scrollLeft = Math.max(0, x - 20);
       else if (x > s.scrollLeft + visible - 20) s.scrollLeft = x - visible + 40;
     }
@@ -905,303 +977,103 @@ export class Editor {
 
   // Edits -----------------------------------------------------------------
 
-  /** The text from `from` to `to` (in order). */
-  #between(from, to) {
-    if (from.line === to.line) return this.#doc.line(from.line).slice(from.column, to.column);
-    const parts = [this.#doc.line(from.line).slice(from.column)];
-    for (let i = from.line + 1; i < to.line; i++) parts.push(this.#doc.line(i));
-    parts.push(this.#doc.line(to.line).slice(0, to.column));
-    return parts.join("\n");
-  }
-
-  /** The document edited, and shown again: no history. */
-  #change(from, to, text) {
-    this.#doc.edit(from, to, text);
-    this.#shown(from, to, text);
-  }
-
-  /** An edit made to the document, shown: lines moved, made again, highlighted. */
-  #shown(from, to, text) {
-    // Closings put in by the editor move with the text on their line.
-    const oneLine = from.line === to.line && !text.includes("\n");
-    this.#closed = oneLine
-      ? this.#closed
-          .filter((c) => c.line !== from.line || c.column < from.column || c.column >= to.column)
-          .map((c) =>
-            c.line === from.line && c.column >= to.column
-              ? { line: c.line, column: c.column + text.length - (to.column - from.column) }
-              : c,
-          )
-      : [];
-    // Lines after the edit move; the edited ones are made again. (Lines
-    // whose highlighting the edit changes are found when rendering.)
-    const delta = (text.match(/\n/g)?.length ?? 0) - (to.line - from.line);
-    const shift = (map) => {
-      const moved = new Map();
-      for (const [i, v] of map) {
-        if (i < from.line) moved.set(i, v);
-        else if (i > to.line) moved.set(i + delta, v);
-      }
-      return moved;
-    };
-    this.#html = shift(this.#html);
-    this.#elements = shift(this.#elements);
-    // Folds move with their lines; ranges are found again (at once if any are folded).
-    if (this.#folded.size) {
-      const moved = new Set();
-      for (const f of this.#folded) {
-        if (f < from.line) moved.add(f);
-        else if (f > to.line) moved.add(f + delta);
-      }
-      this.#folded = moved;
-      this.#ranges = null;
-      this.#foldsChanged();
-    } else {
-      this.#ranges = null;
-      this.#render();
+  /** Edits made to the text, shown: lines moved, made again, highlighted. */
+  #shown(edits) {
+    if (edits.length > 16) {
+      // Few lines are on screen: made again sooner than moved.
+      this.#html.clear();
+      this.#elements.clear();
     }
+    for (const { from, to, text } of edits) {
+      // Lines after the edit move; the edited ones are made again. (Lines
+      // whose highlighting the edit changes are found when rendering.)
+      const added = text.match(/\n/g)?.length ?? 0;
+      const delta = added - (to.line - from.line);
+      const shift = (map) => {
+        const moved = new Map();
+        for (const [i, v] of map) {
+          if (i < from.line) moved.set(i, v);
+          else if (i > to.line) moved.set(i + delta, v);
+        }
+        return moved;
+      };
+      this.#html = shift(this.#html);
+      this.#elements = shift(this.#elements);
+      // Folds move with their lines, and stay when their first line is edited.
+      if (this.#folded.size) {
+        const moved = new Set();
+        for (const f of this.#folded) {
+          if (f < from.line || (f === from.line && to.line === from.line && added === 0)) moved.add(f);
+          else if (f > to.line) moved.add(f + delta);
+        }
+        this.#folded = moved;
+      }
+    }
+    // The ranges are found again (at once if any are folded).
+    this.#ranges = null;
     this.#symbols = null;
+    if (this.#rows || this.#folded.size) this.#foldsChanged();
+    else this.#render();
     this.#highlightIdle();
-    this.#root.dispatchEvent(new CustomEvent("change", { detail: { from, to, text } }));
-  }
-
-  /** Replaces `from`..`to` with `text`, as a step to undo, and puts the caret after it. */
-  #apply(from, to, text, kind) {
-    if (this.#readOnly) return;
-    text = text.replace(/\r\n?/g, "\n");
-    const removed = this.#between(from, to);
-    if (removed === "" && text === "") return;
-    const before = this.selection;
-    this.#change(from, to, text);
-    const end = advance(from, text);
-    const after = { anchor: end, head: end };
-    this.#undone = [];
-    const last = this.#done[this.#done.length - 1];
-    const now = Date.now();
-    if (
-      kind === "type" &&
-      last?.kind === "type" &&
-      removed === "" &&
-      !text.includes("\n") &&
-      now - last.time < GROUP &&
-      compare(advance(last.from, last.inserted), from) === 0
-    ) {
-      // Typing on: one step.
-      last.inserted += text;
-      last.after = after;
-      last.time = now;
-    } else {
-      this.#done.push({ from, removed, inserted: text, before, after, kind, time: now });
-    }
-    this.#select(end, end);
-    this.#reveal();
-  }
-
-  /** A keystroke the document made (`typing`, `enter`, …): shown, a step to undo, the selection after it. */
-  #keystroke(k, kind) {
-    if (!k) return;
-    const before = this.selection;
-    const { from, to, text, removed } = k;
-    this.#shown(from, to, text);
-    if (k.closed) this.#closed.push(k.closed);
-    this.#undone = [];
-    const last = this.#done[this.#done.length - 1];
-    const now = Date.now();
-    const after = { anchor: k.anchor, head: k.head };
-    if (
-      kind === "type" &&
-      last?.kind === "type" &&
-      removed === "" &&
-      !k.closed &&
-      text.length === 1 &&
-      now - last.time < GROUP &&
-      compare(advance(last.from, last.inserted), from) === 0
-    ) {
-      last.inserted += text;
-      last.after = after;
-      last.time = now;
-    } else {
-      this.#done.push({ from, removed, inserted: text, before, after, kind, time: now });
-    }
-    this.#select(k.anchor, k.head, false, true);
-    this.#reveal();
-  }
-
-  /** Typed text: as the language types it (pairs closed, closings typed over, selections wrapped). */
-  #type(text) {
-    if (this.#readOnly) return;
-    this.#keystroke(this.#doc.typing(this.#anchor, this.#head, text, this.#closed), "type");
-  }
-
-  /** Replaces the selection with `text`. */
-  #insert(text, kind) {
-    const [from, to] = this.#ordered();
-    this.#apply(from, to, text, kind);
-  }
-
-  /** Deletes the selection, or from the caret to `to` (a place before or after it). */
-  #delete(to) {
-    const [from, end] = this.#ordered();
-    if (compare(from, end) !== 0) {
-      this.#apply(from, end, "", "delete");
-      return;
-    }
-    const target = this.#clamp(to);
-    const [a, b] = compare(target, this.#head) < 0 ? [target, this.#head] : [this.#head, target];
-    this.#apply(a, b, "", "delete");
-  }
-
-  /** The place one character before `p` (a line's end before its start). */
-  #before(p) {
-    if (p.column > 0) {
-      const text = this.#doc.line(p.line);
-      const step = p.column > 1 && /[\uDC00-\uDFFF]/.test(text[p.column - 1]) ? 2 : 1;
-      return { line: p.line, column: p.column - step };
-    }
-    return p.line > 0 ? { line: p.line - 1, column: this.#doc.line(p.line - 1).length } : p;
-  }
-
-  /** The place one character after `p` (the next line's start after its end). */
-  #after(p) {
-    const text = this.#doc.line(p.line);
-    if (p.column < text.length) {
-      const step = /[\uD800-\uDBFF]/.test(text[p.column]) ? 2 : 1;
-      return { line: p.line, column: p.column + step };
-    }
-    return p.line + 1 < this.#doc.lineCount ? { line: p.line + 1, column: 0 } : p;
-  }
-
-  /** A line break, indented as the language's on-enter rules and brackets say. */
-  #newline() {
-    if (this.#readOnly) return;
-    this.#keystroke(this.#doc.enter(this.#anchor, this.#head, this.#indent), "newline");
-  }
-
-  /** Backspace: a pair the editor closed deleted whole, indentation back to the last stop. */
-  #backspace() {
-    if (this.#readOnly) return;
-    const size = this.#indent.startsWith("\t") ? 1 : this.#indent.length;
-    this.#keystroke(this.#doc.backspace(this.#anchor, this.#head, this.#closed, size), "delete");
-  }
-
-  /** The selected lines commented, or uncommented. */
-  #toggleComment() {
-    if (this.#readOnly) return;
-    this.#keystroke(this.#doc.toggleLineComment(this.#anchor, this.#head), "comment");
-  }
-
-  /** Tab: the selected lines indented, or indentation to the next stop. */
-  #tab(outdent) {
-    const [from, to] = this.#ordered();
-    if (!outdent && from.line === to.line) {
-      const unit = this.#indent;
-      const text = unit.startsWith("\t") ? "\t" : " ".repeat(unit.length - (from.column % unit.length));
-      this.#insert(text, "type");
-      return;
-    }
-    // Every line the selection touches (not a last one it only starts).
-    const last = to.column === 0 && to.line > from.line ? to.line - 1 : to.line;
-    const lines = [];
-    for (let i = from.line; i <= last; i++) {
-      const text = this.#doc.line(i);
-      if (outdent) {
-        const lead = text.length - text.trimStart().length;
-        const take = text.startsWith("\t") ? 1 : Math.min(lead, this.#indent.length);
-        lines.push(text.slice(take));
-      } else {
-        lines.push(text.length > 0 ? this.#indent + text : text);
-      }
-    }
-    const start = { line: from.line, column: 0 };
-    const end = { line: last, column: this.#doc.line(last).length };
-    const anchor = this.#anchor;
-    const head = this.#head;
-    const shift = (p) => {
-      if (p.line < from.line || p.line > last) return p;
-      const before = this.#doc.line(p.line).length;
-      const after = lines[p.line - from.line].length;
-      return { line: p.line, column: Math.max(0, p.column + after - before) };
-    };
-    const [a, h] = [shift(anchor), shift(head)];
-    this.#apply(start, end, lines.join("\n"), "indent");
-    this.#select(this.#clamp(a), this.#clamp(h));
+    this.#root.dispatchEvent(new CustomEvent("change", { detail: { edits } }));
   }
 
   #beforeInput(e) {
     if (this.#composing || e.inputType === "insertCompositionText") return;
     e.preventDefault();
-    if (this.#readOnly) return;
-    switch (e.inputType) {
-      case "insertText":
-        if (e.data) this.#type(e.data);
-        break;
-      case "insertReplacementText":
-        if (e.data) this.#insert(e.data, "type");
-        break;
-      case "insertLineBreak":
-      case "insertParagraph":
-        this.#newline();
-        break;
-      case "deleteContentBackward":
-        this.#backspace();
-        break;
-      case "deleteContentForward":
-        this.#delete(this.#after(this.#head));
-        break;
-      case "deleteWordBackward":
-        this.#delete(this.#wordLeft(this.#head));
-        break;
-      case "deleteWordForward":
-        this.#delete(this.#wordRight(this.#head));
-        break;
-      case "deleteSoftLineBackward":
-      case "deleteHardLineBackward":
-        this.#delete({ line: this.#head.line, column: 0 });
-        break;
-      case "insertFromPaste":
-      case "insertFromDrop":
-      case "insertFromYank": {
-        // Where the paste event didn't come first (a phone's paste, a drop).
-        const text = e.data ?? e.dataTransfer?.getData("text/plain");
-        if (text) this.#insert(text, "paste");
-        break;
-      }
-      case "historyUndo":
-        this.undo();
-        break;
-      case "historyRedo":
-        this.redo();
-        break;
-      default:
-        // Cut comes through its own event.
-        break;
+    const commands = {
+      insertLineBreak: ["type", { text: "\n" }],
+      insertParagraph: ["type", { text: "\n" }],
+      deleteContentBackward: ["deleteLeft"],
+      deleteContentForward: ["deleteRight"],
+      deleteWordBackward: ["deleteWordLeft"],
+      deleteWordForward: ["deleteWordRight"],
+      deleteSoftLineBackward: ["deleteAllLeft"],
+      deleteHardLineBackward: ["deleteAllLeft"],
+      deleteSoftLineForward: ["deleteAllRight"],
+      deleteHardLineForward: ["deleteAllRight"],
+      historyUndo: ["undo"],
+      historyRedo: ["redo"],
+    };
+    if (e.inputType === "insertText") {
+      if (e.data) this.command("type", { text: e.data });
+    } else if (/^insert(ReplacementText|FromPaste|FromDrop|FromYank)$/.test(e.inputType)) {
+      // Where the paste event didn't come first (a phone's paste, a drop).
+      const text = e.data ?? e.dataTransfer?.getData("text/plain");
+      if (text) this.replaceSelection(text);
+    } else if (commands[e.inputType]) {
+      // (Cut comes through its own event.)
+      this.command(...commands[e.inputType]);
     }
   }
 
-  /** Copy and cut: the selection, or the caret's line when nothing is selected. */
+  /** Copy and cut: the selections, or the carets' lines when nothing is selected. */
   #clipboard(e, cut) {
     if (!e.clipboardData) return;
     e.preventDefault();
-    const [from, to] = this.#ordered();
-    let text;
-    let range;
-    if (compare(from, to) !== 0) {
-      text = this.selectedText;
-      range = [from, to];
-    } else {
-      const line = from.line;
-      text = `${this.#doc.line(line)}\n`;
-      const next = line + 1 < this.#doc.lineCount ? { line: line + 1, column: 0 } : this.#end();
-      range = [{ line, column: 0 }, next];
-    }
+    const { text, pasteOnNewLine, multicursorText } = this.#engine.copy();
     e.clipboardData.setData("text/plain", text);
-    if (cut && !this.#readOnly) this.#apply(range[0], range[1], "", "cut");
+    const data = { version: 1, isFromEmptySelection: pasteOnNewLine, multicursorText };
+    e.clipboardData.setData(CLIPBOARD, JSON.stringify(data));
+    if (cut) this.command("editor.action.clipboardCutAction");
   }
 
   #paste(e) {
     e.preventDefault();
     const text = e.clipboardData?.getData("text/plain");
-    if (text) this.#insert(text, "paste");
+    if (!text) return;
+    let data = null;
+    try {
+      data = JSON.parse(e.clipboardData.getData(CLIPBOARD));
+    } catch {
+      // Copied elsewhere.
+    }
+    const pieces = data?.multicursorText;
+    this.command("paste", {
+      text: normal(text),
+      pasteOnNewLine: data?.isFromEmptySelection === true,
+      multicursorText: Array.isArray(pieces) ? pieces.map((p) => normal(String(p))) : null,
+    });
   }
 
   /** An IME composing: the textarea shows what's composed, at the caret, until it's done. */
@@ -1216,202 +1088,74 @@ export class Editor {
     this.#composing = false;
     input.classList.remove("hl-composing");
     input.value = "";
-    if (data) this.#type(data);
+    if (data) this.command("type", { text: data });
   }
 
   // Keys and the mouse ----------------------------------------------------
 
   #key(e) {
     if (this.#composing || e.isComposing || e.keyCode === 229) return;
-    const mod = isMac ? e.metaKey : e.ctrlKey;
-    const word = isMac ? e.altKey : e.ctrlKey;
-    if (this.#editKey(e, mod, word)) {
-      e.preventDefault();
-      return;
-    }
-    let head = null;
-    const h = this.#head;
-    const n = this.#doc.lineCount;
-    const text = this.#doc.line(h.line);
-    const collapse = !e.shiftKey && compare(this.#anchor, this.#head) !== 0;
-    const [from, to] = this.#ordered();
-    let keepGoal = false;
-    switch (e.key) {
-      case "ArrowLeft":
-        if (collapse) head = from;
-        else if (mod && isMac) head = { line: h.line, column: 0 };
-        else if (word) head = this.#wordLeft(h);
-        else if (h.column > 0) head = this.#clamp({ line: h.line, column: h.column - 1 });
-        else if (h.line > 0) head = { line: h.line - 1, column: this.#doc.line(h.line - 1).length };
-        else head = h;
-        break;
-      case "ArrowRight":
-        if (collapse) head = to;
-        else if (mod && isMac) head = { line: h.line, column: text.length };
-        else if (word) head = this.#wordRight(h);
-        else if (h.column < text.length) {
-          const step = /[\uD800-\uDBFF]/.test(text[h.column]) ? 2 : 1;
-          head = { line: h.line, column: h.column + step };
-        } else if (h.line + 1 < n) head = { line: h.line + 1, column: 0 };
-        else head = h;
-        break;
-      case "ArrowUp":
-      case "ArrowDown":
-      case "PageUp":
-      case "PageDown": {
-        if (mod && isMac && e.key.startsWith("Arrow")) {
-          head = e.key === "ArrowUp" ? { line: 0, column: 0 } : this.#end();
-          break;
-        }
-        const page = Math.max(1, Math.floor(this.#scroller.clientHeight / this.#lineHeight) - 1);
-        const delta = { ArrowUp: -1, ArrowDown: 1, PageUp: -page, PageDown: page }[e.key];
-        this.#goal ??= h.column;
-        const row = this.#row(h.line) + delta;
-        const line = row < 0 ? -1 : row >= this.#rowCount() ? n : this.#lineAt(row);
-        if (line < 0) head = { line: 0, column: 0 };
-        else if (line >= n) head = this.#end();
-        else {
-          head = this.#clamp({ line, column: this.#goal });
-          keepGoal = true;
-        }
-        if (e.key.startsWith("Page")) this.#scroller.scrollTop += delta * this.#lineHeight;
-        break;
+    const bound = this.#keymap(e);
+    if (!bound) return;
+    if (bound !== "chord") {
+      let { id } = bound;
+      // Tab goes on to the next element where it can't indent.
+      if ((id === "tab" || id === "outdent") && (this.#tabMoves || this.readOnly)) return;
+      // Escape takes away the other cursors, then the selection, then is the page's.
+      if (id === "cancelSelection") {
+        if (this.#selections.length > 1) id = "removeSecondaryCursors";
+        else if (isCaret(this.#selections[0])) return;
       }
-      case "Home": {
-        if (mod) {
-          head = { line: 0, column: 0 };
-          break;
-        }
-        // The first non-blank, then the line's start.
-        const indent = text.length - text.trimStart().length;
-        head = { line: h.line, column: h.column === indent ? 0 : indent };
-        break;
-      }
-      case "End":
-        head = mod ? this.#end() : { line: h.line, column: text.length };
-        break;
-      case "a":
-      case "A":
-        if (!mod) return;
-        e.preventDefault();
-        this.#select({ line: 0, column: 0 }, this.#end());
-        return;
-      default:
-        // Copy, and the rest, as the textarea does them.
-        return;
+      this.command(id, bound.args);
     }
     e.preventDefault();
-    const anchor = e.shiftKey ? this.#anchor : head;
-    this.#select(anchor, head, keepGoal);
-    this.#reveal();
   }
 
-  /** Keys that edit; whether `e` was one. */
-  #editKey(e, mod, word) {
-    const key = e.key;
-    if (mod && (key === "z" || key === "Z")) {
-      if (e.shiftKey) this.redo();
-      else this.undo();
-      return true;
-    }
-    if (mod && !isMac && (key === "y" || key === "Y")) {
-      this.redo();
-      return true;
-    }
-    const foldKey = isMac ? e.metaKey && e.altKey : e.ctrlKey && e.shiftKey;
-    if (foldKey && (e.code === "BracketLeft" || key === "[" || key === "{")) {
-      this.fold();
-      return true;
-    }
-    if (foldKey && (e.code === "BracketRight" || key === "]" || key === "}")) {
-      this.unfold();
-      return true;
-    }
-    if (mod && key === "/") {
-      this.#toggleComment();
-      return true;
-    }
-    if (this.#readOnly) return false;
-    switch (key) {
-      case "Enter":
-        if (mod || e.altKey) return false;
-        this.#newline();
-        return true;
-      case "Tab":
-        if (mod || e.altKey) return false;
-        this.#tab(e.shiftKey);
-        return true;
-      case "Backspace":
-        if (mod && isMac) this.#delete({ line: this.#head.line, column: 0 });
-        else if (word) this.#delete(this.#wordLeft(this.#head));
-        else this.#backspace();
-        return true;
-      case "Delete":
-        if (word) this.#delete(this.#wordRight(this.#head));
-        else this.#delete(this.#after(this.#head));
-        return true;
-      default:
-        return false;
-    }
-  }
-
-  #end() {
-    const last = this.#doc.lineCount - 1;
-    return { line: last, column: this.#doc.line(last).length };
-  }
-
-  #wordLeft(p) {
-    if (p.column === 0) {
-      return p.line > 0 ? { line: p.line - 1, column: this.#doc.line(p.line - 1).length } : p;
-    }
-    const text = this.#doc.line(p.line);
-    let c = p.column;
-    while (c > 0 && !WORD.test(text[c - 1])) c--;
-    while (c > 0 && WORD.test(text[c - 1])) c--;
-    return { line: p.line, column: c };
-  }
-
-  #wordRight(p) {
-    const text = this.#doc.line(p.line);
-    if (p.column === text.length) {
-      return p.line + 1 < this.#doc.lineCount ? { line: p.line + 1, column: 0 } : p;
-    }
-    let c = p.column;
-    while (c < text.length && !WORD.test(text[c])) c++;
-    while (c < text.length && WORD.test(text[c])) c++;
-    return { line: p.line, column: c };
-  }
-
-  #mouseDown(e) {
+  /** A press of the mouse, on the text or on the line `numbers`, and its drag. */
+  #mouseDown(e, numbers) {
     if (e.button !== 0) return;
-    const at = this.#placeAt(e.clientX, e.clientY);
-    if (e.detail === 2) {
-      // A word.
-      const text = this.#doc.line(at.line);
-      let a = at.column;
-      let b = at.column;
-      while (a > 0 && WORD.test(text[a - 1])) a--;
-      while (b < text.length && WORD.test(text[b])) b++;
-      this.#select({ line: at.line, column: a }, { line: at.line, column: b });
-      return;
-    }
-    if (e.detail >= 3) {
-      // A line, with its break.
-      const next = at.line + 1 < this.#doc.lineCount ? { line: at.line + 1, column: 0 } : this.#end();
-      this.#select({ line: at.line, column: 0 }, next);
-      return;
-    }
-    this.#select(e.shiftKey ? this.#anchor : at, at);
-    const move = (m) => {
-      this.#select(this.#anchor, this.#placeAt(m.clientX, m.clientY));
-    };
+    const count = e.detail;
+    this.#point(e, count, numbers, e.shiftKey);
+    const move = (m) => this.#point(m, count, numbers, true);
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
-      this.#drag = null;
     };
-    this.#drag = move;
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseup", up);
   }
+
+  /** What VS Code does with the mouse at a place (`ViewController.dispatchMouse`), `selecting` when dragged or with Shift. */
+  #point(e, count, numbers, selecting) {
+    const position = this.#placeAt(e.clientX, e.clientY);
+    const alt = e.altKey;
+    let id;
+    if (numbers) {
+      if (alt) id = selecting ? "lastCursorLineSelect" : "createCursor";
+      else id = selecting ? "_lineSelectDrag" : "_lineSelect";
+    } else if (count >= 4) {
+      id = "editor.action.selectAll";
+    } else if (count === 3) {
+      if (alt) id = selecting ? "lastCursorLineSelectDrag" : "lastCursorLineSelect";
+      else id = selecting ? "_lineSelectDrag" : "_lineSelect";
+    } else if (count === 2) {
+      if (alt) id = "lastCursorWordSelect";
+      else id = selecting ? "_wordSelectDrag" : "_wordSelect";
+    } else if (alt) {
+      if (e.ctrlKey || e.metaKey) return;
+      if (e.shiftKey) {
+        // A column selection, to where the mouse is, past the line's end too.
+        const left = this.#lines.getBoundingClientRect().left + 4;
+        const column = Math.max(0, Math.round((e.clientX - left) / this.#charWidth));
+        this.command("columnSelect", { line: position.line, column, extend: true });
+        return;
+      }
+      id = selecting ? "_lastCursorMoveToSelect" : "createCursor";
+    } else {
+      id = selecting ? "_moveToSelect" : "_moveTo";
+    }
+    this.command(id, id === "createCursor" ? { position, wholeLine: numbers } : { position });
+  }
 }
+
+export { keymap, system };

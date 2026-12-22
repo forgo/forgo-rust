@@ -29,6 +29,15 @@
 #[doc = include_str!("../README.md")]
 pub struct ReadmeDoctests;
 
+mod batch;
+pub mod chars;
+mod history;
+mod selection;
+
+pub use batch::{Applied, Batch, Editable, Made, Stickiness};
+pub use history::History;
+pub use selection::{Cursor, Cursors, Origin, Selection, Whole};
+
 use std::fmt;
 
 /// A place in a [`Text`]: a line (from 0) and a byte in it.
@@ -158,6 +167,25 @@ impl Text {
         }
     }
 
+    /// The text from `from` to `to`, line breaks as they are.
+    ///
+    /// # Panics
+    ///
+    /// If a place is outside the text or not at a character's start, or
+    /// `to` is before `from`.
+    pub fn slice(&self, from: Position, to: Position) -> String {
+        assert!(from <= to, "a slice from {from:?} to {to:?}");
+        if from.line == to.line {
+            return self.line_with_break(from.line)[from.column..to.column].to_string();
+        }
+        let mut out = self.lines[from.line][from.column..].to_string();
+        for line in &self.lines[from.line + 1..to.line] {
+            out.push_str(line);
+        }
+        out.push_str(&self.lines[to.line][..to.column]);
+        out
+    }
+
     /// Makes `edit`: [`Text::edit`].
     pub fn apply(&mut self, edit: &Edit) -> Change {
         self.edit(edit.from, edit.to, &edit.text)
@@ -279,6 +307,12 @@ const _: () = {
     shareable::<Change>();
     shareable::<Text>();
     shareable::<Utf16Error>();
+    shareable::<Selection>();
+    shareable::<Cursor>();
+    shareable::<Cursors>();
+    shareable::<Batch>();
+    shareable::<Applied>();
+    shareable::<History>();
 };
 
 #[cfg(test)]

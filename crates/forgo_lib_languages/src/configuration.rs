@@ -20,6 +20,7 @@ use forgo_lib_json::{Document, ParseOptions, Value};
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Configuration {
     line_comment: Option<String>,
+    line_comment_no_indent: bool,
     block_comment: Option<(String, String)>,
     brackets: Vec<(String, String)>,
     colorized_bracket_pairs: Option<Vec<(String, String)>>,
@@ -171,6 +172,7 @@ pub struct AutoClosingPair {
     open: String,
     close: String,
     not_in: Vec<String>,
+    before_text: Option<Pattern>,
 }
 
 impl AutoClosingPair {
@@ -187,6 +189,12 @@ impl AutoClosingPair {
     /// Where it isn't closed: `string`, `comment`.
     pub fn not_in(&self) -> &[String] {
         &self.not_in
+    }
+
+    /// What the line up to and with the opening must match for it to be
+    /// closed, if anything.
+    pub fn before_text(&self) -> Option<&Pattern> {
+        self.before_text.as_ref()
     }
 }
 
@@ -290,6 +298,10 @@ impl Configuration {
             return Ok(c);
         };
         if let Some(comments) = o.get("comments").and_then(|v| v.as_object()) {
+            c.line_comment_no_indent = matches!(
+                comments.get("lineComment"),
+                Some(Value::Object(l)) if l.get("noIndent").and_then(|v| v.as_bool()) == Some(true)
+            );
             c.line_comment = match comments.get("lineComment") {
                 Some(Value::String(s)) => Some(s.to_string()),
                 // Newer: `{ "comment": "//", "noIndent": false }`.
@@ -318,10 +330,15 @@ impl Configuration {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    let before_text = p
+                        .as_object()
+                        .and_then(|o| o.get("beforeText"))
+                        .and_then(|v| pattern(&v));
                     c.auto_closing_pairs.push(AutoClosingPair {
                         open,
                         close,
                         not_in,
+                        before_text,
                     });
                 }
             }
@@ -389,6 +406,12 @@ impl Configuration {
     /// What starts a comment to the line's end: `//`.
     pub fn line_comment(&self) -> Option<&str> {
         self.line_comment.as_deref()
+    }
+
+    /// Whether a line comment goes at the line's start, not after its
+    /// indentation.
+    pub fn line_comment_no_indent(&self) -> bool {
+        self.line_comment_no_indent
     }
 
     /// What opens and closes a block comment: `/*` and `*/`.
@@ -516,6 +539,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.line_comment(), Some("#"));
+        assert!(c.line_comment_no_indent());
         assert_eq!(c.block_comment(), Some(("<!--", "-->")));
         assert_eq!(c.brackets().len(), 2);
         assert_eq!(c.auto_closing_pairs().len(), 2);

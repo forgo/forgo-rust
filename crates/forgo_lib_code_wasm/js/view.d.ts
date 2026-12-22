@@ -1,0 +1,38 @@
+import type { Ranges } from "./highlighting";
+
+/** A place in a document: a line and a column, from 0, the column in UTF-16 code units. */
+export interface Place {
+  line: number;
+  column: number;
+}
+
+/** A symbol in a document's outline. */
+export interface Symbol {
+  name: string;
+  kind: "function" | "class" | "interface" | "struct" | "enum" | "trait" | "type" | "module" | "section";
+  line: number;
+  column: number;
+  /** The last line it spans. */
+  end: number;
+  /** How many symbols it's inside. */
+  depth: number;
+}
+
+/** What a `Document` and an `Engine` both show of their text. */
+export declare class View {
+  readonly lineCount: number;
+  readonly text: string;
+  /** Line `i`, without its line break. */
+  line(i: number): string;
+  /** Highlights up to `lines` more lines (all by default): whether all are. */
+  highlight(lines?: number): boolean;
+  /** The lines whose highlighting changed since last asked (`end` not included), or null. */
+  changed(): { start: number; end: number } | null;
+  lineHtml(i: number, options?: { format?: "classes" | "short" | "inline"; theme?: string; brackets?: boolean }): string;
+  foldingRanges(tabSize?: number): { start: number; end: number }[];
+  symbols(tabSize?: number): Symbol[];
+  matchingBracket(place: Place): [{ line: number; column: number; length: number }, { line: number; column: number; length: number }] | null;
+  lineRanges(i: number, theme?: string): Ranges;
+  /** Lets go of its memory in the WebAssembly. */
+  free(): void;
+}

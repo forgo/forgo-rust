@@ -18,7 +18,7 @@ out="$here/pkg"
 bindgen="${WASM_BINDGEN:-$root/target/tools/bin/wasm-bindgen}"
 [ -x "$bindgen" ] || bindgen=wasm-bindgen
 
-cargo build --profile wasm -p forgo_lib_code_wasm \
+cargo build --manifest-path "$root/Cargo.toml" --profile wasm -p forgo_lib_code_wasm \
     --target wasm32-unknown-unknown ${FEATURES:+--features "$FEATURES"}
 
 rm -rf "$out"

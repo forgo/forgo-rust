@@ -69,8 +69,25 @@ pub struct Document<'l> {
     next: Option<State>,
     /// The scopes the lines' events name, by [`Scope::id`].
     scopes: Vec<Option<Scope>>,
+    /// What each scope's name says its text is, by [`Scope::id`], once
+    /// asked ([`TokenKind::named`]).
+    named: Vec<Option<Named>>,
     /// A line's events as they're recorded.
     scratch: Vec<u32>,
+    /// The edits made since they were last taken, when they're kept.
+    edits: Option<Vec<Edited>>,
+}
+
+/// An edit made to a [`Document`], as editors in UTF-16 count: places as
+/// `(line, column)`, from 0, in the text as it was just before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Edited {
+    /// Where it starts.
+    pub from: (usize, usize),
+    /// Where the text it replaced ended.
+    pub to: (usize, usize),
+    /// The text it put in.
+    pub text: String,
 }
 
 #[derive(Default)]
@@ -81,7 +98,22 @@ struct Line {
     /// How it's highlighted, inside the scopes it starts in: events, each
     /// a kind (the low 2 bits) and a number.
     events: Box<[u32]>,
+    /// The brackets in its code, once asked for as it's highlighted now
+    /// ([`Document::scan_brackets`]).
+    #[allow(clippy::box_collection)] // 8 bytes a line, not 24.
+    brackets: Option<Box<Vec<LineBracket>>>,
 }
+
+/// A bracket on a line: its column and length, whether it opens, and its
+/// pair's index.
+type LineBracket = (usize, usize, bool, usize);
+
+/// The most lines whose brackets a keystroke reads for the first time (about
+/// a microsecond each), looking for a closing that closes nothing. Past
+/// them there's none, for now: those read are kept, for the next to go on.
+const CLOSING_LINES: usize = 10_000;
+/// The same, looking for the opening a closing bracket lines up with.
+const OPENING_LINES: usize = 100_000;
 
 /// An event's kinds: text (its length in bytes), scopes closing (how
 /// many), a scope opening (its [`Scope::id`]).
@@ -146,6 +178,8 @@ impl<'l> Document<'l> {
             changed: None,
             next: None,
             scopes: Vec::new(),
+            named: Vec::new(),
+            edits: None,
             scratch: Vec::new(),
         }
     }
@@ -177,6 +211,23 @@ impl<'l> Document<'l> {
         &self.text
     }
 
+    /// Keeps every edit from now on, for [`take_edits`](Self::take_edits):
+    /// for a view that moves what it shows as the text changes.
+    pub fn keep_edits(&mut self) {
+        self.edits.get_or_insert_default();
+    }
+
+    /// Whether edits are kept.
+    pub(crate) fn edits_kept(&self) -> bool {
+        self.edits.is_some()
+    }
+
+    /// The edits made since this was last asked, in the order they were
+    /// made, if they're [kept](Self::keep_edits).
+    pub fn take_edits(&mut self) -> Vec<Edited> {
+        self.edits.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
     /// Replaces the text from `from` to `to` (not after it) with `text`.
     /// The lines it touches are highlighted again when they're next asked
     /// for, and those after only as far as their highlighting changes.
@@ -187,6 +238,15 @@ impl<'l> Document<'l> {
     /// break not counted) or not at a character's start, or `to` is before
     /// `from`.
     pub fn edit(&mut self, from: Position, to: Position, text: &str) {
+        if self.edits.is_some() {
+            let place = |p: Position| (p.line, self.text.utf16_column(p));
+            let edited = Edited {
+                from: place(from),
+                to: place(to),
+                text: text.to_string(),
+            };
+            self.edits.get_or_insert_default().push(edited);
+        }
         let Change {
             start: a,
             removed,
@@ -320,6 +380,7 @@ impl<'l> Document<'l> {
         } else {
             line.events = self.scratch.as_slice().into();
         }
+        line.brackets = None;
         let same = line.end.as_deref() == Some(&state);
         if !same {
             // The line before's end, if it's the same: lines inside one
@@ -368,7 +429,24 @@ pub(crate) enum TokenKind {
     Regex,
 }
 
+/// What a scope's name says its text is, if anything.
+type Named = Option<TokenKind>;
+
+/// What `scope`'s name says, kept in `named`.
+fn named(named: &mut Vec<Option<Named>>, scope: Scope) -> Named {
+    let i = scope.id() as usize;
+    if i >= named.len() {
+        named.resize(i + 1, None);
+    }
+    *named[i].get_or_insert_with(|| TokenKind::named(scope.as_str()))
+}
+
 impl TokenKind {
+    /// Whether it's neither a comment, a string nor a regular expression.
+    pub(crate) fn is_code(self) -> bool {
+        self == TokenKind::Other
+    }
+
     /// The kind of a token in `scopes` (outermost first): that of the
     /// innermost scope whose name says one, as vscode-textmate finds it
     /// (`\b(comment|string|regex|meta\.embedded)\b`, the first in the
@@ -441,14 +519,19 @@ impl Document<'_> {
         while self.valid <= i {
             self.highlight_next();
         }
-        let mut open: Vec<Scope> = match i {
-            0 => Vec::new(),
-            _ => self.lines[i - 1]
-                .end
-                .as_ref()
-                .map_or_else(Vec::new, |s| s.scopes().to_vec()),
+        // What text is, in each scope open now: as the innermost scope
+        // whose name says.
+        let mut open: Vec<TokenKind> = vec![TokenKind::Other];
+        let mut push = |open: &mut Vec<TokenKind>, scope: Scope| {
+            let outer = *open.last().unwrap_or(&TokenKind::Other);
+            open.push(named(&mut self.named, scope).unwrap_or(outer));
         };
-        let length = self.line(i).len();
+        if let Some(state) = i.checked_sub(1).and_then(|i| self.lines[i].end.as_ref()) {
+            for &scope in state.scopes() {
+                push(&mut open, scope);
+            }
+        }
+        let length = self.text.line(i).len();
         let mut out = Vec::new();
         let mut at = 0;
         for &e in self.lines[i].events.iter() {
@@ -457,16 +540,16 @@ impl Document<'_> {
                 TEXT => {
                     let end = (at + n).min(length);
                     if end > at {
-                        out.push((at..end, TokenKind::of(&open)));
+                        out.push((at..end, *open.last().unwrap_or(&TokenKind::Other)));
                     }
                     at += n;
                 }
-                POP => {
-                    for _ in 0..n {
-                        open.pop();
+                POP => open.truncate(open.len().saturating_sub(n).max(1)),
+                _ => {
+                    if let Some(scope) = self.scopes[n] {
+                        push(&mut open, scope);
                     }
                 }
-                _ => open.extend(self.scopes[n]),
             }
         }
         out
@@ -546,6 +629,12 @@ impl Document<'_> {
     }
 }
 
+/// Which of the brackets `open` the closing of pair `k` closes: the
+/// innermost with the same closing.
+fn closed_by(open: &[(Position, usize)], pairs: &[(&str, &str)], k: usize) -> Option<usize> {
+    open.iter().rposition(|&(_, o)| pairs[o].1 == pairs[k].1)
+}
+
 /// A bracket in a line's code (not in a string, comment or regular
 /// expression), as VS Code colours and matches them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -589,13 +678,21 @@ impl<'l> Document<'l> {
         let kinds = self.kinds(i);
         let line = self.line(i);
         let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        let mut starts = [false; 256];
+        for b in pairs.iter().flat_map(|(o, cl)| [o, cl]) {
+            starts[b.as_bytes()[0] as usize] = true;
+        }
         let mut out = Vec::new();
         for (range, kind) in kinds {
             if kind != TokenKind::Other {
                 continue;
             }
             let mut at = range.start;
-            while at < range.end {
+            while let Some(skip) = line.as_bytes()[at..range.end]
+                .iter()
+                .position(|&b| starts[b as usize])
+            {
+                at += skip;
                 let rest = &line[at..range.end];
                 // The longest bracket here; a word-like one (`begin`) only
                 // as a whole word.
@@ -621,6 +718,95 @@ impl<'l> Document<'l> {
             }
         }
         out
+    }
+
+    /// The language's brackets as VS Code's bracket tree has them: those
+    /// that pair, and those coloured.
+    fn tree_pairs(&self) -> Vec<(&'l str, &'l str)> {
+        let language: &'l Language = self.language();
+        let Some(c) = language.configuration() else {
+            return Vec::new();
+        };
+        let colored = c.colorized_bracket_pairs().unwrap_or_default();
+        let mut pairs: Vec<(&str, &str)> = Vec::new();
+        for (o, cl) in c.brackets().iter().chain(colored) {
+            let pair = (o.as_str(), cl.as_str());
+            if !o.is_empty() && !cl.is_empty() && !pairs.contains(&pair) {
+                pairs.push(pair);
+            }
+        }
+        pairs
+    }
+
+    /// Goes through the brackets of lines `0..=last` in order, with those
+    /// open before each (where they are, and their pairs' indexes). A
+    /// closing closes the innermost opening it can, and those inside it.
+    /// Stops when `f` gives something, or past `fresh` lines read for the
+    /// first time.
+    fn scan_brackets<T>(
+        &mut self,
+        last: usize,
+        pairs: &[(&str, &str)],
+        mut fresh: usize,
+        mut f: impl FnMut(&mut Vec<(Position, usize)>, Option<(Position, LineBracket)>) -> Option<T>,
+    ) -> Option<T> {
+        let mut open: Vec<(Position, usize)> = Vec::new();
+        for l in 0..=last {
+            if self.valid <= l || self.lines[l].brackets.is_none() {
+                fresh = fresh.checked_sub(1)?;
+                let found = self.line_brackets(l, pairs);
+                self.lines[l].brackets = Some(Box::new(found));
+            }
+            for &b in self.lines[l].brackets.iter().flat_map(|b| b.iter()) {
+                let at = Position::new(l, b.0);
+                if let Some(found) = f(&mut open, Some((at, b))) {
+                    return Some(found);
+                }
+                if b.2 {
+                    open.push((at, b.3));
+                } else if let Some(i) = closed_by(&open, pairs, b.3) {
+                    open.truncate(i);
+                }
+            }
+        }
+        f(&mut open, None)
+    }
+
+    /// Whether a closing for `opening` after `at` closes nothing (VS Code's
+    /// `hasUnmatchedClosingBracketAfter`): no, as in VS Code, until all the
+    /// text is highlighted.
+    pub(crate) fn unmatched_closing_after(&mut self, at: Position, opening: &str) -> bool {
+        let pairs = self.tree_pairs();
+        if !pairs.iter().any(|(o, _)| *o == opening) {
+            return false;
+        }
+        while self.valid <= at.line {
+            self.highlight_next();
+        }
+        if self.valid < self.lines.len() {
+            return false;
+        }
+        let closes: Vec<bool> = pairs
+            .iter()
+            .map(|&(_, close)| pairs.iter().any(|&(o, c)| o == opening && c == close))
+            .collect();
+        self.scan_brackets(self.lines.len() - 1, &pairs, CLOSING_LINES, |open, b| {
+            let (from, (_, _, opens, k)) = b?;
+            let unmatched = !opens && closes[k] && from >= at;
+            (unmatched && closed_by(open, &pairs, k).is_none()).then_some(())
+        })
+        .is_some()
+    }
+
+    /// Where the innermost bracket that `closing` would close at `at` opens
+    /// (VS Code's `findMatchingBracketUp`).
+    pub(crate) fn opening_before(&mut self, at: Position, closing: &str) -> Option<Position> {
+        let pairs = self.tree_pairs();
+        let k = pairs.iter().position(|(_, c)| *c == closing)?;
+        self.scan_brackets(at.line, &pairs, OPENING_LINES, |open, b| match b {
+            Some((from, _)) if from < at => None,
+            _ => Some(closed_by(open, &pairs, k).map(|i| open[i].0)),
+        })?
     }
 
     /// The brackets open at line `i`'s start (pair indexes, innermost last),

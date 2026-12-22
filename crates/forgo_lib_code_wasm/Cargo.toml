@@ -25,6 +25,7 @@ languages = ["forgo_lib_syntax_highlight_wasm/languages", "forgo_lib_code/langua
 
 [dependencies]
 forgo_lib_code = { path = "../forgo_lib_code", default-features = false }
+forgo_lib_json = { path = "../forgo_lib_json" }
 forgo_lib_syntax_highlight = { path = "../forgo_lib_syntax_highlight", default-features = false }
 forgo_lib_syntax_highlight_wasm = { path = "../forgo_lib_syntax_highlight_wasm", default-features = false }
 wasm-bindgen = { version = "0.2", optional = true }
