@@ -1,0 +1,11 @@
+{
+	"name": "forgo-rust-sites",
+	"private": true,
+	"description": "Cloudflare's tool, which shows the sites locally and deploys them. Nothing here reaches a site.",
+	"engines": {
+		"node": ">=22"
+	},
+	"devDependencies": {
+		"wrangler": "4.173.1"
+	}
+}

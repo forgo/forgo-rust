@@ -29,6 +29,7 @@ cargo x semver <validate|explain|compare|sort|bump|matches|max|min> ...
 cargo x ci matrix
 cargo x deps check
 cargo x docs [CRATE...] [--api] [--out DIR] [--check]
+cargo x docs --sites
 cargo x help
 ```
 

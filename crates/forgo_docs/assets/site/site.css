@@ -1,0 +1,23 @@
+/* The colours of forgo.software. */
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0;
+  min-block-size: 100dvh;
+  display: grid;
+  place-items: center;
+  color: light-dark(#16181d, #e8e9ec);
+  background: light-dark(#fbfbfc, #0f1115);
+}
+
+main {
+  padding: 2rem;
+}
+
+h1 {
+  margin: 0;
+  font: 600 clamp(1.4rem, 1rem + 2vw, 2.4rem) / 1.3 ui-monospace, "SF Mono", Menlo, monospace;
+  overflow-wrap: anywhere;
+}

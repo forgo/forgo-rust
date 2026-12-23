@@ -1,7 +1,7 @@
 //! Sites made from a small workspace, and every document of this repository
 //! checked.
 
-use forgo_docs::{Problem, Workspace, build};
+use forgo_docs::{Problem, Workspace, build, sites};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -189,4 +189,70 @@ fn the_api_reference_is_linked_when_it_is_made() {
     has(&html(&w, "a/index.html").0, link);
     // A wasm crate's API isn't Rust's.
     assert!(!html(&w, "b-wasm/index.html").0.contains("API reference"));
+}
+
+#[test]
+fn only_the_sites_named_are_deployed() {
+    let list = |names: &str| format!("domain = \"x.test\"\nnames = [{names}]\n");
+    let made = |dir: &str, names: &str| {
+        let (_, w) = workspace(
+            dir,
+            &[
+                ("crates/forgo_lib_a/README.md", "# A\n"),
+                (sites::LIST, &list(names)),
+            ],
+        );
+        sites::build(&w)
+    };
+    let files = made("deployed", "\"a\"").unwrap();
+    let names: Vec<_> = files.iter().map(|(p, _)| p.to_str().unwrap()).collect();
+    assert_eq!(
+        names,
+        [
+            "a/wrangler.json",
+            "a/public/index.html",
+            "a/public/404.html",
+            "a/public/site.css",
+            "a/public/_headers"
+        ]
+    );
+    has(&files[0].1, "\"pattern\": \"a.x.test\"");
+    has(&files[0].1, "\"workers_dev\": false");
+    has(&files[1].1, "<h1>forgo_lib_a</h1>");
+    assert_eq!(sites::unsafe_to_publish(&files, &[]), []);
+    assert!(made("unknown", "\"nope\"").unwrap_err().contains("nope"));
+    assert!(made("twice", "\"a\", \"a\"").unwrap_err().contains("twice"));
+}
+
+#[test]
+fn what_must_not_be_public_is_found() {
+    let personal = ["Jo Doe".to_string()];
+    for (text, bad) in [
+        ("write to jo.doe+x@mail.example.com.", true),
+        ("see /Users/jo/code", true),
+        ("see /home/jo", true),
+        ("https://x.some-one.workers.dev", true),
+        ("by jo doe", true),
+        ("-----BEGIN PRIVATE KEY-----", true),
+        ("token ghp_abc", true),
+        ("@media (width > 1px) { a@b }", false),
+        ("npm i @types/node, actions/checkout@v7.0.1", false),
+        ("the /Users/ directory", false),
+    ] {
+        let files = vec![(PathBuf::from("a/public/index.html"), text.to_string())];
+        let found = sites::unsafe_to_publish(&files, &personal);
+        assert_eq!(!found.is_empty(), bad, "{text}");
+        // Never said back: CI's logs are public.
+        assert!(!found.iter().any(|p| p.message.contains("jo")), "{text}");
+    }
+    let files = vec![(PathBuf::from("a/public/.env"), String::new())];
+    assert_eq!(sites::unsafe_to_publish(&files, &[]).len(), 1);
+}
+
+/// This repository's own list.
+#[test]
+fn what_is_deployed_is_safe() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let files = sites::build(&Workspace::open(&root).unwrap()).unwrap();
+    assert_eq!(sites::unsafe_to_publish(&files, &[]), []);
 }

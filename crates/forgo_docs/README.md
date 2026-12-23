@@ -14,6 +14,9 @@ cargo x docs --check            # check every link; write nothing
 
 Open `target/docs/index.html`: the pages need no server.
 
+`cargo x docs --sites` makes what is deployed to `forgo.software`'s
+subdomains instead, in `target/sites`: see [the public sites](../../sites).
+
 ## What becomes a page
 
 Files are found by name, so a new crate or guide needs no list edited.
