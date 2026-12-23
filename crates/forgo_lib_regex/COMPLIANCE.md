@@ -64,6 +64,21 @@ Oniguruma's `regparse.c`, `regcomp.c` and `regexec.c`:
   every pattern of VS Code's grammars, is what holds these to Oniguruma's
   meaning.
 
+## Oniguruma's end, and a quirk kept
+
+Oniguruma was archived in April 2025. None of its code is here: the real
+one is only built by the tests, as the oracle. What this engine follows is
+the version VS Code runs, 6.9.8, so the archiving changes nothing until VS
+Code changes engine.
+
+Its author ended it over [a fault in the ASCII
+options](https://github.com/kkos/oniguruma/issues/349): under `(?i)`, a
+bracket expression is folded as a whole, so `(?iW)[\W]` matches `s` (`\W`
+has `ſ`, whose case variants include `s`), though `(?iW)\W` doesn't. This
+engine does the same on purpose, as grammars are written for Oniguruma as
+it is. No built-in grammar uses the ASCII options. The test
+`ascii_options_ignoring_case` compares both engines on them.
+
 ## Not supported
 
 Oniguruma's features no VS Code grammar uses, each listed with its test

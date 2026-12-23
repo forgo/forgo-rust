@@ -949,6 +949,62 @@ fn same_as_oniguruma() {
     assert!(differences.is_empty(), "{}", shown.join("\n"));
 }
 
+/// The ASCII options under `(?i)`, in brackets and out: Oniguruma folds a
+/// bracket expression as a whole, so `(?iW)[\W]` matches `s` (its issue
+/// 349). COMPLIANCE.md says why that is kept.
+#[test]
+fn ascii_options_ignoring_case() {
+    for (pattern, text, matches) in [
+        (r"(?iW)[\W]", "s", true),
+        (r"(?iW)[\W]", "K", true),
+        (r"(?iW)\W", "s", false),
+        (r"(?iW)[\w]", "\u{17f}", true),
+        (r"(?iW)\w", "\u{17f}", false),
+    ] {
+        assert_eq!(find(pattern, text).is_some(), matches, "{pattern} {text}");
+    }
+    let Some(mut oracle) = Oracle::start() else {
+        assert!(
+            std::env::var_os("ONIGURUMA_ORACLE_REQUIRED").is_none(),
+            "the oracle is missing: run scripts/build-oniguruma.sh"
+        );
+        eprintln!("skipped: run scripts/build-oniguruma.sh to compare with Oniguruma");
+        return;
+    };
+    for options in ["i", "W", "iW", "iD", "iS", "iP"] {
+        for body in [
+            r"\w",
+            r"\W",
+            r"[\w]",
+            r"[\W]",
+            r"[^\w]",
+            r"[^\W]",
+            r"[a\W]",
+            r"[\W\d]",
+            r"[[:word:]]",
+            r"[[:^word:]]",
+            r"[[:alpha:]]",
+            r"[[:^alpha:]]",
+            r"\p{^Word}",
+            r"[\p{^Word}]",
+            r"\d",
+            r"[\D]",
+            r"[\S]",
+            r"\b",
+            r"\B",
+        ] {
+            let pattern = format!("(?{options}){body}");
+            oracle.compile(&pattern).unwrap();
+            for text in [
+                "s", "S", "k", "K", "\u{17f}", "\u{212a}", "é", "5", "\u{665}", " ", "\u{a0}", "-",
+            ] {
+                let theirs = oracle.search(text, 0).unwrap().and_then(|c| c[0]);
+                assert_eq!(find(&pattern, text), theirs, "{pattern} on {text:?}");
+            }
+        }
+    }
+}
+
 /// The DFAs change no search: every pattern of the built-in grammars (and
 /// its form with `\G` disabled, as vscode-textmate writes it), searched
 /// from every place of [`LINES`] and a few more, finds the same with them
