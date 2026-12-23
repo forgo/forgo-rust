@@ -47,17 +47,26 @@
 //! | `serde` | off | `from_str`, `from_str_all`, `from_slice`, `from_document`, `from_value`, `to_string` and `to_elem`; `Serialize` for documents, streams, values and the tree, and `Deserialize` for the tree |
 //!
 //! No other dependencies, no `unsafe`. Passes all 402 cases of the
-//! official yaml-test-suite. Examples, compliance details, benchmarks and
-//! comparisons with other crates are in the
+//! official yaml-test-suite. Guides by task, compliance details and
+//! comparisons with other crates start from the
 //! [README](https://github.com/forgo/forgo-rust/tree/HEAD/crates/forgo_lib_yaml#readme).
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-/// The README's examples, compiled and run as doctests.
+/// The README's and guides' examples, compiled and run as doctests.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
+#[doc = include_str!("../docs/10-reading.md")]
+#[doc = include_str!("../docs/20-editing.md")]
+#[doc = include_str!("../docs/30-writing.md")]
+#[doc = include_str!("../docs/35-streams.md")]
+#[doc = include_str!("../docs/40-serde.md")]
+#[doc = include_str!("../docs/50-errors.md")]
+#[doc = include_str!("../docs/60-limits.md")]
+#[doc = include_str!("../docs/70-comparison.md")]
+#[doc = include_str!("../docs/80-migrating.md")]
 pub struct ReadmeDoctests;
 
 mod ast;

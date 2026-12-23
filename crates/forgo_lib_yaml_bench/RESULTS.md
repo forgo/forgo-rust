@@ -11,12 +11,12 @@ forgo_lib_yaml against the best other library on each measurement: 23 wins, 4 ti
 | Parse to events, MB/s | k8s | 87.9 | 70.4 (libyaml-safer) | **win** | +25% |  |
 | Parse to events, MB/s | CI | 100 | 78.3 (libyaml-safer) | **win** | +28% |  |
 | Parse to events, MB/s | deep | 304 | 218 (yaml-rust2) | **win** | +39% |  |
-| Parse to events, MB/s | long | 522 | 528 (granit-parser) | tie | -1% | **no reason given** |
-| Parse to events, MB/s | flow | 45.7 | 46.8 (libyaml-safer) | tie | -2% | **no reason given** |
+| Parse to events, MB/s | long | 522 | 528 (granit-parser) | tie | -1% | nearly all of it is long runs of text, which both parsers scan eight bytes at a time in safe code |
+| Parse to events, MB/s | flow | 45.7 | 46.8 (libyaml-safer) | tie | -2% | every `{`, `,` and `:` is a token in each scanner; libyaml-safer, a port of libyaml's C, is as fast on dense flow collections |
 | Load, MB/s | k8s | 53.4 | 42.5 (saphyr) | **win** | +26% |  |
 | Load, MB/s | CI | 61.6 | 48.6 (saphyr) | **win** | +27% |  |
 | Load, MB/s | deep | 198 | 172 (noyalib) | **win** | +15% |  |
-| Load, MB/s | long | 493 | 496 (serde-saphyr) | tie | -0% | **no reason given** |
+| Load, MB/s | long | 493 | 496 (serde-saphyr) | tie | -0% | as for events: serde-saphyr reads with granit-parser, which scans long runs of text eight bytes at a time as forgo_lib_yaml does |
 | Load, MB/s | flow | 28.2 | 25.9 (noyalib) | **win** | +9% |  |
 | Load, MB/s | 1 KB | 50.5 | 41.9 (noyalib) | **win** | +21% |  |
 | Latency, p99 µs | 1 KB | 23.1 | 26.6 (noyalib) | **win** | +15% |  |
@@ -24,20 +24,20 @@ forgo_lib_yaml against the best other library on each measurement: 23 wins, 4 ti
 | Allocations | CI | 76,546 | 117,035 (serde-saphyr) | **win** | +53% |  |
 | Allocations | deep | 14,572 | 19,362 (serde-saphyr) | **win** | +33% |  |
 | Allocations | long | 1,496 | 1,738 (serde-saphyr) | **win** | +16% |  |
-| Allocations | flow | 184,032 | 152,021 (serde-saphyr) | loss | -17% | **no reason given** |
-| Allocations | 1 KB | 112 | 115 (serde-saphyr) | tie | +3% | **no reason given** |
-| Peak heap | k8s | 8.72 MB | 4.75 MB (serde-saphyr) | loss | -46% | **no reason given** |
-| Peak heap | CI | 9.03 MB | 4.87 MB (serde-saphyr) | loss | -46% | **no reason given** |
-| Peak heap | deep | 2.51 MB | 2.04 MB (serde-saphyr) | loss | -19% | **no reason given** |
-| Peak heap | long | 3.32 MB | 1.38 MB (serde-saphyr) | loss | -58% | **no reason given** |
-| Peak heap | flow | 20.30 MB | 7.77 MB (serde-saphyr) | loss | -62% | **no reason given** |
-| Peak heap | 1 KB | 18.8 KB | 13.2 KB (yaml-rust2) | loss | -30% | **no reason given** |
-| Heap kept by the tree | k8s | 8.57 MB | 4.73 MB (serde-saphyr) | loss | -45% | **no reason given** |
-| Heap kept by the tree | CI | 8.73 MB | 4.79 MB (serde-saphyr) | loss | -45% | **no reason given** |
-| Heap kept by the tree | deep | 2.42 MB | 953.8 KB (yaml-edit) | loss | -61% | **no reason given** |
-| Heap kept by the tree | long | 3.27 MB | 455.6 KB (yaml-edit) | loss | -86% | **no reason given** |
-| Heap kept by the tree | flow | 18.91 MB | 7.76 MB (serde-saphyr) | loss | -59% | **no reason given** |
-| Heap kept by the tree | 1 KB | 11.5 KB | 6.0 KB (serde-saphyr) | loss | -48% | **no reason given** |
+| Allocations | flow | 184,032 | 152,021 (serde-saphyr) | loss | -17% | besides each collection, the tree allocates comments and anchors (to edit and write back byte for byte), and strings that read otherwise than they are written (escapes, folded lines, block scalars); serde-saphyr keeps only data |
+| Allocations | 1 KB | 112 | 115 (serde-saphyr) | tie | +3% | besides each collection, the tree allocates comments and anchors (to edit and write back byte for byte), and strings that read otherwise than they are written (escapes, folded lines, block scalars); serde-saphyr keeps only data |
+| Peak heap | k8s | 8.72 MB | 4.75 MB (serde-saphyr) | loss | -46% | the tree keeps the source text (to write unchanged parts back as they were) and each node's span and style beside the values. Strings written as they read share the source, but block, folded and escaped scalars are kept decoded as well: long ones are kept twice. serde-saphyr keeps only the values |
+| Peak heap | CI | 9.03 MB | 4.87 MB (serde-saphyr) | loss | -46% | the tree keeps the source text (to write unchanged parts back as they were) and each node's span and style beside the values. Strings written as they read share the source, but block, folded and escaped scalars are kept decoded as well: long ones are kept twice. serde-saphyr keeps only the values |
+| Peak heap | deep | 2.51 MB | 2.04 MB (serde-saphyr) | loss | -19% | the tree keeps the source text (to write unchanged parts back as they were) and each node's span and style beside the values. Strings written as they read share the source, but block, folded and escaped scalars are kept decoded as well: long ones are kept twice. serde-saphyr keeps only the values |
+| Peak heap | long | 3.32 MB | 1.38 MB (serde-saphyr) | loss | -58% | the tree keeps the source text (to write unchanged parts back as they were) and each node's span and style beside the values. Strings written as they read share the source, but block, folded and escaped scalars are kept decoded as well: long ones are kept twice. serde-saphyr keeps only the values |
+| Peak heap | flow | 20.30 MB | 7.77 MB (serde-saphyr) | loss | -62% | the tree keeps the source text (to write unchanged parts back as they were) and each node's span and style beside the values. Strings written as they read share the source, but block, folded and escaped scalars are kept decoded as well: long ones are kept twice. serde-saphyr keeps only the values |
+| Peak heap | 1 KB | 18.8 KB | 13.2 KB (yaml-rust2) | loss | -30% | the tree keeps the source text (to write unchanged parts back as they were) and each node's span and style beside the values. Strings written as they read share the source, but block, folded and escaped scalars are kept decoded as well: long ones are kept twice. serde-saphyr keeps only the values |
+| Heap kept by the tree | k8s | 8.57 MB | 4.73 MB (serde-saphyr) | loss | -45% | the tree keeps the source text (to write unchanged parts back as they were) and each node's span and style beside the values; serde-saphyr keeps only the values |
+| Heap kept by the tree | CI | 8.73 MB | 4.79 MB (serde-saphyr) | loss | -45% | the tree keeps the source text (to write unchanged parts back as they were) and each node's span and style beside the values; serde-saphyr keeps only the values |
+| Heap kept by the tree | deep | 2.42 MB | 953.8 KB (yaml-edit) | loss | -61% | yaml-edit keeps only the source text, and decodes a value each time it is read; the tree also keeps a node for each of its nested collections (about 9,600), so that reads don't parse |
+| Heap kept by the tree | long | 3.27 MB | 455.6 KB (yaml-edit) | loss | -86% | yaml-edit keeps only the source text, and decodes a value each time it is read; the tree also keeps block, folded and escaped scalars decoded, so that reads don't parse |
+| Heap kept by the tree | flow | 18.91 MB | 7.76 MB (serde-saphyr) | loss | -59% | the tree keeps the source text (to write unchanged parts back as they were) and each node's span and style beside the values; serde-saphyr keeps only the values |
+| Heap kept by the tree | 1 KB | 11.5 KB | 6.0 KB (serde-saphyr) | loss | -48% | the tree keeps the source text (to write unchanged parts back as they were) and each node's span and style beside the values; serde-saphyr keeps only the values |
 | Emit, MB/s | k8s | 351 | 221 (yaml-rust) | **win** | +59% |  |
 | Write back unchanged, MB/s | k8s | 3,581 | 1,075 (noyalib (CST)) | **win** | +233% |  |
 | Threads, separate documents: MB/s in total | k8s × 8 | 330 | 298 (saphyr) | **win** | +11% |  |
@@ -48,8 +48,8 @@ forgo_lib_yaml against the best other library on each measurement: 23 wins, 4 ti
 | Threads, one shared tree: reads/s | k8s × 12 | 55,223 | 47,071 (serde_yaml) | **win** | +17% |  |
 | Edit and write, µs | 1 KB | 80.3 | 198 (yaml-edit) | **win** | +146% |  |
 | Edit and write, µs | k8s | 27,984 | 38,565 (noyalib (CST)) | **win** | +38% |  |
-| Clean release build, s | clean build | 1.52 | 1.17 (yaml-rust) | loss | -23% | **no reason given** |
-| Binary size (fat LTO, stripped) | binary | 132.6 KB | 99.5 KB (yaml-peg) | loss | -25% | **no reason given** |
+| Clean release build, s | clean build | 1.52 | 1.17 (yaml-rust) | loss | -23% | a full YAML 1.2.2 parser with views, an editor, an emitter and paths; yaml-rust is a smaller parser and emitter |
+| Binary size (fat LTO, stripped) | binary | 132.6 KB | 99.5 KB (yaml-peg) | loss | -25% | a full YAML 1.2.2 parser with views, an editor, an emitter and paths; yaml-peg is a smaller parser |
 
 **Not yet publishable:**
 
@@ -72,25 +72,6 @@ forgo_lib_yaml against the best other library on each measurement: 23 wins, 4 ti
 - 2026-11-29T15:51:16Z: shared started at load 19.7 (over 1)
 - 2026-11-29T15:51:16Z: edit started at load 11.8 (over 2)
 - 2026-11-29T15:51:16Z: build started at load 4.2 (over 2)
-- no reason for the tie on long (Parse to events, MB/s)
-- no reason for the tie on flow (Parse to events, MB/s)
-- no reason for the tie on long (Load, MB/s)
-- no reason for the loss on flow (Allocations)
-- no reason for the tie on 1 KB (Allocations)
-- no reason for the loss on k8s (Peak heap)
-- no reason for the loss on CI (Peak heap)
-- no reason for the loss on deep (Peak heap)
-- no reason for the loss on long (Peak heap)
-- no reason for the loss on flow (Peak heap)
-- no reason for the loss on 1 KB (Peak heap)
-- no reason for the loss on k8s (Heap kept by the tree)
-- no reason for the loss on CI (Heap kept by the tree)
-- no reason for the loss on deep (Heap kept by the tree)
-- no reason for the loss on long (Heap kept by the tree)
-- no reason for the loss on flow (Heap kept by the tree)
-- no reason for the loss on 1 KB (Heap kept by the tree)
-- no reason for the loss on clean build (Clean release build, s)
-- no reason for the loss on binary (Binary size (fat LTO, stripped))
 
 ## Libraries
 

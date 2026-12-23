@@ -363,8 +363,11 @@ forgo_lib_yaml show each of these):
       `scripts/fetch-*.sh`, passes completely; a `*_REQUIRED` variable
       makes missing data fail in CI. COMPLIANCE.md says what is and
       isn't supported, and why.
-- [ ] Crate docs start with a "Where to start" table; README examples
-      run as doctests; each example in `examples/` checks its own
+- [ ] The README is one screen: what it is, install, a first example, and
+      a table of the guides in `docs/`, as forgo_lib_yaml's is
+      (`tests/readmes.rs` checks it).
+- [ ] Crate docs start with a "Where to start" table; the README's and
+      guides' examples run as doctests; each example in `examples/` checks its own
       results and is registered with `test = true, harness = false`.
 - [ ] One `Error` type with a kind, a message and where (line, column,
       path, file).
