@@ -5,7 +5,7 @@
 //! A [`Workspace`] is every site and page there is to make ([`site`]);
 //! [`page`] turns one Markdown file into HTML; [`layout`] puts it in a
 //! page, [`search`] makes what its site's search looks through, and [`api`]
-//! adds rustdoc's reference. Every link is followed on the way: one to a file that isn't there,
+//! adds rustdoc's reference. [`sites`] makes what is deployed. Every link is followed on the way: one to a file that isn't there,
 //! or to a heading that isn't in it, is a [`Problem`].
 
 #![forbid(unsafe_code)]
@@ -17,6 +17,7 @@ pub mod links;
 pub mod page;
 pub mod search;
 pub mod site;
+pub mod sites;
 
 pub use site::Workspace;
 

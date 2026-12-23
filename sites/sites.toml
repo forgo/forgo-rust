@@ -1,0 +1,7 @@
+# The sites that are public. A library not named here has none: adding a
+# name, once merged and deployed, publishes https://NAME.forgo.software.
+domain = "forgo.software"
+
+# Sites that show only their library's name, until it's decided what they
+# say.
+names = ["yaml"]
