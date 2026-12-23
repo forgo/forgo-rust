@@ -1127,6 +1127,16 @@ const SCORED: &[Scored] = &[
 const REASONS: &[Reason] = &[
     Reason {
         metric: "Parse to events, MB/s",
+        input: "long",
+        why: "nearly all of it is long runs of text, which both parsers scan eight bytes at a time in safe code",
+    },
+    Reason {
+        metric: "Load, MB/s",
+        input: "long",
+        why: "as for events: serde-saphyr reads with granit-parser, which scans long runs of text eight bytes at a time as forgo_lib_yaml does",
+    },
+    Reason {
+        metric: "Parse to events, MB/s",
         input: "flow",
         why: "every `{`, `,` and `:` is a token in each scanner; libyaml-safer, a port of libyaml's C, is as fast on dense flow collections",
     },

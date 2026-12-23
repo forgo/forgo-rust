@@ -87,7 +87,8 @@ and `--cfg docsrs` too).
    bench crate, measure three runs on a quiet machine on AC power
    (`cargo run --release --bin report -- run`), copy them into
    `results/`, render with `report -- render --strict results/*.json >
-   RESULTS.md`, and update the README's numbers from it.
+   RESULTS.md`, and update the numbers in the README and `docs/70-comparison.md` from
+   it.
 4. Release from the merged commit (dry run, then publish).
 
 Version numbers follow Semantic Versioning: before 1.0.0, a change that

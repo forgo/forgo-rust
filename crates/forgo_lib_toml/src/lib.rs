@@ -45,17 +45,25 @@
 //! | `serde` | off | `from_str`, `from_slice`, `from_document`, `from_value`, `to_string` and `to_item`; `Serialize` and `Deserialize` for documents, values, items and date-times |
 //!
 //! No other dependencies, no `unsafe`. Passes all of toml-test, TOML's
-//! official suite, for both versions. Examples, compliance details and
-//! comparisons with other crates are in the
+//! official suite, for both versions. Guides by task, compliance details and
+//! comparisons with other crates start from the
 //! [README](https://github.com/forgo/forgo-rust/tree/HEAD/crates/forgo_lib_toml#readme).
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-/// The README's examples, compiled and run as doctests.
+/// The README's and guides' examples, compiled and run as doctests.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
+#[doc = include_str!("../docs/10-reading.md")]
+#[doc = include_str!("../docs/20-editing.md")]
+#[doc = include_str!("../docs/30-writing.md")]
+#[doc = include_str!("../docs/40-serde.md")]
+#[doc = include_str!("../docs/50-errors.md")]
+#[doc = include_str!("../docs/60-limits.md")]
+#[doc = include_str!("../docs/70-comparison.md")]
+#[doc = include_str!("../docs/80-migrating.md")]
 pub struct ReadmeDoctests;
 
 mod datetime;

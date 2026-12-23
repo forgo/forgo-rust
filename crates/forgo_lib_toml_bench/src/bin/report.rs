@@ -196,7 +196,7 @@ const REASONS: &[Reason] = &[
     Reason {
         metric: "Allocations",
         input: "",
-        why: "a document is a copy of its text and a few arrays (nodes, tables, entries, arrays, items), each allocated on its own, and a hash index for each large table; toml-spanner puts everything in one `unsafe` bump arena. In return, the document holds less at its peak on every input",
+        why: "a document is a copy of its text and a few arrays (nodes, tables, entries, arrays, items), each allocated on its own, and a hash index for each large table; toml-spanner puts everything in one `unsafe` bump arena. In return, the document holds less at its peak than toml-spanner's on every input but ruff's pyproject.toml",
     },
     Reason {
         metric: "Peak heap",

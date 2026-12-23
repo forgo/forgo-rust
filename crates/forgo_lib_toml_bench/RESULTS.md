@@ -8,47 +8,47 @@ forgo_lib_toml against the best other crate on each measurement: 17 wins, 1 tie,
 
 | Metric | Input | forgo_lib_toml | Best other | Result | Margin | Why |
 |---|---|--:|---|---|--:|---|
-| Parse and read every value, MB/s | zed Cargo.lock | 696 | 858 (toml-spanner) | loss | -19% | **no reason given** |
-| Parse and read every value, MB/s | zed Cargo.toml | 502 | 575 (toml-spanner) | loss | -13% | **no reason given** |
-| Parse and read every value, MB/s | ruff pyproject.toml | 1,178 | 1,363 (toml-spanner) | loss | -14% | **no reason given** |
-| Parse and read every value, MB/s | Cargo.lock 1 MB | 912 | 1,005 (toml-spanner) | loss | -9% | **no reason given** |
-| Parse and read every value, MB/s | mixed 1 MB | 309 | 318 (toml-spanner) | tie | -3% | **no reason given** |
-| Parse and read every value, MB/s | mixed 5 MiB | 293 | 321 (toml-spanner) | loss | -9% | **no reason given** |
-| Parse and read every value, MB/s | Cargo.toml 1 KB | 430 | 507 (toml-spanner) | loss | -15% | **no reason given** |
-| Latency, p99 µs | Cargo.toml 1 KB | 2.00 | 1.69 (toml-spanner) | loss | -16% | **no reason given** |
-| Allocations | zed Cargo.lock | 15 | 11 (toml-spanner) | loss | -27% | **no reason given** |
-| Allocations | zed Cargo.toml | 23 | 9 (toml-spanner) | loss | -61% | **no reason given** |
-| Allocations | ruff pyproject.toml | 15 | 5 (toml-spanner) | loss | -67% | **no reason given** |
+| Parse and read every value, MB/s | zed Cargo.lock | 696 | 858 (toml-spanner) | loss | -19% | toml-spanner uses `unsafe` (a bump arena, unchecked indexing) and values that borrow the input; forgo_lib_toml stays safe, copies the text into the document and indexes it for editing (stable ids and spans) |
+| Parse and read every value, MB/s | zed Cargo.toml | 502 | 575 (toml-spanner) | loss | -13% | toml-spanner uses `unsafe` (a bump arena, unchecked indexing) and values that borrow the input; forgo_lib_toml stays safe, copies the text into the document and indexes it for editing (stable ids and spans) |
+| Parse and read every value, MB/s | ruff pyproject.toml | 1,178 | 1,363 (toml-spanner) | loss | -14% | toml-spanner uses `unsafe` (a bump arena, unchecked indexing) and values that borrow the input; forgo_lib_toml stays safe, copies the text into the document and indexes it for editing (stable ids and spans) |
+| Parse and read every value, MB/s | Cargo.lock 1 MB | 912 | 1,005 (toml-spanner) | loss | -9% | toml-spanner uses `unsafe` (a bump arena, unchecked indexing) and values that borrow the input; forgo_lib_toml stays safe, copies the text into the document and indexes it for editing (stable ids and spans) |
+| Parse and read every value, MB/s | mixed 1 MB | 309 | 318 (toml-spanner) | tie | -3% | toml-spanner uses `unsafe` (a bump arena, unchecked indexing) and values that borrow the input; forgo_lib_toml stays safe, copies the text into the document and indexes it for editing (stable ids and spans) |
+| Parse and read every value, MB/s | mixed 5 MiB | 293 | 321 (toml-spanner) | loss | -9% | toml-spanner uses `unsafe` (a bump arena, unchecked indexing) and values that borrow the input; forgo_lib_toml stays safe, copies the text into the document and indexes it for editing (stable ids and spans) |
+| Parse and read every value, MB/s | Cargo.toml 1 KB | 430 | 507 (toml-spanner) | loss | -15% | toml-spanner uses `unsafe` (a bump arena, unchecked indexing) and values that borrow the input; forgo_lib_toml stays safe, copies the text into the document and indexes it for editing (stable ids and spans) |
+| Latency, p99 µs | Cargo.toml 1 KB | 2.00 | 1.69 (toml-spanner) | loss | -16% | as for parsing: a document also costs a copy of its text and the index an editable document keeps |
+| Allocations | zed Cargo.lock | 15 | 11 (toml-spanner) | loss | -27% | a document is a copy of its text and a few arrays (nodes, tables, entries, arrays, items), each allocated on its own, and a hash index for each large table; toml-spanner puts everything in one `unsafe` bump arena. In return, the document holds less at its peak than toml-spanner's on every input but ruff's pyproject.toml |
+| Allocations | zed Cargo.toml | 23 | 9 (toml-spanner) | loss | -61% | a document is a copy of its text and a few arrays (nodes, tables, entries, arrays, items), each allocated on its own, and a hash index for each large table; toml-spanner puts everything in one `unsafe` bump arena. In return, the document holds less at its peak than toml-spanner's on every input but ruff's pyproject.toml |
+| Allocations | ruff pyproject.toml | 15 | 5 (toml-spanner) | loss | -67% | a document is a copy of its text and a few arrays (nodes, tables, entries, arrays, items), each allocated on its own, and a hash index for each large table; toml-spanner puts everything in one `unsafe` bump arena. In return, the document holds less at its peak than toml-spanner's on every input but ruff's pyproject.toml |
 | Allocations | Cargo.lock 1 MB | 9 | 12 (toml-spanner) | **win** | +33% |  |
-| Allocations | mixed 1 MB | 42 | 20 (toml-spanner) | loss | -52% | **no reason given** |
-| Allocations | mixed 5 MiB | 47 | 24 (toml-spanner) | loss | -49% | **no reason given** |
-| Allocations | Cargo.toml 1 KB | 8 | 3 (toml-spanner) | loss | -62% | **no reason given** |
+| Allocations | mixed 1 MB | 42 | 20 (toml-spanner) | loss | -52% | a document is a copy of its text and a few arrays (nodes, tables, entries, arrays, items), each allocated on its own, and a hash index for each large table; toml-spanner puts everything in one `unsafe` bump arena. In return, the document holds less at its peak than toml-spanner's on every input but ruff's pyproject.toml |
+| Allocations | mixed 5 MiB | 47 | 24 (toml-spanner) | loss | -49% | a document is a copy of its text and a few arrays (nodes, tables, entries, arrays, items), each allocated on its own, and a hash index for each large table; toml-spanner puts everything in one `unsafe` bump arena. In return, the document holds less at its peak than toml-spanner's on every input but ruff's pyproject.toml |
+| Allocations | Cargo.toml 1 KB | 8 | 3 (toml-spanner) | loss | -62% | a document is a copy of its text and a few arrays (nodes, tables, entries, arrays, items), each allocated on its own, and a hash index for each large table; toml-spanner puts everything in one `unsafe` bump arena. In return, the document holds less at its peak than toml-spanner's on every input but ruff's pyproject.toml |
 | Peak heap | zed Cargo.lock | 1.83 MB | 2.11 MB (toml-spanner) | **win** | +15% |  |
 | Peak heap | zed Cargo.toml | 184.3 KB | 296.5 KB (toml-spanner) | **win** | +61% |  |
-| Peak heap | ruff pyproject.toml | 68.7 KB | 41.5 KB (toml-spanner) | loss | -40% | **no reason given** |
+| Peak heap | ruff pyproject.toml | 68.7 KB | 41.5 KB (toml-spanner) | loss | -40% | the document holds a copy of its text beside its index, for editing; toml-spanner borrows the text |
 | Peak heap | Cargo.lock 1 MB | 3.93 MB | 4.20 MB (toml-spanner) | **win** | +7% |  |
 | Peak heap | mixed 1 MB | 6.60 MB | 10.84 MB (toml-spanner) | **win** | +64% |  |
 | Peak heap | mixed 5 MiB | 30.84 MB | 43.38 MB (toml-spanner) | **win** | +41% |  |
 | Peak heap | Cargo.toml 1 KB | 2.8 KB | 9.1 KB (boml) | **win** | +228% |  |
 | Heap kept by the result | zed Cargo.lock | 1.83 MB | 2.07 MB (toml (Table)) | **win** | +13% |  |
 | Heap kept by the result | zed Cargo.toml | 184.3 KB | 283.7 KB (toml-spanner) | **win** | +54% |  |
-| Heap kept by the result | ruff pyproject.toml | 68.7 KB | 41.5 KB (toml-spanner) | loss | -40% | **no reason given** |
+| Heap kept by the result | ruff pyproject.toml | 68.7 KB | 41.5 KB (toml-spanner) | loss | -40% | the document holds a copy of its text beside its index, for editing; toml-spanner borrows the text |
 | Heap kept by the result | Cargo.lock 1 MB | 3.93 MB | 4.20 MB (toml-spanner) | **win** | +7% |  |
 | Heap kept by the result | mixed 1 MB | 6.60 MB | 10.02 MB (toml-spanner) | **win** | +52% |  |
 | Heap kept by the result | mixed 5 MiB | 30.84 MB | 40.10 MB (toml-spanner) | **win** | +30% |  |
 | Heap kept by the result | Cargo.toml 1 KB | 2.8 KB | 7.7 KB (toml (Table)) | **win** | +175% |  |
-| Threads, separate documents: MB/s in total | zed Cargo.lock × 8 | 5,140 | 6,039 (toml-spanner) | loss | -15% | **no reason given** |
-| Threads, separate documents: MB/s in total | zed Cargo.lock × 12 | 5,860 | 7,328 (toml-spanner) | loss | -20% | **no reason given** |
-| Threads, separate documents: MB/s in total | Cargo.toml 1 KB × 8 | 2,775 | 3,598 (toml-spanner) | loss | -23% | **no reason given** |
-| Threads, separate documents: MB/s in total | Cargo.toml 1 KB × 12 | 3,038 | 4,099 (toml-spanner) | loss | -26% | **no reason given** |
-| Threads, one shared document: reads/s | zed Cargo.lock × 8 | 52,080 | 99,821 (basic-toml) | loss | -48% | **no reason given** |
-| Threads, one shared document: reads/s | zed Cargo.lock × 12 | 57,349 | 116,896 (toml (Table)) | loss | -51% | **no reason given** |
+| Threads, separate documents: MB/s in total | zed Cargo.lock × 8 | 5,140 | 6,039 (toml-spanner) | loss | -15% | each thread parses its own document, so the parsing gap to toml-spanner holds thread for thread; nothing is shared, and both scale alike |
+| Threads, separate documents: MB/s in total | zed Cargo.lock × 12 | 5,860 | 7,328 (toml-spanner) | loss | -20% | each thread parses its own document, so the parsing gap to toml-spanner holds thread for thread; nothing is shared, and both scale alike |
+| Threads, separate documents: MB/s in total | Cargo.toml 1 KB × 8 | 2,775 | 3,598 (toml-spanner) | loss | -23% | each thread parses its own document, so the parsing gap to toml-spanner holds thread for thread; nothing is shared, and both scale alike |
+| Threads, separate documents: MB/s in total | Cargo.toml 1 KB × 12 | 3,038 | 4,099 (toml-spanner) | loss | -26% | each thread parses its own document, so the parsing gap to toml-spanner holds thread for thread; nothing is shared, and both scale alike |
+| Threads, one shared document: reads/s | zed Cargo.lock × 8 | 52,080 | 99,821 (basic-toml) | loss | -48% | a read walks the document's index (nodes, entry lists, text ranges) through checked, safe slicing; basic-toml and toml (Table) walk a plain tree of owned values |
+| Threads, one shared document: reads/s | zed Cargo.lock × 12 | 57,349 | 116,896 (toml (Table)) | loss | -51% | a read walks the document's index (nodes, entry lists, text ranges) through checked, safe slicing; basic-toml and toml (Table) walk a plain tree of owned values |
 | Write TOML, µs | zed Cargo.lock | 889 | 1,163 (toml_edit (as parsed)) | **win** | +31% |  |
 | Write TOML, µs | zed Cargo.toml | 89.0 | 115 (toml (Table)) | **win** | +29% |  |
 | Edit and write, µs | manifest | 3.50 | 4.45 (toml-spanner) | **win** | +27% |  |
 | Edit and write, µs | lock file | 1,318 | 2,083 (toml-spanner) | **win** | +58% |  |
-| Clean release build, s | clean build | 1.24 | 0.644 (boml) | loss | -48% | **no reason given** |
-| Binary size (fat LTO, stripped) | binary | 99.5 KB | 82.9 KB (boml) | loss | -17% | **no reason given** |
+| Clean release build, s | clean build | 1.24 | 0.644 (boml) | loss | -48% | forgo_lib_toml has an editor, an encoder, paths and typed reads besides its parser; boml only parses |
+| Binary size (fat LTO, stripped) | binary | 99.5 KB | 82.9 KB (boml) | loss | -17% | forgo_lib_toml has an editor, an encoder, paths and typed reads besides its parser; boml only parses |
 
 **Not yet publishable:**
 
@@ -71,30 +71,6 @@ forgo_lib_toml against the best other crate on each measurement: 17 wins, 1 tie,
 - 2026-11-29T15:29:30Z: build started at load 5.8 (over 2)
 - 2026-11-29T15:29:30Z: build ran on battery
 - 2026-11-29T15:29:30Z: size ran on battery
-- no reason for the loss on zed Cargo.lock (Parse and read every value, MB/s)
-- no reason for the loss on zed Cargo.toml (Parse and read every value, MB/s)
-- no reason for the loss on ruff pyproject.toml (Parse and read every value, MB/s)
-- no reason for the loss on Cargo.lock 1 MB (Parse and read every value, MB/s)
-- no reason for the tie on mixed 1 MB (Parse and read every value, MB/s)
-- no reason for the loss on mixed 5 MiB (Parse and read every value, MB/s)
-- no reason for the loss on Cargo.toml 1 KB (Parse and read every value, MB/s)
-- no reason for the loss on Cargo.toml 1 KB (Latency, p99 µs)
-- no reason for the loss on zed Cargo.lock (Allocations)
-- no reason for the loss on zed Cargo.toml (Allocations)
-- no reason for the loss on ruff pyproject.toml (Allocations)
-- no reason for the loss on mixed 1 MB (Allocations)
-- no reason for the loss on mixed 5 MiB (Allocations)
-- no reason for the loss on Cargo.toml 1 KB (Allocations)
-- no reason for the loss on ruff pyproject.toml (Peak heap)
-- no reason for the loss on ruff pyproject.toml (Heap kept by the result)
-- no reason for the loss on zed Cargo.lock × 8 (Threads, separate documents: MB/s in total)
-- no reason for the loss on zed Cargo.lock × 12 (Threads, separate documents: MB/s in total)
-- no reason for the loss on Cargo.toml 1 KB × 8 (Threads, separate documents: MB/s in total)
-- no reason for the loss on Cargo.toml 1 KB × 12 (Threads, separate documents: MB/s in total)
-- no reason for the loss on zed Cargo.lock × 8 (Threads, one shared document: reads/s)
-- no reason for the loss on zed Cargo.lock × 12 (Threads, one shared document: reads/s)
-- no reason for the loss on clean build (Clean release build, s)
-- no reason for the loss on binary (Binary size (fat LTO, stripped))
 
 ## Compliance: toml-test
 
@@ -121,7 +97,7 @@ toml-test's runner, built from the same commit, on forgo_lib_toml's decoder and 
 
 | TOML | Valid | Invalid | Encoder |
 |---|---:|---:|---:|
-| 1.1 | 218 / 218 | 502 / 502 | 206 / 218 |
+| 1.1 | 218 / 218 | 502 / 502 | 218 / 218 |
 | 1.0 | 208 / 208 | 509 / 509 | 208 / 208 |
 
 ## Agreement on mutated documents
