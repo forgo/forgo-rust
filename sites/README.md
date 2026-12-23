@@ -16,26 +16,32 @@ This serves the files that would be deployed, with their security headers
 and 404 page, in Cloudflare's own runtime on your computer. Nothing is
 deployed. It needs Node 22 or later.
 
-`sites/sites.sh check` does what CI does to a pull request, and
+`sites/sites.sh changes` shows how the sites differ from what is public now,
+`sites/sites.sh check` tries a deployment without sending it, and
 `sites/sites.sh verify` says whether the public sites are what is in
 `target/sites`.
 
 ## From a change to the public
 
 1. **Look** at it with `show`.
-2. **Pull request.** The Sites workflow makes the sites; its summary has
-   every file in full, and the `sites` artifact the files themselves.
-   Nothing is deployed, by a merge either.
+2. **Pull request.** The Sites workflow makes the sites, and its summary shows
+   what would change for the public, as a diff. It makes the commit last
+   deployed again to compare with. The first 200 lines of each site's are
+   shown; the `sites` artifact has the whole of it, and the files. Nothing is
+   deployed, by a merge either.
 3. **Start** the Sites workflow on `main` (Actions, Sites, Run workflow). It
-   makes the sites again and waits.
+   compares again, and waits if any site changed. If none did, it ends there.
 4. **Approve** the `sites` environment, after a look at that run's summary.
-   The files approved are the ones sent, and the workflow then checks that
-   each public site serves them byte for byte.
+   Only the sites that changed are sent, exactly as approved, and the
+   workflow then checks that each serves its pages byte for byte.
 
 To go back, choose an earlier version in Cloudflare's dashboard (Workers &
-Pages, `forgo-rust-NAME`, Deployments), then revert the change here. To take
-a site down, delete its Worker there and its name from `sites.toml`; removing
-the name alone leaves it up.
+Pages, `forgo-rust-NAME`, Deployments), then revert the change here. GitHub
+doesn't know about that, so start the next deployment with "Deploy every
+site" ticked.
+
+To take a site down, delete its Worker there and its name from `sites.toml`;
+removing the name alone leaves it up.
 
 ## What keeps private things private
 

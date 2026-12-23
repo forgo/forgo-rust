@@ -1,12 +1,13 @@
 # The libraries' public sites (sites/README.md).
 #
 # A pull request that changes them: they're made, looked through for what
-# must not be public, and kept as an artifact to download and look at.
-# Nothing is deployed.
+# must not be public, and compared with what is public now. The run's summary
+# shows the difference. Nothing is deployed.
 #
-# Deploying is by hand, from main only: start this workflow, look at what it
-# made, then approve the `sites` environment. The job that has Cloudflare's
-# token runs only after that, and sends the very files that were looked at.
+# Deploying is by hand, from main only: start this workflow, look at what
+# would change, then approve the `sites` environment. The job that has
+# Cloudflare's token runs only after that, and sends the very files that were
+# looked at, of the sites that changed and no others.
 
 name: Sites
 
@@ -18,6 +19,11 @@ on:
       - "crates/forgo_docs/**"
       - ".github/workflows/sites.yaml"
   workflow_dispatch:
+    inputs:
+      all:
+        type: boolean
+        description: "Deploy every site, changed or not (after going back to an earlier version in Cloudflare)"
+        default: false
 
 permissions:
   contents: read
@@ -31,7 +37,13 @@ jobs:
   build:
     name: Build and check
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # Which commit was deployed last.
+      deployments: read
+    outputs:
+      changed: ${{ steps.changes.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,28 +53,27 @@ jobs:
           node-version: 24
       - name: Make the sites and try a deployment without sending it
         run: sites/sites.sh check
-      - name: Show what they are
+      - name: Compare them with what is public
+        id: changes
         run: |
-          cd target/sites
-          {
-            echo "### What would be public"
-            find . -type f | sort | while read -r file; do
-              printf '\n<details><summary>%s</summary>\n\n~~~\n' "$file"
-              cat "$file"
-              printf '\n~~~\n</details>\n'
-            done
-          } >> "$GITHUB_STEP_SUMMARY"
+          sites/sites.sh changes "$ALL"
+          cat target/sites-changes/summary.md >> "$GITHUB_STEP_SUMMARY"
+          echo "changed=$(paste -sd ' ' target/sites-changes/names)" >> "$GITHUB_OUTPUT"
+        env:
+          ALL: ${{ inputs.all && 'all' || '' }}
+          GITHUB_TOKEN: ${{ github.token }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sites
-          path: target/sites
+          path: target/sites-changes
           if-no-files-found: error
           retention-days: 14
 
   deploy:
     name: Deploy
     needs: build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    # Not even asked for when nothing changed.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && needs.build.outputs.changed != ''
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Waits for approval; the only place Cloudflare's token is.
@@ -77,7 +88,9 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sites
-          path: target/sites
+          path: target/sites-changes
+      - name: Take the sites that changed
+        run: mv target/sites-changes/sites target/sites
       # Before the token is there.
       - name: Install Cloudflare's tool
         run: npm ci --ignore-scripts --no-audit --no-fund
