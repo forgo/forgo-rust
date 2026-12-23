@@ -28,7 +28,7 @@ cargo x toml <get|set> <file> <key> ...
 cargo x semver <validate|explain|compare|sort|bump|matches|max|min> ...
 cargo x ci matrix
 cargo x deps check
-cargo x docs [CRATE...] [--out DIR] [--check]
+cargo x docs [CRATE...] [--api] [--out DIR] [--check]
 cargo x help
 ```
 
@@ -168,7 +168,8 @@ $ cargo x toml set --string crates/forgo_dev/Cargo.toml package.license MIT
 
 Makes every library's documentation site from its Markdown, in
 `target/docs`, and checks that every link leads somewhere; `--check` only
-checks. [forgo_docs](../forgo_docs) does the work.
+checks, and `--api` adds each library's API reference.
+[forgo_docs](../forgo_docs) does the work.
 
 ### `cargo x semver`
 

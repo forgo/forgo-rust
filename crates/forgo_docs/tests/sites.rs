@@ -157,3 +157,36 @@ fn this_repositorys_documents_have_no_problems() {
     assert!(problems.is_empty(), "\n{}", problems.join("\n"));
     assert!(files.len() > 60, "only {} files", files.len());
 }
+
+#[test]
+fn each_site_has_its_search_index() {
+    let (_, w) = workspace(
+        "search",
+        &[(
+            "crates/forgo_lib_a/README.md",
+            "# A\n\nsome \"text\"\n\n## Use\n\n```rust\n# hidden\nshown();\n```\n",
+        )],
+    );
+    let (index, _) = html(&w, "a/search.js");
+    assert_eq!(
+        index,
+        "window.searchIndex = [\n\
+         [\"index.html#a\",\"Overview\",\"A\",\"some \\\"text\\\"\"],\n\
+         [\"index.html#use\",\"Overview\",\"Use\",\"shown();\"]\n];\n"
+    );
+}
+
+#[test]
+fn the_api_reference_is_linked_when_it_is_made() {
+    let files = [
+        ("crates/forgo_lib_a/README.md", "# A\n"),
+        ("crates/forgo_lib_b_wasm/COMPLIANCE.md", "# C\n"),
+    ];
+    let (_, mut w) = workspace("api", &files);
+    let link = "<a href=\"api/forgo_lib_a/index.html\">API reference</a>";
+    assert!(!html(&w, "a/index.html").0.contains(link));
+    w.api = true;
+    has(&html(&w, "a/index.html").0, link);
+    // A wasm crate's API isn't Rust's.
+    assert!(!html(&w, "b-wasm/index.html").0.contains("API reference"));
+}

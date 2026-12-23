@@ -36,6 +36,7 @@ dependencies = [
 name = "forgo_docs"
 version = "0.1.0"
 dependencies = [
+ "forgo_lib_json",
  "forgo_lib_markdown",
  "forgo_lib_syntax_highlight",
  "forgo_lib_toml",

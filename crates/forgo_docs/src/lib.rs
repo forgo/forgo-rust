@@ -4,15 +4,18 @@
 //!
 //! A [`Workspace`] is every site and page there is to make ([`site`]);
 //! [`page`] turns one Markdown file into HTML; [`layout`] puts it in a
-//! page. Every link is followed on the way: one to a file that isn't there,
+//! page, [`search`] makes what its site's search looks through, and [`api`]
+//! adds rustdoc's reference. Every link is followed on the way: one to a file that isn't there,
 //! or to a heading that isn't in it, is a [`Problem`].
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod api;
 pub mod layout;
 pub mod links;
 pub mod page;
+pub mod search;
 pub mod site;
 
 pub use site::Workspace;
@@ -44,34 +47,25 @@ pub type Files = Vec<(PathBuf, String)>;
 /// Makes the sites of `crates` (all of them, and the workspace's own, when
 /// it's empty): the files, and what is wrong in the documents they're from.
 pub fn build(workspace: &Workspace, crates: &[String]) -> Result<(Files, Vec<Problem>), String> {
-    for name in crates {
-        if !workspace
-            .sites
-            .iter()
-            .any(|s| s.crate_name.as_ref() == Some(name))
-        {
-            return Err(format!("no library {name} in crates/"));
-        }
-    }
     let mut files = Files::new();
     let mut problems = Vec::new();
-    for site in &workspace.sites {
-        let wanted =
-            crates.is_empty() || site.crate_name.as_ref().is_some_and(|n| crates.contains(n));
-        if !wanted {
-            continue;
-        }
+    for site in workspace.sites_of(crates)? {
         let dir = Path::new(&site.slug);
         for (name, text) in layout::assets() {
             files.push((dir.join(name), text));
         }
+        let mut bodies = Vec::new();
         for page in &site.pages {
             let body = page::render(workspace, page, &mut problems);
             files.push((
                 dir.join(&page.url),
                 layout::page(workspace, site, page, &body),
             ));
+            bodies.push(body);
         }
+        let pages = site.pages.iter().zip(&bodies);
+        let index = search::index(pages.map(|(p, b)| (p.url.as_str(), p.label.as_str(), b)));
+        files.push((dir.join("search.js"), index));
     }
     Ok((files, problems))
 }

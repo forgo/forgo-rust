@@ -12,6 +12,8 @@ pub struct Workspace {
     pub root: PathBuf,
     /// The workspace's own site first, then one for each library, by name.
     pub sites: Vec<Site>,
+    /// Whether the sites have the API reference ([`crate::api`]).
+    pub api: bool,
     /// Each page's site and place in it, by its source.
     by_source: HashMap<String, (usize, usize)>,
 }
@@ -57,6 +59,14 @@ pub enum Group {
 }
 
 impl Group {
+    /// Every part, in order.
+    pub const ALL: [Group; 4] = [
+        Group::Overview,
+        Group::Guides,
+        Group::Reference,
+        Group::Project,
+    ];
+
     /// Its heading (none for the overview).
     pub fn title(self) -> &'static str {
         match self {
@@ -93,8 +103,22 @@ impl Workspace {
         Ok(Workspace {
             root: root.to_path_buf(),
             sites,
+            api: false,
             by_source,
         })
+    }
+
+    /// The sites of `crates`, or every site when it's empty.
+    pub fn sites_of(&self, crates: &[String]) -> Result<Vec<&Site>, String> {
+        let of = |name| move |s: &&Site| s.crate_name.as_ref() == Some(name);
+        if let Some(name) = crates
+            .iter()
+            .find(|n| !self.sites.iter().any(|s| of(n)(&s)))
+        {
+            return Err(format!("no library {name} in crates/"));
+        }
+        let wanted = |s: &&Site| crates.is_empty() || crates.iter().any(|n| of(n)(s));
+        Ok(self.sites.iter().filter(wanted).collect())
     }
 
     /// The page made from `source`, and its site.
