@@ -1,0 +1,18 @@
+[package]
+name = "forgo_lib_deflate"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "DEFLATE, zlib and gzip for Rust: compression at zlib's levels and sizes, decompression that reads what zlib writes and never panics, output limits, CRC-32 and Adler-32. No dependencies, no unsafe, no_std."
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+keywords = ["deflate", "zlib", "gzip", "compression", "crc32"]
+categories = ["compression", "no-std"]
+
+[dependencies]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
