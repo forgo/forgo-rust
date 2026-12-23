@@ -1,7 +1,8 @@
-# New versions of Cloudflare's tool, a week after they come out, so that a
-# bad release is found by others first.
+# New versions of what CI and the sites run on, a week after they come out,
+# so that a bad release is found by others first.
 version: 2
 updates:
+  # Cloudflare's tool.
   - package-ecosystem: npm
     directory: /sites
     schedule:
@@ -9,3 +10,15 @@ updates:
     cooldown:
       default-days: 7
     open-pull-requests-limit: 2
+  # The workflows' actions, which are pinned to commits.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/setup-rust
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
