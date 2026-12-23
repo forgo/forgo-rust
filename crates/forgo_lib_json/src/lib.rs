@@ -64,9 +64,18 @@
 #![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
-/// The README's examples, compiled and run as doctests.
+/// The README's and guides' examples, compiled and run as doctests.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
+#[doc = include_str!("../docs/10-reading.md")]
+#[doc = include_str!("../docs/20-editing.md")]
+#[doc = include_str!("../docs/30-writing.md")]
+#[doc = include_str!("../docs/35-lines.md")]
+#[doc = include_str!("../docs/40-serde.md")]
+#[doc = include_str!("../docs/50-errors.md")]
+#[doc = include_str!("../docs/60-limits.md")]
+#[doc = include_str!("../docs/70-comparison.md")]
+#[doc = include_str!("../docs/80-migrating.md")]
 pub struct ReadmeDoctests;
 
 mod doc;

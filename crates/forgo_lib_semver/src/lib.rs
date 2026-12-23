@@ -25,9 +25,16 @@
 
 extern crate alloc;
 
-/// The README's examples, compiled and run as doctests.
+/// The README's and guides' examples, compiled and run as doctests.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
+#[doc = include_str!("../docs/10-versions.md")]
+#[doc = include_str!("../docs/20-requirements.md")]
+#[doc = include_str!("../docs/30-sets.md")]
+#[doc = include_str!("../docs/40-npm.md")]
+#[doc = include_str!("../docs/50-errors.md")]
+#[doc = include_str!("../docs/70-comparison.md")]
+#[doc = include_str!("../docs/80-migrating.md")]
 pub struct ReadmeDoctests;
 
 mod cargo;
