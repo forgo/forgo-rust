@@ -8,6 +8,7 @@ workspace that links to them, from the Markdown the repository already has.
 ```bash
 cargo x docs                    # every site, in target/docs
 cargo x docs forgo_lib_yaml     # one library's
+cargo x docs --api              # with each library's API reference, from rustdoc
 cargo x docs --check            # check every link; write nothing
 ```
 
@@ -29,6 +30,16 @@ Files are found by name, so a new crate or guide needs no list edited.
 
 The workspace's own site has the root README, `ARCHITECTURE.md` and
 `PUBLISHING.md`.
+
+With `--api`, each library's site also has rustdoc's pages, every feature
+on. The `_wasm` crates have none: their API is JavaScript's, in their
+READMEs and `.d.ts` files.
+
+## Search
+
+`/` or Cmd+K searches a site: every word typed must be in a section, and
+one in its heading counts for more. The index is `search.js`, made with the
+pages and loaded at the first search.
 
 ## Links
 

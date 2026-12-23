@@ -182,8 +182,8 @@ benchmarks prove it.
 
    The demo still moves to forgo-ui's site.
 5. **Docs:**
-   - `cargo x docs`: the sites from the Markdown there is (done);
-   - the API reference in them, and search;
+   - `cargo x docs`: the sites from the Markdown there is, with search and
+     the API reference (done);
    - every README rewritten as a front door, the rest of it as guides;
    - the sites deployed.
 

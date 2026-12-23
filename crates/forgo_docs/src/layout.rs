@@ -2,6 +2,7 @@
 //! to the pages before and after. Static HTML, which reads and works
 //! without the script; that adds the theme switch and copying code.
 
+use crate::api;
 use crate::links::{REPOSITORY, between};
 use crate::page::Body;
 use crate::site::{Group, Page, Site, Workspace};
@@ -67,6 +68,7 @@ pub fn page(workspace: &Workspace, site: &Site, page: &Page, body: &Body) -> Str
 <nav aria-label="Sites">
 <a href="{libraries}#the-libraries">Libraries</a>
 <a href="{REPOSITORY}">GitHub</a>
+<button type="button" id="search" hidden>Search <kbd>/</kbd></button>
 <button type="button" id="theme" hidden></button>
 </nav>
 </header>
@@ -88,7 +90,7 @@ pub fn page(workspace: &Workspace, site: &Site, page: &Page, body: &Body) -> Str
         title = escaped(&title),
         description = escaped(&site.description),
         label = escaped(&page.label),
-        nav = navigation(site, page),
+        nav = navigation(site, page, workspace.api),
         html = body.html,
         turn = turn(site, page),
         source = page.source,
@@ -96,30 +98,34 @@ pub fn page(workspace: &Workspace, site: &Site, page: &Page, body: &Body) -> Str
     )
 }
 
-/// The site's pages, by part.
-fn navigation(site: &Site, current: &Page) -> String {
+/// The site's pages, by part, and the API reference first in its part.
+fn navigation(site: &Site, current: &Page, api: bool) -> String {
     let mut out = String::from("<nav aria-label=\"Pages\">\n");
-    let mut group = None;
-    for page in &site.pages {
-        if group != Some(page.group) {
-            if group.is_some() {
-                out.push_str("</ul>\n");
-            }
-            if !page.group.title().is_empty() {
-                let _ = writeln!(out, "<h2>{}</h2>", page.group.title());
-            }
-            out.push_str("<ul>\n");
-            group = Some(page.group);
+    for group in Group::ALL {
+        let mut links = String::new();
+        if group == Group::Reference
+            && let Some(url) = api::url(site).filter(|_| api)
+        {
+            let _ = writeln!(links, "<li><a href=\"{url}\">API reference</a></li>");
         }
-        let here = if page.url == current.url {
-            " aria-current=\"page\""
-        } else {
-            ""
-        };
-        let label = escaped(&page.label);
-        let _ = writeln!(out, "<li><a href=\"{}\"{here}>{label}</a></li>", page.url);
+        for page in site.pages.iter().filter(|p| p.group == group) {
+            let here = if page.url == current.url {
+                " aria-current=\"page\""
+            } else {
+                ""
+            };
+            let label = escaped(&page.label);
+            let _ = writeln!(links, "<li><a href=\"{}\"{here}>{label}</a></li>", page.url);
+        }
+        if links.is_empty() {
+            continue;
+        }
+        if !group.title().is_empty() {
+            let _ = writeln!(out, "<h2>{}</h2>", group.title());
+        }
+        let _ = write!(out, "<ul>\n{links}</ul>\n");
     }
-    out.push_str("</ul>\n</nav>\n");
+    out.push_str("</nav>\n");
     out
 }
 

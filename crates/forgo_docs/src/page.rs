@@ -2,6 +2,7 @@
 
 use crate::Problem;
 use crate::links::Links;
+use crate::search::{Section, sections};
 use crate::site::{Page, Workspace};
 use forgo_lib_markdown::{
     Block, BlockKind, CodeBlock, Document, HtmlOptions, Inline, ParseOptions, Slugger, escape_html,
@@ -17,6 +18,8 @@ pub struct Body {
     pub title: Option<String>,
     /// The headings, in order.
     pub headings: Vec<Heading>,
+    /// Its text by section, to search.
+    pub sections: Vec<Section>,
     /// The HTML.
     pub html: String,
 }
@@ -101,6 +104,7 @@ pub fn render(workspace: &Workspace, page: &Page, problems: &mut Vec<Problem>) -
     Body {
         title: headings.first().map(|h| h.text.clone()),
         html: decorate(&html, &headings),
+        sections: sections(&doc, &headings),
         headings,
     }
 }
@@ -108,11 +112,7 @@ pub fn render(workspace: &Workspace, page: &Page, problems: &mut Vec<Problem>) -
 /// Writes a code block highlighted, when it's in a language the build has.
 fn code_block(code: &CodeBlock<'_>, out: &mut String) -> bool {
     let name = language(code.language());
-    let text = if name == "rust" {
-        without_hidden_lines(code.text())
-    } else {
-        code.text().into()
-    };
+    let text = shown_code(code.info(), code.text());
     out.push_str("<div class=\"code\">");
     match Language::find(name) {
         Some(language) => {
@@ -127,6 +127,16 @@ fn code_block(code: &CodeBlock<'_>, out: &mut String) -> bool {
     }
     out.push_str("</div>\n");
     true
+}
+
+/// The part of code block `code` that is shown: all of it, but the lines
+/// rustdoc hides.
+pub fn shown_code<'c>(info: &str, code: &'c str) -> Cow<'c, str> {
+    if language(info.split_whitespace().next().unwrap_or("")) == "rust" {
+        without_hidden_lines(code)
+    } else {
+        code.into()
+    }
 }
 
 /// A code block's language, of an info string's first word. rustdoc's

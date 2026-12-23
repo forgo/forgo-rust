@@ -6,6 +6,7 @@ publish = false
 description = "The libraries' documentation sites, made from their own Markdown: `cargo x docs`."
 
 [dependencies]
+forgo_lib_json = { path = "../forgo_lib_json" }
 forgo_lib_markdown = { path = "../forgo_lib_markdown" }
 forgo_lib_toml = { path = "../forgo_lib_toml" }
 
