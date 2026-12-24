@@ -31,6 +31,8 @@ libdeflater = "=1.27.1"
 # Rust: miniz_oxide (flate2's default backend), zlib-rs (the Rust port of
 # zlib-ng), and fdeflate (the png crate's fast path).
 miniz_oxide = { version = "=0.9.1", features = ["with-alloc"] }
+# Optimal parsing, to compare level 10 with: Zopfli ported to Rust.
+zopfli = { version = "=0.8.4", default-features = false, features = ["std", "zlib"] }
 zlib-rs = { version = "=0.6.10", default-features = false, features = ["std", "rust-allocator"] }
 fdeflate = "=0.3.7"
 

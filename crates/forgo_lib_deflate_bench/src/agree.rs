@@ -46,8 +46,11 @@ pub fn cross(inputs: &[(String, Vec<u8>)]) -> (usize, Vec<Unread>) {
                     continue;
                 };
                 for consumer in CONTENDERS {
+                    let Some(decompress) = consumer.decompress else {
+                        continue;
+                    };
                     count += 1;
-                    let error = match (consumer.decompress)(&packed, data.len()) {
+                    let error = match decompress(&packed, data.len()) {
                         Ok(out) if out == *data => continue,
                         Ok(_) => "other data".to_string(),
                         Err(e) => e,
@@ -77,11 +80,14 @@ pub fn damaged() -> (usize, Vec<(&'static str, usize)>) {
     let Some(zlib) = contender("zlib (C)") else {
         return (0, Vec::new());
     };
+    let Some(zlib_decompress) = zlib.decompress else {
+        return (0, Vec::new());
+    };
     let mut g = Lcg(42);
     let data = png_rows(120, 60);
     let mut counts: Vec<(&'static str, usize)> = CONTENDERS
         .iter()
-        .filter(|c| c.name != zlib.name)
+        .filter(|c| c.name != zlib.name && c.decompress.is_some())
         .map(|c| (c.name, 0))
         .collect();
     let mut cases = 0;
@@ -94,11 +100,13 @@ pub fn damaged() -> (usize, Vec<(&'static str, usize)>) {
             let i = (g.step() >> 11) as usize % bad.len();
             bad[i] ^= 1 << (g.step() >> 61);
             let room = data.len() * 2 + 1024;
-            let reference = (zlib.decompress)(&bad, room);
+            let reference = zlib_decompress(&bad, room);
             cases += 1;
             for (name, n) in counts.iter_mut() {
-                let Some(c) = contender(name) else { continue };
-                let agree = match (&reference, &(c.decompress)(&bad, room)) {
+                let Some(decompress) = contender(name).and_then(|c| c.decompress) else {
+                    continue;
+                };
+                let agree = match (&reference, &decompress(&bad, room)) {
                     (Ok(a), Ok(b)) => a == b,
                     (Err(_), Err(_)) => true,
                     _ => false,

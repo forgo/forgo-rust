@@ -59,8 +59,10 @@ pub fn reference_stream(data: &[u8]) -> Result<Vec<u8>, String> {
 
 /// Checks that `packed` is a zlib stream of `data`, as C zlib reads it.
 pub fn check_stream(packed: &[u8], data: &[u8]) -> Result<(), String> {
-    let zlib = contender("zlib (C)").ok_or("no zlib")?;
-    match (zlib.decompress)(packed, data.len()) {
+    let decompress = contender("zlib (C)")
+        .and_then(|c| c.decompress)
+        .ok_or("no zlib")?;
+    match decompress(packed, data.len()) {
         Ok(out) if out == data => Ok(()),
         Ok(_) => Err("wrong: its stream decodes to other data".into()),
         Err(e) => Err(format!("wrong: C zlib rejects its stream ({e})")),
@@ -96,17 +98,20 @@ fn run(args: &[String]) -> Result<Vec<f64>, String> {
         }
         "decompress" | "decompress-memory" => {
             let packed = reference_stream(&data)?;
-            match (c.decompress)(&packed, data.len()) {
+            let Some(decompress) = c.decompress else {
+                return Err("no decoder".into());
+            };
+            match decompress(&packed, data.len()) {
                 Ok(out) if out == data => {}
                 Ok(_) => return Err("wrong: decodes C zlib's stream to other data".into()),
                 Err(e) => return Err(format!("wrong: rejects C zlib's stream ({e})")),
             }
             if section == "decompress-memory" {
-                return memory(|| (c.decompress)(&packed, data.len()));
+                return memory(|| decompress(&packed, data.len()));
             }
             let secs = sample::per_call(
                 || {
-                    black_box((c.decompress)(black_box(&packed), data.len()).ok());
+                    black_box(decompress(black_box(&packed), data.len()).ok());
                 },
                 t.warm,
                 t.window,

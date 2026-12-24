@@ -33,7 +33,9 @@ pub const INPUTS: &[(&str, &str)] = &[
 pub const SILESIA: &[&str] = &["dickens", "xml", "samba", "ooffice", "mr", "x-ray"];
 
 /// The compression levels compared.
-pub const LEVELS: &[u8] = &[1, 6, 9];
+/// zlib's levels 1, 6 and 9, and 10: each crate's optimal parsing
+/// (forgo_lib_deflate's `Level::OPTIMAL`, zopfli, libdeflate's level 12).
+pub const LEVELS: &[u8] = &[1, 6, 9, 10];
 
 /// Where the fetched inputs are.
 pub fn inputs_dir() -> PathBuf {
@@ -122,6 +124,9 @@ pub fn png_rows(width: usize, height: usize) -> Vec<u8> {
     out
 }
 
+/// A decoder: the data of a zlib stream, told the data's size.
+pub type Decompress = fn(&[u8], usize) -> Result<Vec<u8>, String>;
+
 /// One crate's zlib compression and decompression.
 pub struct Contender {
     pub name: &'static str,
@@ -131,11 +136,9 @@ pub struct Contender {
     /// The zlib stream of the data at a level, or `None` when the crate has
     /// no such level.
     pub compress: fn(&[u8], u8) -> Option<Vec<u8>>,
-    /// The data of a zlib stream. The second argument is room for the
-    /// output, which the crates whose one-call API needs an output buffer
-    /// sized ahead (libdeflate, zlib-rs) are given; the others grow their
-    /// output as they go.
-    pub decompress: fn(&[u8], usize) -> Result<Vec<u8>, String>,
+    /// Its decoder, told the output's size as a PNG decoder knows it (each
+    /// crate takes it its own way), or `None` when it has none (zopfli).
+    pub decompress: Option<Decompress>,
 }
 
 pub const FORGO: &str = "forgo_lib_deflate";
@@ -146,42 +149,49 @@ pub const CONTENDERS: &[Contender] = &[
         version: "this repository",
         about: "safe Rust, no dependencies",
         compress: forgo_compress,
-        decompress: forgo_decompress,
+        decompress: Some(forgo_decompress),
     },
     Contender {
         name: "zlib (C)",
         version: "1.4, bundled by libz-sys 1.1.33, through flate2 1.1.11",
         about: "the reference implementation",
         compress: zlib_compress,
-        decompress: zlib_decompress,
+        decompress: Some(zlib_decompress),
     },
     Contender {
         name: "zlib-rs",
         version: "0.6.10",
         about: "zlib-ng ported to Rust (`unsafe`, SIMD)",
         compress: zlib_rs_compress,
-        decompress: zlib_rs_decompress,
+        decompress: Some(zlib_rs_decompress),
     },
     Contender {
         name: "miniz_oxide",
         version: "0.9.1",
         about: "miniz ported to Rust; flate2's default backend",
         compress: miniz_compress,
-        decompress: miniz_decompress,
+        decompress: Some(miniz_decompress),
     },
     Contender {
         name: "libdeflate (C)",
         version: "1.27, through libdeflater 1.27.1",
         about: "whole buffers only; the fastest C implementation",
         compress: libdeflate_compress,
-        decompress: libdeflate_decompress,
+        decompress: Some(libdeflate_decompress),
+    },
+    Contender {
+        name: "zopfli",
+        version: "0.8.4",
+        about: "Zopfli ported to Rust: optimal parsing only, no decoder",
+        compress: zopfli_compress,
+        decompress: None,
     },
     Contender {
         name: "fdeflate",
         version: "0.3.7",
         about: "the png crate's fast path: one fast compression setting",
         compress: fdeflate_compress,
-        decompress: fdeflate_decompress,
+        decompress: Some(fdeflate_decompress),
     },
 ];
 
@@ -204,6 +214,9 @@ fn forgo_decompress(data: &[u8], len: usize) -> Result<Vec<u8>, String> {
 }
 
 fn zlib_compress(data: &[u8], level: u8) -> Option<Vec<u8>> {
+    if level > 9 {
+        return None;
+    }
     let mut e = flate2::write::ZlibEncoder::new(
         Vec::with_capacity(data.len() / 2),
         flate2::Compression::new(level as u32),
@@ -236,6 +249,9 @@ fn zlib_decompress(data: &[u8], len: usize) -> Result<Vec<u8>, String> {
 }
 
 fn zlib_rs_compress(data: &[u8], level: u8) -> Option<Vec<u8>> {
+    if level > 9 {
+        return None;
+    }
     let mut out = vec![0u8; zlib_rs::compress_bound(data.len())];
     let (packed, rc) =
         zlib_rs::compress_slice(&mut out, data, zlib_rs::DeflateConfig::new(level as i32));
@@ -259,7 +275,8 @@ fn zlib_rs_decompress(data: &[u8], room: usize) -> Result<Vec<u8>, String> {
 }
 
 fn miniz_compress(data: &[u8], level: u8) -> Option<Vec<u8>> {
-    Some(miniz_oxide::deflate::compress_to_vec_zlib(data, level))
+    // Its level 10 ("uber") is a longer search, not optimal parsing.
+    (level <= 9).then(|| miniz_oxide::deflate::compress_to_vec_zlib(data, level))
 }
 
 fn miniz_decompress(data: &[u8], len: usize) -> Result<Vec<u8>, String> {
@@ -281,6 +298,8 @@ fn miniz_decompress(data: &[u8], len: usize) -> Result<Vec<u8>, String> {
 }
 
 fn libdeflate_compress(data: &[u8], level: u8) -> Option<Vec<u8>> {
+    // Level 10 here is its level 12, the last of its optimal-parsing ones.
+    let level = if level == 10 { 12 } else { level };
     let lvl = libdeflater::CompressionLvl::new(level as i32).ok()?;
     let mut c = libdeflater::Compressor::new(lvl);
     let mut out = vec![0u8; c.zlib_compress_bound(data.len())];
@@ -296,6 +315,21 @@ fn libdeflate_decompress(data: &[u8], room: usize) -> Result<Vec<u8>, String> {
         .map_err(|e| format!("{e:?}"))?;
     out.truncate(n);
     Ok(out)
+}
+
+fn zopfli_compress(data: &[u8], level: u8) -> Option<Vec<u8>> {
+    if level != 10 {
+        return None;
+    }
+    let mut out = Vec::new();
+    zopfli::compress(
+        zopfli::Options::default(),
+        zopfli::Format::Zlib,
+        data,
+        &mut out,
+    )
+    .ok()?;
+    Some(out)
 }
 
 fn fdeflate_compress(data: &[u8], level: u8) -> Option<Vec<u8>> {

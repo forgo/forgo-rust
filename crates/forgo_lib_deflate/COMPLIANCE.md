@@ -9,7 +9,7 @@ both ways:
 |---|---|---|
 | Decoding | 88 streams written by zlib 1.2.12: 7 inputs at levels 0, 1, 6 and 9, the filtered, Huffman-only, RLE and fixed strategies, memory level 1 (many small blocks) and a 512-byte window, as raw DEFLATE, zlib and gzip | all decode to their input |
 | Encoding | zlib (Python's) decoding our streams: 11 inputs × levels 0–9 × raw, zlib and gzip (330 streams), with a match at the full 32,768-byte distance, stored data over 65,535 bytes, and 400 KB of text in many blocks | all accepted, byte for byte |
-| Size | zlib's output at the same level, on the same inputs | level 1: 10.2% smaller; level 6: 0.3% smaller; level 9: the same |
+| Size | zlib's output at the same level, on the same inputs | level 1: 10.2% smaller; level 6: 0.3% smaller; level 9: the same; level 10 (`OPTIMAL`): smaller still |
 | Rejection | streams built bit by bit for each error, after zlib's rules (below) | each rejected, with its kind |
 | Robustness | 200,000 random inputs, every prefix of the small streams, 300 flipped bits in each stream | no panic; no truncated stream accepted |
 
@@ -56,7 +56,19 @@ hash four bytes, not three, so they hold far fewer candidates that can't
 match; three-byte matches come from a table of the latest position for each
 three-byte hash, and are taken only when they are at most 4,096 bytes back
 (zlib's rule) and cost fewer bits than their three literals under the last
-block's codes. Each block of 16,384 symbols is written in whichever
+block's codes.
+
+Level 10 parses optimally, after zopfli: for each 128 KiB of input it finds
+every match worth having at every position (along 1,024 links of the hash
+chains, and the nearest three-byte match), then the cheapest path through
+them under the code lengths the last path would get, over four passes from
+each of two starts: a greedy path, and literals alone. The second start
+matters: from the greedy one, prices keep the matches it took, and on data
+whose literals code cheaply (filtered image rows) that gets stuck 7% above
+what literals alone reach. The cheapest path found is split into blocks
+wherever two cost fewer bits than one.
+
+Below level 10, each block of 16,384 symbols is written in whichever
 of its three forms is smallest: stored, fixed codes, or dynamic codes, whose
 lengths are limited to 15 bits (7 for the code-length code) and always form
 a complete code, so that every decoder accepts them. Output is

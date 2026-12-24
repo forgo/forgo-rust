@@ -8,7 +8,7 @@ use common::{INPUTS, Lcg, input, random_bytes, text};
 use forgo_lib_deflate::{Adler32, Crc32, Level, adler32, crc32, gzip, zlib};
 
 fn all_levels(name: &str, data: &[u8]) {
-    for level in 0..=9 {
+    for level in 0..=10 {
         let l = Level::new(level).unwrap();
         let raw = forgo_lib_deflate::compress(data, l);
         assert_eq!(
@@ -53,7 +53,7 @@ fn random_sizes_and_kinds() {
         let n = g.below(5000) as usize;
         let alphabet = 1 + g.below(256);
         let data: Vec<u8> = (0..n).map(|_| g.below(alphabet) as u8).collect();
-        let level = Level::new(g.below(10) as u8).unwrap();
+        let level = Level::new(g.below(11) as u8).unwrap();
         let packed = forgo_lib_deflate::compress(&data, level);
         assert_eq!(forgo_lib_deflate::decompress(&packed).unwrap(), data);
     }
@@ -65,13 +65,13 @@ fn levels_order_sizes() {
     let size = |l| forgo_lib_deflate::compress(&data, Level::new(l).unwrap()).len();
     assert!(size(0) > data.len());
     assert!(size(1) < data.len() / 2);
-    assert!(size(9) <= size(6) && size(6) <= size(1));
+    assert!(size(10) <= size(9) && size(9) <= size(6) && size(6) <= size(1));
 }
 
 #[test]
 fn deterministic() {
     let data = text(13, 50_000);
-    for l in [Level::FASTEST, Level::DEFAULT, Level::BEST] {
+    for l in [Level::FASTEST, Level::DEFAULT, Level::BEST, Level::OPTIMAL] {
         assert_eq!(gzip::compress(&data, l), gzip::compress(&data, l));
     }
 }

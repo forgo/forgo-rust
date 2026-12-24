@@ -11,10 +11,11 @@ Adler-32 checksums they use. No dependencies, no `unsafe`, `no_std` (with
   malformed streams as zlib does.
 - **Safe on untrusted input.** Never panics on any input, and `Limits` caps
   the output against decompression bombs.
-- **zlib's levels.** 0 (stored) to 9: 1 to 3 from a bucketed hash table,
-  4 to 9 with zlib's match-finding settings, and each block written in the
-  smallest of its three forms. As small as zlib's
-  output or smaller at every level.
+- **zlib's levels, and an optimal one.** 0 (stored) to 9: 1 to 3 from a
+  bucketed hash table, 4 to 9 with zlib's match-finding settings, each block
+  written in the smallest of its three forms, and as small as zlib's output
+  or smaller at every level. 10 (`Level::OPTIMAL`) parses optimally, as
+  zopfli does: 1-7% smaller than level 9.
 
 ## Install
 
@@ -51,7 +52,6 @@ assert_eq!(forgo_lib_deflate::crc32(b"123456789"), 0xCBF4_3926);
 
 - Streaming: input and output are whole buffers.
 - Preset dictionaries (zlib's `FDICT`), which PNG and gzip don't use.
-- A level beyond 9 that searches for the smallest encoding (as zopfli does).
 
 ## MSRV and license
 

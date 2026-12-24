@@ -38,8 +38,9 @@ fn main() {
             }
         };
         println!("\n## {name} ({})\n", bytes(data.len() as f64));
-        println!("| Crate | level 1 | level 6 | level 9 | decompress |");
-        println!("|---|--:|--:|--:|--:|");
+        let levels: Vec<String> = LEVELS.iter().map(|l| format!("level {l}")).collect();
+        println!("| Crate | {} | decompress |", levels.join(" | "));
+        println!("|---|{}--:|", "--:|".repeat(LEVELS.len()));
         let reference = reference_stream(&data).expect("zlib");
         for c in CONTENDERS {
             let mut cells = Vec::new();
@@ -61,21 +62,22 @@ fn main() {
                     sig(mbs)
                 ));
             }
-            let out = (c.decompress)(&reference, data.len());
-            let d = if out.as_deref() == Ok(&data[..]) {
-                format!(
-                    "{} MB/s",
-                    sig(speed(data.len(), || {
-                        black_box((c.decompress)(black_box(&reference), data.len()).ok());
-                    }))
-                )
+            let d = if let Some(decompress) = c.decompress {
+                let out = decompress(&reference, data.len());
+                if out.as_deref() == Ok(&data[..]) {
+                    format!(
+                        "{} MB/s",
+                        sig(speed(data.len(), || {
+                            black_box(decompress(black_box(&reference), data.len()).ok());
+                        }))
+                    )
+                } else {
+                    "wrong".into()
+                }
             } else {
-                "wrong".into()
+                "—".into()
             };
-            println!(
-                "| {} | {} | {} | {} | {d} |",
-                c.name, cells[0], cells[1], cells[2]
-            );
+            println!("| {} | {} | {d} |", c.name, cells.join(" | "));
         }
     }
 }

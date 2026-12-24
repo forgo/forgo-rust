@@ -1,5 +1,7 @@
 //! Compression to raw DEFLATE streams (RFC 1951).
 
+mod optimal;
+
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -11,14 +13,16 @@ use crate::tables::{
     fixed_lit_lengths,
 };
 
-/// How hard to compress: 0 stores the data as is, 1 is fastest, 9 makes
-/// the smallest output. The levels follow zlib's.
+/// How hard to compress: 0 stores the data as is, 1 is fastest, 9 is
+/// zlib's smallest, and 10 ([`Level::OPTIMAL`]) is smaller still, far more
+/// slowly. Levels 0 to 9 follow zlib's.
 ///
 /// ```
 /// use forgo_lib_deflate::Level;
 ///
 /// assert_eq!(Level::new(6), Some(Level::DEFAULT));
-/// assert_eq!(Level::new(10), None);
+/// assert_eq!(Level::new(10), Some(Level::OPTIMAL));
+/// assert_eq!(Level::new(11), None);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Level(u8);
@@ -30,12 +34,15 @@ impl Level {
     pub const FASTEST: Level = Level(1);
     /// Level 6: zlib's default balance.
     pub const DEFAULT: Level = Level(6);
-    /// Level 9: the smallest output.
+    /// Level 9: zlib's smallest output.
     pub const BEST: Level = Level(9);
+    /// Level 10: the smallest output, from optimal parsing (after zopfli):
+    /// a few percent smaller than level 9, and tens of times slower.
+    pub const OPTIMAL: Level = Level(10);
 
-    /// Level `n`, if it's 0 to 9.
+    /// Level `n`, if it's 0 to 10.
     pub const fn new(n: u8) -> Option<Level> {
-        if n <= 9 { Some(Level(n)) } else { None }
+        if n <= 10 { Some(Level(n)) } else { None }
     }
 
     /// The level's number.
@@ -165,6 +172,8 @@ pub(crate) fn deflate(data: &[u8], level: Level, out: &mut Vec<u8>) {
         c.run_fast::<4>(&mut w);
     } else if level.0 == 3 {
         c.run_fast::<8>(&mut w);
+    } else if level.0 == 10 {
+        c.run_optimal(&mut w);
     } else {
         c.run(&mut w);
     }
