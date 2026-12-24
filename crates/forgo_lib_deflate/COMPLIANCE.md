@@ -9,7 +9,7 @@ both ways:
 |---|---|---|
 | Decoding | 88 streams written by zlib 1.2.12: 7 inputs at levels 0, 1, 6 and 9, the filtered, Huffman-only, RLE and fixed strategies, memory level 1 (many small blocks) and a 512-byte window, as raw DEFLATE, zlib and gzip | all decode to their input |
 | Encoding | zlib (Python's) decoding our streams: 11 inputs × levels 0–9 × raw, zlib and gzip (330 streams), with a match at the full 32,768-byte distance, stored data over 65,535 bytes, and 400 KB of text in many blocks | all accepted, byte for byte |
-| Size | zlib's output at the same level, on the same inputs | level 1: 3.8% smaller; level 6: the same; level 9: 0.01% smaller |
+| Size | zlib's output at the same level, on the same inputs | level 1: 6.4% smaller; level 6: 0.3% smaller; level 9: the same |
 | Rejection | streams built bit by bit for each error, after zlib's rules (below) | each rejected, with its kind |
 | Robustness | 200,000 random inputs, every prefix of the small streams, 300 flipped bits in each stream | no panic; no truncated stream accepted |
 
@@ -46,10 +46,14 @@ changes: that takes a MAC or an AEAD.
 
 ## Encoding
 
-`compress` follows zlib's design: hash chains over a 32 KiB window, zlib's
-settings for each level (chain length, lazy matching, the "nice" and "good"
-lengths), and its rule that a 3-byte match more than 4,096 bytes back costs
-more than its literals. Each block of 16,384 symbols is written in whichever
+`compress` follows zlib's design, with two changes from libdeflate's. It
+uses hash chains over a 32 KiB window, and zlib's settings for each level
+(chain length, lazy matching, the "nice" and "good" lengths). The chains
+hash four bytes, not three, so they hold far fewer candidates that can't
+match; three-byte matches come from a table of the latest position for each
+three-byte hash, and are taken only when they are at most 4,096 bytes back
+(zlib's rule) and cost fewer bits than their three literals under the last
+block's codes. Each block of 16,384 symbols is written in whichever
 of its three forms is smallest: stored, fixed codes, or dynamic codes, whose
 lengths are limited to 15 bits (7 for the code-length code) and always form
 a complete code, so that every decoder accepts them. Output is
@@ -59,16 +63,6 @@ headers carry no name, a modification time of 0 and the operating system
 
 ## Speed
 
-On an Apple M-series core, 20 MB of generated English-like text, against
-zlib 1.2.12 (called from Python, so its timings include a little of
-Python's overhead):
-
-| | ours | zlib |
-|---|---|---|
-| Compress, level 1 | 138 MB/s | 132 MB/s |
-| Compress, level 6 | 15 MB/s | 19 MB/s |
-| Compress, level 9 | 11 MB/s | 15 MB/s |
-| Decompress | 640–690 MB/s | 900–1,050 MB/s |
-
-These are a first measurement, not the benchmark crate's (which is still to
-come, against zlib-rs, miniz_oxide and libdeflate).
+[forgo_lib_deflate_bench](../forgo_lib_deflate_bench) measures speed,
+size and memory against C zlib, zlib-rs, miniz_oxide, libdeflate and
+fdeflate, on six Silesia corpus files and PNG rows.

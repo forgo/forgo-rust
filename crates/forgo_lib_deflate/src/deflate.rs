@@ -1,5 +1,6 @@
 //! Compression to raw DEFLATE streams (RFC 1951).
 
+use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -88,11 +89,18 @@ const fn config(level: u8) -> Config {
 
 /// Symbols per block before it's written.
 const BLOCK_SYMBOLS: usize = 1 << 14;
-/// A match of the shortest length this far back costs more than its
-/// literals (zlib's `TOO_FAR`).
+/// A three-byte match further back than this costs more than its literals
+/// (zlib's `TOO_FAR`).
 const TOO_FAR: usize = 4096;
 
-const HASH_BITS: u32 = 15;
+/// Positions are hashed by their next four bytes: a three-byte match is
+/// rarely worth its bits, and chains of four-byte hashes hold far fewer
+/// candidates that can't match.
+const HASH_LEN: usize = 4;
+const HASH_BITS: u32 = 16;
+/// Three-byte matches come from a table of the latest position for each
+/// hash of three bytes, with no chain: only near ones are worth having.
+const HASH3_BITS: u32 = 15;
 const NONE: u32 = u32::MAX;
 
 /// Writes bits least significant first.
@@ -169,6 +177,14 @@ fn write_stored(w: &mut BitWriter<'_>, data: &[u8], last: bool) {
     }
 }
 
+/// Where to look for a position's matches: the position before it in its
+/// hash chain, and the latest with the same three bytes' hash.
+#[derive(Clone, Copy)]
+struct Candidates {
+    chain: u32,
+    three: u32,
+}
+
 /// A match or a literal: a literal is its byte with distance 0.
 #[derive(Clone, Copy)]
 struct Symbol(u32);
@@ -192,14 +208,47 @@ struct Compressor<'a> {
     data: &'a [u8],
     cfg: Config,
     /// For each hash, the latest position with it.
-    head: Vec<u32>,
+    head: Box<[u32; 1 << HASH_BITS]>,
+    /// For each hash of three bytes, the latest position with it.
+    head3: Box<[u32; 1 << HASH3_BITS]>,
     /// For each position (modulo the window), the previous one with the
     /// same hash.
-    prev: Vec<u32>,
+    prev: Box<[u32; WINDOW]>,
     symbols: Vec<Symbol>,
     lit_freq: [u32; LIT_SYMBOLS],
     dist_freq: [u32; DIST_SYMBOLS],
     block_start: usize,
+    /// The bits each symbol cost in the last block written.
+    cost: Costs,
+}
+
+/// Bits per symbol, to judge whether a match is worth its bits.
+struct Costs {
+    lit: [u8; LIT_SYMBOLS],
+    dist: [u8; DIST_SYMBOLS],
+}
+
+impl Costs {
+    /// Before any block: the fixed codes' lengths.
+    fn fixed() -> Costs {
+        let mut lit = [0; LIT_SYMBOLS];
+        lit.copy_from_slice(&fixed_lit_lengths()[..LIT_SYMBOLS]);
+        Costs {
+            lit,
+            dist: [5; DIST_SYMBOLS],
+        }
+    }
+
+    /// A block's code lengths; symbols it didn't use are taken to be
+    /// costly, but not out of reach.
+    fn set(&mut self, lit: &[u8], dist: &[u8]) {
+        for (c, &l) in self.lit.iter_mut().zip(lit) {
+            *c = if l == 0 { 13 } else { l };
+        }
+        for (c, &l) in self.dist.iter_mut().zip(dist) {
+            *c = if l == 0 { 13 } else { l };
+        }
+    }
 }
 
 impl<'a> Compressor<'a> {
@@ -207,39 +256,92 @@ impl<'a> Compressor<'a> {
         Compressor {
             data,
             cfg,
-            head: vec![NONE; 1 << HASH_BITS],
-            prev: vec![NONE; WINDOW],
+            head: table(),
+            head3: table(),
+            prev: table(),
             symbols: Vec::with_capacity(BLOCK_SYMBOLS),
             lit_freq: [0; LIT_SYMBOLS],
             dist_freq: [0; DIST_SYMBOLS],
             block_start: 0,
+            cost: Costs::fixed(),
         }
     }
 
     #[inline]
     fn hash(&self, pos: usize) -> usize {
-        let d = self.data;
-        let v = (d[pos] as u32) | ((d[pos + 1] as u32) << 8) | ((d[pos + 2] as u32) << 16);
-        (v.wrapping_mul(0x9E37_79B1) >> (32 - HASH_BITS)) as usize
+        (load32(self.data, pos).wrapping_mul(0x9E37_79B1) >> (32 - HASH_BITS)) as usize
     }
 
-    /// Enters `pos` in its hash chain, and gives the position before it in
-    /// the chain.
+    /// Enters `pos` in its hash chain and the three-byte table, and gives
+    /// the positions before it in each: where to look for its matches.
     #[inline]
-    fn insert(&mut self, pos: usize) -> u32 {
-        if pos + MIN_MATCH > self.data.len() {
-            return NONE;
+    fn insert(&mut self, pos: usize) -> Candidates {
+        let data = self.data;
+        if pos + HASH_LEN > data.len() {
+            return Candidates {
+                chain: NONE,
+                three: NONE,
+            };
         }
+        let v = load32(data, pos);
+        let h3 = ((v << 8).wrapping_mul(0x9E37_79B1) >> (32 - HASH3_BITS)) as usize;
+        let three = self.head3[h3];
+        self.head3[h3] = pos as u32;
         let h = self.hash(pos);
         let before = self.head[h];
         self.prev[pos % WINDOW] = before;
         self.head[h] = pos as u32;
-        before
+        Candidates {
+            chain: before,
+            three,
+        }
     }
 
-    /// The longest match for `pos` along the chain from `cand`, longer
-    /// than `at_least`: (length, distance), or length 0.
+    /// The longest match for `pos` worth having, longer than `at_least`:
+    /// (length, distance), or length 0.
     fn longest_match(
+        &self,
+        pos: usize,
+        cands: Candidates,
+        at_least: usize,
+        chain: usize,
+    ) -> (usize, usize) {
+        let found = self.chain_match(pos, cands.chain, at_least, chain);
+        if found.0 > 0 || at_least >= MIN_MATCH {
+            return found;
+        }
+        // A near three-byte match, if it costs fewer bits than its
+        // literals.
+        let data = self.data;
+        let c = cands.three as usize;
+        if cands.three == NONE
+            || c >= pos
+            || pos - c > TOO_FAR
+            || pos + MIN_MATCH > data.len()
+            || data[c..c + MIN_MATCH] != data[pos..pos + MIN_MATCH]
+        {
+            return (0, 0);
+        }
+        let dist = pos - c;
+        let dc = dist_code(dist);
+        let as_match = self.cost.lit[257 + LEN_CODE[MIN_MATCH] as usize] as u32
+            + self.cost.dist[dc] as u32
+            + DIST_EXTRA[dc] as u32;
+        let as_literals: u32 = data[pos..pos + MIN_MATCH]
+            .iter()
+            .map(|&b| self.cost.lit[b as usize] as u32)
+            .sum();
+        if as_match < as_literals {
+            (MIN_MATCH, dist)
+        } else {
+            (0, 0)
+        }
+    }
+
+    /// The longest match for `pos` along the hash chain from `cand`,
+    /// longer than `at_least` (and than 3): (length, distance), or
+    /// length 0.
+    fn chain_match(
         &self,
         pos: usize,
         mut cand: u32,
@@ -248,18 +350,25 @@ impl<'a> Compressor<'a> {
     ) -> (usize, usize) {
         let data = self.data;
         let max_len = (data.len() - pos).min(MAX_MATCH);
-        if max_len < MIN_MATCH {
+        let mut best = at_least.max(HASH_LEN - 1);
+        if max_len <= best {
             return (0, 0);
         }
-        let mut best = at_least.max(MIN_MATCH - 1);
+        let first = load32(data, pos);
+        let mut end = load32(data, pos + best - 3);
         let mut best_dist = 0;
         let mut chain = chain;
+        // Every candidate is before `pos` and older than the one before it.
+        // A position's link is overwritten when the one a window later is
+        // entered, and positions up to `pos + 1` are: links of positions
+        // from `limit` on are their own.
+        let limit = (pos + 2).saturating_sub(WINDOW);
         while cand != NONE && chain > 0 {
             let c = cand as usize;
-            if c >= pos || pos - c > WINDOW {
+            if c < limit {
                 break;
             }
-            if best < max_len && data[c + best] == data[pos + best] && data[c] == data[pos] {
+            if load32(data, c + best - 3) == end && load32(data, c) == first {
                 let len = match_len(data, c, pos, max_len);
                 if len > best {
                     best = len;
@@ -267,16 +376,13 @@ impl<'a> Compressor<'a> {
                     if len >= self.cfg.nice || len == max_len {
                         break;
                     }
+                    end = load32(data, pos + best - 3);
                 }
             }
-            let next = self.prev[c % WINDOW];
-            if next != NONE && next as usize >= c {
-                break;
-            }
-            cand = next;
+            cand = self.prev[c % WINDOW];
             chain -= 1;
         }
-        if best_dist == 0 || (best == MIN_MATCH && best_dist > TOO_FAR) {
+        if best_dist == 0 {
             (0, 0)
         } else {
             (best, best_dist)
@@ -372,6 +478,7 @@ impl<'a> Compressor<'a> {
             header.write(w);
             self.write_symbols(w, &lit_dyn, &dist_dyn);
         }
+        self.cost.set(&lit_dyn, &dist_dyn);
 
         self.symbols.clear();
         self.lit_freq = [0; LIT_SYMBOLS];
@@ -413,6 +520,21 @@ impl<'a> Compressor<'a> {
         }
         w.put(lit_codes[END_OF_BLOCK] as u32, lit[END_OF_BLOCK] as u32);
     }
+}
+
+/// A table of `N` entries, none of them a position.
+fn table<const N: usize>() -> Box<[u32; N]> {
+    vec![NONE; N]
+        .into_boxed_slice()
+        .try_into()
+        .unwrap_or_else(|_| unreachable!())
+}
+
+/// The four bytes at `i`, little-endian.
+#[inline]
+fn load32(data: &[u8], i: usize) -> u32 {
+    let b = &data[i..i + 4];
+    u32::from_le_bytes([b[0], b[1], b[2], b[3]])
 }
 
 /// The length of the match between `data[a..]` and `data[b..]`, `a < b`,

@@ -22,6 +22,7 @@ use crate::tables::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     max_output: usize,
+    expected: usize,
 }
 
 impl Limits {
@@ -29,12 +30,37 @@ impl Limits {
     pub const fn new() -> Limits {
         Limits {
             max_output: usize::MAX,
+            expected: 0,
         }
     }
 
     /// At most `bytes` of output: more is [`ErrorKind::OutputLimit`].
     pub const fn max_output(self, bytes: usize) -> Limits {
-        Limits { max_output: bytes }
+        Limits {
+            max_output: bytes,
+            ..self
+        }
+    }
+
+    /// The output is expected to be `bytes` long (a PNG decoder, say,
+    /// knows its image's size): room for it is made at once, instead of
+    /// growing the output as it's written. A wrong guess costs only time
+    /// and memory, and no more than [`max_output`](Limits::max_output) is
+    /// ever made room for.
+    ///
+    /// ```
+    /// use forgo_lib_deflate::{Level, Limits, decompress_with};
+    ///
+    /// let data = vec![7u8; 50_000];
+    /// let packed = forgo_lib_deflate::compress(&data, Level::DEFAULT);
+    /// let out = decompress_with(&packed, Limits::new().expect_output(data.len())).unwrap();
+    /// assert_eq!(out.data, data);
+    /// ```
+    pub const fn expect_output(self, bytes: usize) -> Limits {
+        Limits {
+            expected: bytes,
+            ..self
+        }
     }
 
     /// The most output allowed.
@@ -199,6 +225,12 @@ pub(crate) fn inflate(input: &[u8], limits: Limits, out: &mut Vec<u8>) -> Result
     // `out[..pos]` is the output; the rest is room, kept from block to
     // block so that it's zeroed once.
     let mut pos = out.len();
+    // The expected output is the whole of it (earlier gzip members
+    // included), with room for the fast loop past its end.
+    let room = limits.expected.min(limits.max_output).saturating_add(SLACK);
+    if limits.expected > 0 && out.len() < room {
+        out.resize(room, 0);
+    }
     let result = blocks(input, limits, out, &mut pos);
     out.truncate(pos);
     result

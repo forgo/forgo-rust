@@ -12,7 +12,8 @@ Adler-32 checksums they use. No dependencies, no `unsafe`, `no_std` (with
 - **Safe on untrusted input.** Never panics on any input, and `Limits` caps
   the output against decompression bombs.
 - **zlib's levels.** 0 (stored) to 9, with zlib's match-finding settings, and
-  each block written in the smallest of its three forms.
+  each block written in the smallest of its three forms. As small as zlib's
+  output or smaller at every level.
 
 ## Install
 

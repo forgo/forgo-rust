@@ -536,7 +536,7 @@ fn decompression(runs: &[Run]) {
     }
     println!("## Decompression\n");
     println!(
-        "MB/s of output, higher is better: every crate decompresses the same stream, C zlib's at level {DECOMPRESS_LEVEL}, and must produce the input. libdeflate and zlib-rs are given an output buffer of the right size (their one-call APIs need one, and a PNG decoder knows the size); the others grow their output as they go. forgo_lib_deflate is timed twice (\"again\"), as a check on the measurement.\n"
+        "MB/s of output, higher is better: every crate decompresses the same stream, C zlib's at level {DECOMPRESS_LEVEL}, and must produce the input. Every crate is told the output's size, as a PNG decoder knows it: forgo_lib_deflate by `Limits::expect_output`, C zlib by the capacity of the `Vec` it writes into, and the others by an output buffer of that size. forgo_lib_deflate is timed twice (\"again\"), as a check on the measurement.\n"
     );
     grid(runs, "decompress", 0, Better::Higher, sig);
     println!();
