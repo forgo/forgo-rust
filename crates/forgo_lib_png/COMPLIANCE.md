@@ -1,21 +1,29 @@
 # Compliance
 
 PNG's specification is the W3C's [PNG (Third
-Edition)](https://www.w3.org/TR/png-3/). Its test images are Willem van
-Schaik's [PngSuite](http://www.schaik.com/pngsuite/) (the 2017 release, 176
-images), fetched by `scripts/fetch-pngsuite.sh`. CI fails if the suite is
-missing (`PNGSUITE_REQUIRED`).
+Edition)](https://www.w3.org/TR/png-3/). CI gates on files built from it:
+`tests/build/` writes PNG files byte by byte as the specification states
+it, with its own CRC-32, Adler-32, stored zlib blocks, filters, Adam7
+passes and sample packing. Nothing comes from this crate's encoder or from
+outside. Willem van Schaik's [PngSuite](http://www.schaik.com/pngsuite/)
+(the 2017 release, 176 images), fetched by `scripts/fetch-pngsuite.sh`, is
+checked weekly by the third-party audit (`.github/workflows/suites.yaml`,
+`PNGSUITE_REQUIRED`).
 
 | Check | Against | Result |
 |---|---|---|
-| Decoding | PngSuite's 162 valid images: every color type and bit depth, interlaced and not, palettes, tRNS, odd sizes, chunk orderings, compression levels, filters and IDAT splits | all decode with the header their names give; interlaced images match their twins, and IDAT-split and compression-level variants match their originals |
-| Pixels | the `png` crate (0.18.1) on the same 162 images, with palettes, low depths and tRNS expanded (`forgo_lib_png_bench`) | identical, sample for sample |
-| Rejection | PngSuite's 14 broken images (`x*`) | each rejected, for its own reason (below) |
-| Encoding | the `png` crate decoding our files: 8 formats × 4 sizes × 4 levels, and every PngSuite image re-encoded | the same pixels as we decode |
-| Round trip | every PngSuite image, re-encoded interlaced and not, keeping its chunks | the same pixels, chunks and places |
+| Decoding | 1,800 files from the specification: every color type and bit depth it allows, at 10 sizes (some leaving Adam7 passes empty or ragged), interlaced and not, under each filter alone and all five in turn | each decodes to the samples written |
+| Image data | one image's IDAT split into chunks of every size (one byte, empty chunks between), and compressed at every level | the same pixels |
+| Palettes and tRNS | palettes of every size a depth allows, with and without tRNS of every length; gray and RGB tRNS colors | as the specification maps them |
+| Malformed files | each rule the specification states, broken: signatures, headers, chunk order, CRCs, palettes, tRNS and image data | each rejected, for its own reason |
+| Pixels | the `png` crate (0.18.1) on 900 of the specification's files, with palettes, low depths and tRNS expanded (`forgo_lib_png_bench`) | identical, sample for sample |
+| Encoding | the `png` crate decoding our files: 8 formats × 4 sizes × 4 levels, and the specification's files re-encoded | the same pixels as we decode |
 | Robustness | every prefix of 16 files (8 formats, interlaced and not), 4,800 flipped bits, 4,800 bytes changed under valid CRCs, 2,000 random files | no panic |
+| PngSuite (weekly) | its 162 valid images, and the `png` crate's pixels on them | all decode with the header their names give; interlaced images match their twins, and IDAT-split and compression-level variants match their originals; identical to the `png` crate's |
+| PngSuite (weekly) | its 14 broken images (`x*`) | each rejected, for its own reason (below) |
+| PngSuite (weekly) | every image, re-encoded interlaced and not, keeping its chunks | the same pixels, chunks and places |
 
-## The broken images
+## PngSuite's broken images
 
 | Image | Damage | Rejected as |
 |---|---|---|

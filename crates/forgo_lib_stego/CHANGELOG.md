@@ -7,4 +7,6 @@ Versioning](https://semver.org).
 
 The first release (not yet published): ±1 matrix embedding (Hamming codes)
 scattered by a keyed permutation, `Capacity`, and `analysis`: chi-square,
-RS and sample pair analysis, noise, JPEG history, and cover checks.
+RS and sample pair analysis (in its full form, summed over every
+difference: the form for pairs differing by one alone fails on noisy
+images), noise, JPEG history, and cover checks.

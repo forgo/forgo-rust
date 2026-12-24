@@ -148,15 +148,6 @@ jobs:
           crates/forgo_lib_languages/scripts/fetch-vscode.sh
           crates/forgo_lib_regex/scripts/fetch-oniguruma-tests.sh
           crates/forgo_lib_regex/scripts/build-oniguruma.sh
-      - name: Fetch Wycheproof's vectors
-        if: matrix.project == 'forgo_lib_crypto'
-        run: crates/forgo_lib_crypto/scripts/fetch-wycheproof.sh
-      - name: Fetch the Kodak photographs
-        if: matrix.project == 'forgo_lib_stego'
-        run: crates/forgo_lib_stego/scripts/fetch-kodak.sh
-      - name: Fetch PngSuite
-        if: matrix.project == 'forgo_lib_png'
-        run: crates/forgo_lib_png/scripts/fetch-pngsuite.sh
       - name: Run tests for ${{ matrix.project }}
         run: cargo make test-project ${{ matrix.project }}
         env:
@@ -173,9 +164,6 @@ jobs:
           COMMONMARK_SPEC_REQUIRED: "1"
           GFM_SPEC_REQUIRED: "1"
           ZLIB_ORACLE_REQUIRED: "1"
-          PNGSUITE_REQUIRED: "1"
-          WYCHEPROOF_REQUIRED: "1"
-          KODAK_REQUIRED: "1"
       - name: Build the WebAssembly package; test it in Node and a browser
         if: matrix.project == 'forgo_lib_syntax_highlight_wasm'
         run: |
@@ -235,7 +223,8 @@ jobs:
     # that every highlighter writes every input it has the language of; the
     # DEFLATE bench's, that every crate reads every other's streams and
     # judges damaged ones as C zlib does; the PNG bench's, that
-    # forgo_lib_png decodes every PngSuite image to the png crate's pixels.
+    # forgo_lib_png decodes files built from the PNG specification to the
+    # png crate's pixels (PngSuite: .github/workflows/suites.yaml).
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -259,9 +248,6 @@ jobs:
       - name: Fetch the Silesia files
         if: matrix.bench == 'forgo_lib_deflate_bench'
         run: crates/forgo_lib_deflate_bench/scripts/fetch-inputs.sh
-      - name: Fetch PngSuite
-        if: matrix.bench == 'forgo_lib_png_bench'
-        run: crates/forgo_lib_png/scripts/fetch-pngsuite.sh
       - name: Fetch the toml-test suite
         if: matrix.bench == 'forgo_lib_toml_bench'
         run: crates/forgo_lib_toml/scripts/fetch-toml-test.sh
@@ -289,7 +275,6 @@ jobs:
           JSON_TEST_SUITE_REQUIRED: "1"
           COMMONMARK_SPEC_REQUIRED: "1"
           GFM_SPEC_REQUIRED: "1"
-          PNGSUITE_REQUIRED: "1"
         run: cargo test --release --locked
 
   dependencies:

@@ -1,0 +1,83 @@
+# Run the libraries against other people's test suites and data: an audit
+# beside CI, not part of it. CI's tests gate on suites this repo builds
+# itself (the specifications written out as tests, reference
+# implementations, simulated photographs), so a merge never waits on a
+# third party's server. This workflow checks the same code against the
+# outside world's suites: weekly, and by hand from the Actions tab.
+#
+# Each suite is cached under the hash of its fetch script, which pins its
+# release and the SHA-256 of every file, so a run reaches the suite's host
+# only when the pin changes. The cache is saved as soon as the fetch
+# succeeds, before the tests run, so a failing run doesn't fetch again
+# when it's re-run.
+#
+# A failure here doesn't block anything: it's a finding to look into.
+
+name: Third-party suites
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    name: ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: PngSuite
+            project: forgo_lib_png
+            script: crates/forgo_lib_png/scripts/fetch-pngsuite.sh
+            data: crates/forgo_lib_png/tests/pngsuite-data
+            bench: forgo_lib_png_bench
+          - suite: Wycheproof
+            project: forgo_lib_crypto
+            script: crates/forgo_lib_crypto/scripts/fetch-wycheproof.sh
+            data: crates/forgo_lib_crypto/tests/wycheproof-data
+          - suite: Kodak
+            project: forgo_lib_stego
+            script: crates/forgo_lib_stego/scripts/fetch-kodak.sh
+            data: crates/forgo_lib_stego/tests/kodak-data
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore ${{ matrix.suite }} from the cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ matrix.data }}
+          key: suite-${{ matrix.suite }}-${{ hashFiles(matrix.script) }}
+      - name: Fetch ${{ matrix.suite }}
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ${{ matrix.script }}
+      - name: Save ${{ matrix.suite }} to the cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ matrix.data }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Rust setup
+        uses: ./.github/actions/setup-rust
+      - name: Run ${{ matrix.project }}'s tests with ${{ matrix.suite }}
+        run: cargo make test-project ${{ matrix.project }}
+        env:
+          # Fail instead of skipping without the data.
+          PNGSUITE_REQUIRED: "1"
+          WYCHEPROOF_REQUIRED: "1"
+          KODAK_REQUIRED: "1"
+      - name: Set up Rust for ${{ matrix.bench }}
+        if: matrix.bench
+        uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
+        with:
+          rust-src-dir: crates/${{ matrix.bench }}
+      - name: Run ${{ matrix.bench }}'s differential tests with ${{ matrix.suite }}
+        if: matrix.bench
+        working-directory: crates/${{ matrix.bench }}
+        env:
+          PNGSUITE_REQUIRED: "1"
+        run: cargo test --release --locked --test differential

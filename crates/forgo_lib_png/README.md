@@ -7,10 +7,11 @@ keeping the chunks a file carries. Built on
 [forgo_lib_image](../forgo_lib_image). No dependencies outside this
 repository, no `unsafe`, `no_std` (with `alloc`).
 
-- **Decodes all of PngSuite.** Every color type and bit depth, palettes and
-  tRNS, Adam7 interlacing. Each of the suite's 162 valid images decodes to
-  the same pixels as the `png` crate, and each of its 14 broken ones is
-  rejected for its own reason ([COMPLIANCE.md](COMPLIANCE.md)).
+- **Decodes every image the specification allows.** Every color type and
+  bit depth, palettes and tRNS, Adam7 interlacing: tested on 1,800 files
+  built byte by byte from the specification, which decode to the samples
+  written (and to the `png` crate's pixels), and on all of PngSuite. Each malformed
+  file is rejected for its own reason ([COMPLIANCE.md](COMPLIANCE.md)).
 - **Safe on untrusted input.** It never panics on damaged input. `Limits`
   caps how much image data it makes room for, and the cap is checked before
   anything is decompressed.
