@@ -5,12 +5,17 @@ edition = "2024"
 rust-version = "1.88"
 publish = false
 license = "MIT"
-description = "Library crate: forgo_lib_stego"
+description = "Steganography in image samples, made hard to detect: ±1 matrix embedding scattered by a key, with the classic detectors (chi-square, RS, sample pair analysis) and cover checks. No dependencies outside this repository, no unsafe."
+keywords = ["steganography", "steganalysis", "image", "lsb"]
+categories = ["multimedia::images", "cryptography"]
 repository = "https://github.com/forgo/forgo-rust"
 readme = "README.md"
 
 [dependencies]
 forgo_lib_image = { path = "../forgo_lib_image" }
+
+[dev-dependencies]
+forgo_lib_png = { path = "../forgo_lib_png" }
 
 [package.metadata.docs.rs]
 all-features = true

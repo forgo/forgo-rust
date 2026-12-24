@@ -51,6 +51,11 @@ opt-level = 2
 opt-level = 2
 [profile.test.package.forgo_lib_deflate]
 opt-level = 2
+# The steganalysis tests embed in and analyze 24 photographs.
+[profile.test.package.forgo_lib_stego]
+opt-level = 2
+[profile.test.package.forgo_lib_image]
+opt-level = 2
 
 # The WebAssembly packages (each one's scripts/build.sh): the whole program
 # optimized as one, which makes the module 9% smaller and the highlighting

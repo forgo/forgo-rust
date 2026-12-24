@@ -151,6 +151,9 @@ jobs:
       - name: Fetch Wycheproof's vectors
         if: matrix.project == 'forgo_lib_crypto'
         run: crates/forgo_lib_crypto/scripts/fetch-wycheproof.sh
+      - name: Fetch the Kodak photographs
+        if: matrix.project == 'forgo_lib_stego'
+        run: crates/forgo_lib_stego/scripts/fetch-kodak.sh
       - name: Fetch PngSuite
         if: matrix.project == 'forgo_lib_png'
         run: crates/forgo_lib_png/scripts/fetch-pngsuite.sh
@@ -172,6 +175,7 @@ jobs:
           ZLIB_ORACLE_REQUIRED: "1"
           PNGSUITE_REQUIRED: "1"
           WYCHEPROOF_REQUIRED: "1"
+          KODAK_REQUIRED: "1"
       - name: Build the WebAssembly package; test it in Node and a browser
         if: matrix.project == 'forgo_lib_syntax_highlight_wasm'
         run: |

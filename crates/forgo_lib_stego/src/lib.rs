@@ -38,25 +38,21 @@
 //! The crate doesn't depend on cryptography: the caller supplies the keyed
 //! order and the random choice of direction as [`Source`]s. Encrypt the
 //! message first, so the bits embedded are indistinguishable from random.
-//! No dependencies outside this repository, no `unsafe`, `no_std` (with
-//! `alloc`).
+//! [`analysis`] has the detectors that check it, and checks covers.
+//! No dependencies outside this repository, no `unsafe`.
 
-#![no_std]
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
-
-extern crate alloc;
 
 /// The README's examples, compiled and run as doctests.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 pub struct ReadmeDoctests;
 
+pub mod analysis;
 mod order;
 
-use alloc::vec;
-use alloc::vec::Vec;
 use core::fmt;
 
 use forgo_lib_image::{Channels, Image};
@@ -104,7 +100,7 @@ impl fmt::Display for Error {
     }
 }
 
-impl core::error::Error for Error {}
+impl std::error::Error for Error {}
 
 /// What an image can hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
