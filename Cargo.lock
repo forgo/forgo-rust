@@ -68,6 +68,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "forgo_lib_deflate"
+version = "0.0.0"
+
+[[package]]
 name = "forgo_lib_json"
 version = "0.0.0"
 dependencies = [
