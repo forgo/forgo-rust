@@ -199,7 +199,46 @@ benchmarks prove it.
 | Syntax trees and queries | Behind | A spike, then trees for TypeScript and JavaScript, then Python, behind the structure API the editor already uses |
 | Cold starts for some languages, download size | Behind | Budgets per language |
 
+**On hold: independence from VS Code.** The engines are ours; what
+comes from VS Code is data and a yardstick: 83 grammars, 7 themes, the
+real Oniguruma as the regex oracle (archived in April 2025), 391 ported
+tests, its command IDs and setting names, and the promise to behave
+"exactly as VS Code". A path to owning the editor's behaviour outright,
+cheapest first:
+
+1. **Editor behaviour as our own specification.** The 391 ported tests
+   rewritten as documented behaviour of ours (cursor movement, word
+   boundaries, indentation). VS Code's command IDs and keybindings stay as
+   an optional keymap preset.
+2. **Our own themes.** The role palette is already the default; add more of
+   ours, and make VS Code's themes an import.
+3. **Our own grammars.** Our own grammar format for the 15 to 20 most-used
+   languages, and syntax trees for a few. TextMate grammars stay loadable,
+   brought by users, but nothing derived from VS Code ships. Tests are our
+   own fixtures and properties (incremental highlighting equals a full
+   re-highlight). Until a language has its own grammar, it keeps the
+   TextMate one, so nothing regresses meanwhile. Months, for broad
+   coverage.
+4. **A regex dialect of our own.** Once the grammars are ours, Oniguruma's
+   meaning matters only for imported grammars. Specify the dialect, and
+   check it against a reference matcher written from that specification,
+   as `forgo_lib_crypto` checks its providers. Oniguruma moves to the
+   weekly third-party audit.
+5. **The claims, last.** "VS Code-compatible" becomes a feature, not the
+   definition.
+
+Whatever happens to this plan, two grammars ship without the licence texts
+they cite (`text.tex.markdown_latex_combined` and
+`source.cpp.embedded.latex`): add the texts or drop the grammars.
+
 ## Decisions
+
+2026-12-24 (the user):
+- CI's gating tests use only data this repository builds itself.
+  Third-party suites run in a weekly, cached audit
+  (`.github/workflows/suites.yaml`).
+- Independence from VS Code is documented above and on hold, behind
+  refining the libraries and adding new ones.
 
 2026-12-17 (the user):
 - The crate map and names above.
