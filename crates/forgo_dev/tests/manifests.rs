@@ -342,3 +342,27 @@ fn deps_check() {
         "{e}"
     );
 }
+
+#[test]
+fn deps_check_limits_who_depends_on_a_crate() {
+    let s = Scratch::new("deps-only");
+    let lock = s.read("Cargo.lock");
+    let with = |user: &str| {
+        format!(
+            "{lock}\n[[package]]\nname = \"{user}\"\nversion = \"0.0.0\"\ndependencies = [\n \"zeroize\",\n]\n\n[[package]]\nname = \"zeroize\"\nversion = \"1.9.1\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n"
+        )
+    };
+    s.write(
+        ".github/allowed-dependencies.txt",
+        "zeroize only: forgo_lib_crypto  # keys\n",
+    );
+    s.write("Cargo.lock", &with("forgo_lib_crypto"));
+    assert!(s.ok(&["deps", "check"]).contains("1 third-party crates"));
+    s.write("Cargo.lock", &with("forgo_lib_other"));
+    let e = s.fails(&["deps", "check"]);
+    assert!(
+        matches!(&e, forgo_dev::Error::Unmet(r)
+            if r.contains("forgo_lib_other depends on zeroize, which only forgo_lib_crypto may")),
+        "{e}"
+    );
+}

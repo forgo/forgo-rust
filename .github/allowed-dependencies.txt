@@ -5,7 +5,13 @@
 #
 # - serde, for the libraries' optional `serde` feature: serde_core (the
 #   traits) when it's on, and serde with serde_derive for their tests;
-# - wasm-bindgen, for crates made with `cargo x new wasm`.
+# - wasm-bindgen, for crates made with `cargo x new wasm`;
+# - cryptography, for forgo_lib_crypto alone: this repository writes none of
+#   its own. RustCrypto's chacha20poly1305 and chacha20 (XChaCha20-Poly1305,
+#   HChaCha20, ChaCha20), getrandom (the system's secure random numbers)
+#   and zeroize (clearing keys), at the versions bowline vets and locks.
+#   Only forgo_lib_crypto may depend on them, and only crates that need
+#   encryption may depend on forgo_lib_crypto.
 #
 # These are the crates they pull in (Cargo.lock records optional and
 # development dependencies too). Adding a name here is a deliberate
@@ -29,3 +35,25 @@ wasm-bindgen
 wasm-bindgen-macro
 wasm-bindgen-macro-support
 wasm-bindgen-shared
+
+# Cryptography (forgo_lib_crypto): these crates and what they pull in.
+# `only:` keeps every workspace crate but forgo_lib_crypto from
+# depending on any of them directly.
+aead only: forgo_lib_crypto
+block-buffer only: forgo_lib_crypto
+chacha20 only: forgo_lib_crypto
+chacha20poly1305 only: forgo_lib_crypto
+cipher only: forgo_lib_crypto
+cmov only: forgo_lib_crypto
+cpufeatures only: forgo_lib_crypto
+crypto-common only: forgo_lib_crypto
+ctutils only: forgo_lib_crypto
+getrandom only: forgo_lib_crypto
+hybrid-array only: forgo_lib_crypto
+inout only: forgo_lib_crypto
+libc only: forgo_lib_crypto
+poly1305 only: forgo_lib_crypto
+r-efi only: forgo_lib_crypto
+typenum only: forgo_lib_crypto
+universal-hash only: forgo_lib_crypto
+zeroize only: forgo_lib_crypto
