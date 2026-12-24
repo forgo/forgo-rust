@@ -85,3 +85,7 @@ crates/forgo_lib_png/tests/pngsuite-data/
 # Wycheproof's test vectors at a pinned commit (fetched, not committed;
 # Apache-2.0). To set up: crates/forgo_lib_crypto/scripts/fetch-wycheproof.sh
 crates/forgo_lib_crypto/tests/wycheproof-data/
+
+# The Kodak photographs (fetched, not committed; released by Kodak for
+# unrestricted use). To set up: crates/forgo_lib_stego/scripts/fetch-kodak.sh
+crates/forgo_lib_stego/tests/kodak-data/
