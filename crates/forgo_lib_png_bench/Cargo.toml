@@ -1,0 +1,37 @@
+# Comparisons of forgo_lib_png with the png crate (the decoder and encoder
+# the image crate uses): the same pixels from every PngSuite image, each
+# reading the other's files, and decode and encode speed and size.
+#
+# Not a member of the root workspace (see the root Cargo.toml `exclude`):
+# it has its own [workspace] and Cargo.lock, so the png crate never appears
+# in the main lockfile. forgo_lib_png itself stays dependency-free.
+#
+#   cargo test --release --manifest-path crates/forgo_lib_png_bench/Cargo.toml
+#   cargo run --release --manifest-path crates/forgo_lib_png_bench/Cargo.toml --bin quick
+#
+# See README.md.
+
+[package]
+name = "forgo_lib_png_bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+forgo_lib_png = { path = "../forgo_lib_png" }
+forgo_lib_image = { path = "../forgo_lib_image" }
+forgo_lib_deflate = { path = "../forgo_lib_deflate" }
+png = "=0.18.1"
+
+# Cargo's release defaults, written out so every benchmark crate builds the
+# same way, plus line tables for profilers.
+[profile.release]
+opt-level = 3
+debug = 1
+lto = false
+codegen-units = 16
+incremental = false
+panic = "unwind"

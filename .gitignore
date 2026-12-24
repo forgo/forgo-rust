@@ -51,6 +51,7 @@ crates/forgo_lib_toml_bench/inputs/
 crates/forgo_lib_deflate_bench/inputs/
 crates/forgo_lib_json_bench/inputs/
 crates/forgo_lib_markdown_bench/inputs/
+crates/forgo_lib_png_bench/inputs/
 crates/forgo_lib_syntax_highlight_bench/inputs/
 
 # JSONTestSuite at a pinned commit (fetched, not committed). To set up:
@@ -76,3 +77,7 @@ crates/forgo_lib_syntax_highlight/theme-data/
 # (scripts/build-oniguruma.sh builds Oniguruma into target/.)
 crates/forgo_lib_languages/vscode-data/
 crates/forgo_lib_regex/tests/oniguruma-data/
+
+# PngSuite (fetched, not committed; free to redistribute). To set up:
+# crates/forgo_lib_png/scripts/fetch-pngsuite.sh
+crates/forgo_lib_png/tests/pngsuite-data/
