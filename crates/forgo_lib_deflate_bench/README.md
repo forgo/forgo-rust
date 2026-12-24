@@ -32,6 +32,7 @@ can't be published.
 | zlib-rs | 0.6.10 | a Rust port of zlib (`unsafe`, SIMD) |
 | miniz_oxide | 0.9.1 | safe Rust, flate2's default backend |
 | libdeflate (C) | 1.27 (libdeflater 1.27.1) | whole-buffer only, and the fastest |
+| zopfli | 0.8.4 | Zopfli in Rust: optimal parsing only, and no decoder |
 | fdeflate | 0.3.7 | safe Rust, made for PNG; one compression setting |
 
 Every crate works in the zlib format (RFC 1950), the format PNG stores its
@@ -73,7 +74,9 @@ The measuring is shared with the other benchmarks
 - **Agreement**: every crate's streams read by every crate, and streams with
   one bit flipped judged as C zlib judges them. `tests/differential.rs`
   checks both in CI.
-- **Compression**: size and speed at levels 1, 6 and 9.
+- **Compression**: size and speed at levels 1, 6 and 9, and at level 10:
+  each crate's optimal parsing (forgo_lib_deflate's `Level::OPTIMAL`,
+  zopfli, libdeflate's level 12).
 - **Decompression**: speed on C zlib's level-6 streams.
 - **Memory**: allocations and peak heap, for compressing and for
   decompressing.

@@ -81,6 +81,13 @@ const SCORED: &[Scored] = &[
         bytes,
     ),
     scored(
+        "compress-10",
+        1,
+        "Compressed size, level 10 (optimal)",
+        Better::Lower,
+        bytes,
+    ),
+    scored(
         "compress-1",
         0,
         "Compress, level 1, MB/s",
@@ -98,6 +105,13 @@ const SCORED: &[Scored] = &[
         "compress-9",
         0,
         "Compress, level 9, MB/s",
+        Better::Higher,
+        sig,
+    ),
+    scored(
+        "compress-10",
+        0,
+        "Compress, level 10 (optimal), MB/s",
         Better::Higher,
         sig,
     ),
@@ -221,7 +235,7 @@ fn measure(args: &Args) -> Run {
         run.section("decompress", 2.0, || {
             let mut jobs = Vec::new();
             for input in &inputs {
-                for c in CONTENDERS {
+                for c in CONTENDERS.iter().filter(|c| c.decompress.is_some()) {
                     jobs.push(job(&m, "decompress", c.name, input, &[], quick));
                     if c.name == FORGO {
                         jobs.push(job(&m, "decompress", AGAIN, input, &[], quick));
@@ -253,7 +267,7 @@ fn measure(args: &Args) -> Run {
         run.section("decompress-memory", 2.0, || {
             let mut jobs = Vec::new();
             for input in &inputs {
-                for c in CONTENDERS {
+                for c in CONTENDERS.iter().filter(|c| c.decompress.is_some()) {
                     jobs.push(job(&mm, "decompress-memory", c.name, input, &[], quick));
                 }
             }
@@ -318,6 +332,12 @@ fn probe_list() -> Vec<probes::Probe> {
             "libdeflate (C)",
             "libdeflater = \"=1.27.1\"",
             "    let mut c = libdeflater::Compressor::new(libdeflater::CompressionLvl::new(6).expect(\"level\"));\n    let mut packed = vec![0u8; c.zlib_compress_bound(data.len())];\n    let n = c.zlib_compress(&data, &mut packed).expect(\"compress\");\n    packed.truncate(n);\n    let mut out = vec![0u8; data.len()];\n    let n = libdeflater::Decompressor::new().zlib_decompress(&packed, &mut out).expect(\"valid\");\n    out.truncate(n);",
+        ),
+        probe(
+            "zopfli",
+            "zopfli (compresses only)",
+            "zopfli = { version = \"=0.8.4\", default-features = false, features = [\"std\", \"zlib\"] }",
+            "    let mut packed = Vec::new();\n    zopfli::compress(zopfli::Options::default(), zopfli::Format::Zlib, &data[..], &mut packed).expect(\"compress\");\n    let out = &data;",
         ),
         probe(
             "fdeflate",
@@ -478,7 +498,7 @@ fn crates_table() {
         println!("| {} | {} | {} |", c.name, c.version, c.about);
     }
     println!(
-        "\nAll of them work in the zlib format (RFC 1950), the one PNG holds its pixels in. fdeflate has one compression setting, scored as level 1.\n"
+        "\nAll of them work in the zlib format (RFC 1950), the one PNG holds its pixels in. fdeflate has one compression setting, scored as level 1; zopfli only compresses, at level 10.\n"
     );
 }
 
@@ -518,13 +538,23 @@ fn compression(runs: &[Run]) {
     );
     for &level in LEVELS {
         let section = format!("compress-{level}");
+        let title = if level == 10 {
+            "Level 10 (optimal parsing)".to_string()
+        } else {
+            format!("Level {level}")
+        };
         if !has(runs, &section) {
-            not_measured(&format!("Level {level}"));
+            not_measured(&title);
             continue;
         }
-        println!("### Level {level}: compressed size\n\nBytes, lower is better.\n");
+        if level == 10 {
+            println!(
+                "Level 10 is each crate's optimal parsing: forgo_lib_deflate's `Level::OPTIMAL`, zopfli with its default 15 iterations, and libdeflate's level 12.\n"
+            );
+        }
+        println!("### {title}: compressed size\n\nBytes, lower is better.\n");
         grid(runs, &section, 1, Better::Lower, bytes);
-        println!("\n### Level {level}: speed\n\nMB/s of input, higher is better.\n");
+        println!("\n### {title}: speed\n\nMB/s of input, higher is better.\n");
         grid(runs, &section, 0, Better::Higher, sig);
         println!();
     }

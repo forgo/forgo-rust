@@ -94,7 +94,7 @@ fn zlib_reads_our_streams() {
         INPUTS.iter().map(|&n| (n.to_string(), input(n))).collect();
     all.extend(extra.drain(..).map(|(n, d)| (n.to_string(), d)));
     for (name, data) in &all {
-        for level in 0..=9 {
+        for level in 0..=10 {
             let level = Level::new(level).unwrap();
             for (format, bytes) in [
                 ("raw", forgo_lib_deflate::compress(data, level)),
