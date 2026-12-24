@@ -24,6 +24,7 @@ members = [
 # crates/*_bench/Cargo.toml and crates/forgo_bench_harness/Cargo.toml.
 exclude = [
     "crates/forgo_bench_harness",
+    "crates/forgo_lib_deflate_bench",
     "crates/forgo_lib_json_bench",
     "crates/forgo_lib_markdown_bench",
     "crates/forgo_lib_semver_bench",
