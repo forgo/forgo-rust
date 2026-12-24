@@ -81,3 +81,7 @@ crates/forgo_lib_regex/tests/oniguruma-data/
 # PngSuite (fetched, not committed; free to redistribute). To set up:
 # crates/forgo_lib_png/scripts/fetch-pngsuite.sh
 crates/forgo_lib_png/tests/pngsuite-data/
+
+# Wycheproof's test vectors at a pinned commit (fetched, not committed;
+# Apache-2.0). To set up: crates/forgo_lib_crypto/scripts/fetch-wycheproof.sh
+crates/forgo_lib_crypto/tests/wycheproof-data/

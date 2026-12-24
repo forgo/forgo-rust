@@ -18,6 +18,7 @@ alternatives. [ARCHITECTURE.md](ARCHITECTURE.md) maps how they fit.
 | [forgo_lib_deflate](crates/forgo_lib_deflate) | DEFLATE, zlib and gzip: compression at zlib's levels, decompression that never panics, output limits, CRC-32 and Adler-32 | 88 streams zlib wrote decode; zlib decodes all 330 of ours | zlib's sizes or smaller at every level |
 | [forgo_lib_image](crates/forgo_lib_image) | Images in memory: gray, gray and alpha, RGB and RGBA at 8 or 16 bits, with exact conversions | PNG's scaling rules and BT.601, on every value | |
 | [forgo_lib_png](crates/forgo_lib_png) | PNG: decodes every kind of image, encodes with adaptive filters, keeps a file's chunks where they were, limits for untrusted files | all 176 PngSuite images: the same pixels as the `png` crate, and each broken one rejected | encoding faster and smaller than `png`'s default; decoding 1.3–1.5× slower ([bench](crates/forgo_lib_png_bench)) |
+| [forgo_lib_crypto](crates/forgo_lib_crypto) | Encryption from audited crates: XChaCha20-Poly1305, keys that clear themselves, subkeys, keyed random streams, the system's random numbers | Wycheproof's 315 XChaCha20-Poly1305 vectors; the RFC 8439 and XChaCha draft vectors | RustCrypto's speed |
 | [forgo_lib_regex](crates/forgo_lib_regex) | Regular expressions with Oniguruma's syntax and meaning: lookaround, back references, Unicode; lazy DFAs and pattern sets | the real Oniguruma on every pattern of VS Code's grammars (161,672 searches, identical); Oniguruma's own tests | what lets the highlighter tokenize ahead of tree-sitter |
 | [forgo_lib_text](crates/forgo_lib_text) | Text being edited: lines kept with their breaks, edits that say which lines they replaced, columns in bytes or UTF-16 | 6,000 random edits against plain string replacement | |
 | [forgo_lib_languages](crates/forgo_lib_languages) | VS Code's languages: 72 found by name, file or first line, their TextMate grammars and their editing rules, one feature each | the language VS Code colours each of its 109 colorize fixtures as | a first lookup in 7 µs |
@@ -57,10 +58,16 @@ features.
 The libraries use only the standard library. Their `serde` feature is
 optional, and adds serde_core (serde's traits) alone. CI fails on any
 crate in `Cargo.lock` that isn't listed in
-`.github/allowed-dependencies.txt` (`cargo x deps check`): serde's crates
-(for that feature and its tests) and wasm-bindgen (for `cargo x new wasm`
-crates) are the only ones, so adding anything else is a deliberate edit
-to it.
+`.github/allowed-dependencies.txt` (`cargo x deps check`), so adding a
+crate is a deliberate edit to it. There are three such exceptions:
+
+- serde's crates, for that feature and its tests.
+- wasm-bindgen, for `cargo x new wasm` crates.
+- Cryptography, for [forgo_lib_crypto](crates/forgo_lib_crypto) alone:
+  RustCrypto's chacha20poly1305, getrandom and zeroize. Writing one's own
+  ciphers is the wrong kind of independence, so this repository writes
+  none. The list marks these crates `only: forgo_lib_crypto`, and the check
+  fails if any other workspace crate depends on one of them.
 
 The benchmark crates are outside the workspace, with their own
 lockfiles, so the crates they compare against never enter it (CI builds

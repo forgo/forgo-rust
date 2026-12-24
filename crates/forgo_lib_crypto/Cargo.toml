@@ -1,0 +1,25 @@
+[package]
+name = "forgo_lib_crypto"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "Encryption for forgo's tools from audited crates: XChaCha20-Poly1305, keys cleared on drop, HChaCha20 subkeys, keyed ChaCha20 streams, the system's random numbers. No unsafe of its own, no_std."
+keywords = ["xchacha20poly1305", "aead", "encryption", "crypto"]
+categories = ["cryptography", "no-std"]
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+
+[dependencies]
+chacha20 = { version = "=0.10.2", default-features = false, features = ["xchacha", "zeroize"] }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
+getrandom = { version = "=0.4.3", default-features = false }
+zeroize = { version = "=1.9.1", default-features = false }
+
+[dev-dependencies]
+forgo_lib_json = { path = "../forgo_lib_json" }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

@@ -21,6 +21,7 @@ jobs:
           - forgo_lib_cli
           - forgo_lib_code
           - forgo_lib_code_wasm
+          - forgo_lib_crypto
           - forgo_lib_deflate
           - forgo_lib_image
           - forgo_lib_json
@@ -95,6 +96,7 @@ jobs:
           - forgo_lib_cli
           - forgo_lib_code
           - forgo_lib_code_wasm
+          - forgo_lib_crypto
           - forgo_lib_deflate
           - forgo_lib_image
           - forgo_lib_json
@@ -144,6 +146,9 @@ jobs:
           crates/forgo_lib_languages/scripts/fetch-vscode.sh
           crates/forgo_lib_regex/scripts/fetch-oniguruma-tests.sh
           crates/forgo_lib_regex/scripts/build-oniguruma.sh
+      - name: Fetch Wycheproof's vectors
+        if: matrix.project == 'forgo_lib_crypto'
+        run: crates/forgo_lib_crypto/scripts/fetch-wycheproof.sh
       - name: Fetch PngSuite
         if: matrix.project == 'forgo_lib_png'
         run: crates/forgo_lib_png/scripts/fetch-pngsuite.sh
@@ -164,6 +169,7 @@ jobs:
           GFM_SPEC_REQUIRED: "1"
           ZLIB_ORACLE_REQUIRED: "1"
           PNGSUITE_REQUIRED: "1"
+          WYCHEPROOF_REQUIRED: "1"
       - name: Build the WebAssembly package; test it in Node and a browser
         if: matrix.project == 'forgo_lib_syntax_highlight_wasm'
         run: |
@@ -206,6 +212,10 @@ jobs:
           toolchain: stable
       - name: Run forgo_dev tests
         run: cargo test -p forgo_dev
+      # The system's random numbers come from a different source on each
+      # OS: check Windows' too.
+      - name: Run forgo_lib_crypto tests
+        run: cargo test -p forgo_lib_crypto
 
   bench:
     # The benchmark crates aren't workspace members: build each one (with
@@ -277,9 +287,11 @@ jobs:
         run: cargo test --release --locked
 
   dependencies:
-    # The workspace has no third-party dependencies apart from wasm-bindgen
-    # (for `cargo x new wasm` crates). Any other crate in Cargo.lock must be
-    # added to .github/allowed-dependencies.txt on purpose.
+    # The workspace has no third-party dependencies apart from serde (an
+    # optional feature), wasm-bindgen (for `cargo x new wasm` crates) and
+    # forgo_lib_crypto's providers, which no other crate may use directly.
+    # Any other crate in Cargo.lock must be added to
+    # .github/allowed-dependencies.txt on purpose.
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
