@@ -1,0 +1,17 @@
+[package]
+name = "forgo_lib_stego"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "Library crate: forgo_lib_stego"
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+
+[dependencies]
+forgo_lib_image = { path = "../forgo_lib_image" }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

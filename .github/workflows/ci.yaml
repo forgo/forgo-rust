@@ -30,6 +30,7 @@ jobs:
           - forgo_lib_png
           - forgo_lib_regex
           - forgo_lib_semver
+          - forgo_lib_stego
           - forgo_lib_syntax_highlight
           - forgo_lib_syntax_highlight_wasm
           - forgo_lib_text
@@ -105,6 +106,7 @@ jobs:
           - forgo_lib_png
           - forgo_lib_regex
           - forgo_lib_semver
+          - forgo_lib_stego
           - forgo_lib_syntax_highlight
           - forgo_lib_syntax_highlight_wasm
           - forgo_lib_text
