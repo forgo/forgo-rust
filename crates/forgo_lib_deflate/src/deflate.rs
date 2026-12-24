@@ -101,6 +101,10 @@ const HASH_BITS: u32 = 16;
 /// Three-byte matches come from a table of the latest position for each
 /// hash of three bytes, with no chain: only near ones are worth having.
 const HASH3_BITS: u32 = 15;
+/// Levels 1 to 3: the table's `1 << FAST_BITS` buckets.
+const FAST_BITS: u32 = 15;
+/// Levels 1 to 3 enter at most this many of a match's positions in its table.
+const FAST_ENTER: usize = 16;
 const NONE: u32 = u32::MAX;
 
 /// Writes bits least significant first.
@@ -119,7 +123,8 @@ impl<'a> BitWriter<'a> {
         }
     }
 
-    /// Writes the low `n` bits of `bits` (at most 16 at a time).
+    /// Writes the low `n` bits of `bits` (at most 32 at a time: fewer than
+    /// 32 are held between calls).
     #[inline]
     fn put(&mut self, bits: u32, n: u32) {
         self.buf |= (bits as u64) << self.count;
@@ -153,7 +158,16 @@ pub(crate) fn deflate(data: &[u8], level: Level, out: &mut Vec<u8>) {
         w.align();
         return;
     }
-    Compressor::new(data, config(level.0)).run(&mut w);
+    let c = Compressor::new(data, config(level.0));
+    if level.0 == 1 {
+        c.run_fast::<2>(&mut w);
+    } else if level.0 == 2 {
+        c.run_fast::<4>(&mut w);
+    } else if level.0 == 3 {
+        c.run_fast::<8>(&mut w);
+    } else {
+        c.run(&mut w);
+    }
     w.align();
 }
 
@@ -400,6 +414,68 @@ impl<'a> Compressor<'a> {
         self.symbols.push(Symbol::matched(len, dist));
     }
 
+    /// Levels 1 to 3: greedy matching from a hash table whose buckets hold
+    /// the latest `WAYS` positions with each four-byte hash, instead of
+    /// chains (as libdeflate's fastest level does).
+    fn run_fast<const WAYS: usize>(mut self, w: &mut BitWriter<'_>) {
+        let data = self.data;
+        let n = data.len();
+        let mut table = vec![NONE; WAYS << FAST_BITS];
+        let bucket = |pos: usize| -> usize {
+            ((load32(data, pos).wrapping_mul(0x9E37_79B1) >> (32 - FAST_BITS)) as usize) * WAYS
+        };
+        // Enters `pos` at the front of its bucket, dropping the oldest.
+        let enter = |table: &mut [u32], b: usize, pos: usize| {
+            for i in (1..WAYS).rev() {
+                table[b + i] = table[b + i - 1];
+            }
+            table[b] = pos as u32;
+        };
+        let mut pos = 0;
+        while pos < n {
+            if self.symbols.len() >= BLOCK_SYMBOLS {
+                self.flush(w, pos, false);
+            }
+            if pos + HASH_LEN > n {
+                self.push_literal(data[pos]);
+                pos += 1;
+                continue;
+            }
+            let b = bucket(pos);
+            let max_len = (n - pos).min(MAX_MATCH);
+            let first = load32(data, pos);
+            let (mut best, mut best_dist) = (0, 0);
+            for &cand in &table[b..b + WAYS] {
+                let c = cand as usize;
+                if cand == NONE || pos - c > WINDOW {
+                    continue;
+                }
+                if load32(data, c) == first {
+                    let len = match_len(data, c, pos, max_len);
+                    if len > best {
+                        best = len;
+                        best_dist = pos - c;
+                    }
+                }
+            }
+            enter(&mut table, b, pos);
+            if best < HASH_LEN {
+                self.push_literal(data[pos]);
+                pos += 1;
+                continue;
+            }
+            self.push_match(best, best_dist);
+            // Entering the start of a match is enough: later positions in
+            // a long one rarely start the next match.
+            let end = (pos + best.min(FAST_ENTER)).min(n.saturating_sub(HASH_LEN - 1));
+            for p in pos + 1..end {
+                enter(&mut table, bucket(p), p);
+            }
+            pos += best;
+        }
+        self.flush(w, n, true);
+    }
+
     fn run(mut self, w: &mut BitWriter<'_>) {
         let n = self.data.len();
         let mut pos = 0;
@@ -503,19 +579,33 @@ impl<'a> Compressor<'a> {
     fn write_symbols(&self, w: &mut BitWriter<'_>, lit: &[u8], dist: &[u8]) {
         let lit_codes = huffman::codes(lit);
         let dist_codes = huffman::codes(dist);
+        // Each length's code and extra bits, as one write: (bits, count).
+        let mut lengths = [(0u32, 0u32); MAX_MATCH + 1];
+        for (len, entry) in lengths.iter_mut().enumerate().skip(MIN_MATCH) {
+            let lc = LEN_CODE[len] as usize;
+            let n = lit[257 + lc] as u32;
+            let extra = (len - LEN_BASE[lc] as usize) as u32;
+            *entry = (
+                lit_codes[257 + lc] as u32 | (extra << n),
+                n + LEN_EXTRA[lc] as u32,
+            );
+        }
         for &s in &self.symbols {
             let d = s.dist();
             if d == 0 {
                 let b = s.len_or_byte();
                 w.put(lit_codes[b] as u32, lit[b] as u32);
             } else {
-                let len = s.len_or_byte();
-                let lc = LEN_CODE[len] as usize;
-                w.put(lit_codes[257 + lc] as u32, lit[257 + lc] as u32);
-                w.put((len - LEN_BASE[lc] as usize) as u32, LEN_EXTRA[lc] as u32);
+                let (bits, n) = lengths[s.len_or_byte()];
+                w.put(bits, n);
+                // At most 15 bits of code and 13 extra.
                 let dc = dist_code(d);
-                w.put(dist_codes[dc] as u32, dist[dc] as u32);
-                w.put((d - DIST_BASE[dc] as usize) as u32, DIST_EXTRA[dc] as u32);
+                let n = dist[dc] as u32;
+                let extra = (d - DIST_BASE[dc] as usize) as u32;
+                w.put(
+                    dist_codes[dc] as u32 | (extra << n),
+                    n + DIST_EXTRA[dc] as u32,
+                );
             }
         }
         w.put(lit_codes[END_OF_BLOCK] as u32, lit[END_OF_BLOCK] as u32);
