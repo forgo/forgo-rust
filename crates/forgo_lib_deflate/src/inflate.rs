@@ -425,7 +425,7 @@ fn room_end(out: &[u8], max: usize) -> usize {
 }
 
 /// The fast loop: `Ok(true)` at the end of the block, `Ok(false)` when the
-/// input left is too short for it. `out[..*pos]` is the output; the rest
+/// input left is too short for it, or the output has reached its limit. `out[..*pos]` is the output; the rest
 /// is room.
 fn fast(
     r: &mut BitReader<'_>,
@@ -446,7 +446,9 @@ fn fast(
         };
         if p >= room {
             if p >= max {
-                break Err(r.error(ErrorKind::OutputLimit));
+                // At the limit, only the end of the block may follow: the
+                // careful loop checks each symbol against it.
+                break Ok(false);
             }
             grow(out, p + SLACK, limits);
             room = room_end(out, max);

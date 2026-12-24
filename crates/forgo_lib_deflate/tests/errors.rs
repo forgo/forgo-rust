@@ -360,6 +360,24 @@ fn limits() {
             }
         }
     }
+    // A limit of exactly the output's size, in streams whose trailer keeps
+    // the fast loop going to the end-of-block code.
+    for exact in [common::random_bytes(23, 50_000), common::text(24, 50_000)] {
+        let n = exact.len();
+        for level in [1, 6] {
+            let l = Level::new(level).unwrap();
+            let limits = Limits::new().max_output(n);
+            let z = zlib::compress(&exact, l);
+            assert_eq!(zlib::decompress_with(&z, limits).unwrap().data, exact);
+            let g = gzip::compress(&exact, l);
+            assert_eq!(gzip::decompress_with(&g, limits).unwrap().data, exact);
+            let mut raw = forgo_lib_deflate::compress(&exact, l);
+            raw.extend_from_slice(&[0; 16]);
+            assert_eq!(decompress_with(&raw, limits).unwrap().data, exact);
+            let e = gzip::decompress_with(&g, Limits::new().max_output(n - 1)).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::OutputLimit);
+        }
+    }
     // gzip's limit counts every member's output.
     let two = [
         gzip::compress(&data, Level::BEST),
