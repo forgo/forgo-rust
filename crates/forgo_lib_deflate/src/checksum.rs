@@ -110,6 +110,38 @@ const BASE: u32 = 65521;
 /// The most bytes that can be summed before the sums must be reduced
 /// (the largest n with 255·n(n+1)/2 + (n+1)(BASE−1) < 2^32).
 const NMAX: usize = 5552;
+/// Bytes summed side by side.
+const LANES: usize = 16;
+/// Rows of `LANES` bytes summed before reducing: a lane's second sum is at
+/// most 255·ROWS(ROWS+1)/2, which fits in a `u32`.
+const ROWS: usize = 4096;
+
+/// Adds `block`'s rows to Adler-32 sums `a` and `b` (each below BASE).
+///
+/// Lane `i` sums bytes `k·LANES + i`: `sa[i]` the bytes, `sb[i]` its running
+/// sums. Over `K` rows, byte `j` adds `n − j` times to `b` (n = K·LANES),
+/// and for `j = k·LANES + i` that's `(K − k)·LANES − i`: so `b` gains
+/// `n·a + Σ (LANES·sb[i] − i·sa[i])`.
+#[inline]
+fn lanes(a: u32, b: u32, block: &[[u8; LANES]]) -> (u32, u32) {
+    let mut sa = [0u32; LANES];
+    let mut sb = [0u32; LANES];
+    for row in block {
+        for i in 0..LANES {
+            sa[i] += row[i] as u32;
+            sb[i] += sa[i];
+        }
+    }
+    let n = (block.len() * LANES) as u64;
+    let base = BASE as u64;
+    let mut a64 = a as u64;
+    let mut b64 = b as u64 + n * a as u64;
+    for i in 0..LANES {
+        a64 += sa[i] as u64;
+        b64 += LANES as u64 * sb[i] as u64 + (base - (i as u64 * sa[i] as u64) % base);
+    }
+    ((a64 % base) as u32, (b64 % base) as u32)
+}
 
 /// A running Adler-32.
 ///
@@ -144,19 +176,14 @@ impl Adler32 {
     /// Adds `data`.
     pub fn update(&mut self, data: &[u8]) {
         let (mut a, mut b) = (self.a, self.b);
-        for chunk in data.chunks(NMAX) {
-            let (quads, rest) = chunk.as_chunks::<4>();
-            for q in quads {
-                a += q[0] as u32;
-                b += a;
-                a += q[1] as u32;
-                b += a;
-                a += q[2] as u32;
-                b += a;
-                a += q[3] as u32;
-                b += a;
-            }
-            for &x in rest {
+        // Whole rows of LANES bytes go through LANES running sums at once
+        // (which the compiler can vectorize); the bytes left, one by one.
+        let (rows, rest) = data.as_chunks::<LANES>();
+        for block in rows.chunks(ROWS) {
+            (a, b) = lanes(a, b, block);
+        }
+        for chunk in rest.chunks(NMAX) {
+            for &x in chunk {
                 a += x as u32;
                 b += a;
             }

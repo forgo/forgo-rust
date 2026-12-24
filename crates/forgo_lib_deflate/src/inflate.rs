@@ -22,6 +22,7 @@ use crate::tables::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     max_output: usize,
+    expected: usize,
 }
 
 impl Limits {
@@ -29,12 +30,37 @@ impl Limits {
     pub const fn new() -> Limits {
         Limits {
             max_output: usize::MAX,
+            expected: 0,
         }
     }
 
     /// At most `bytes` of output: more is [`ErrorKind::OutputLimit`].
     pub const fn max_output(self, bytes: usize) -> Limits {
-        Limits { max_output: bytes }
+        Limits {
+            max_output: bytes,
+            ..self
+        }
+    }
+
+    /// The output is expected to be `bytes` long (a PNG decoder, say,
+    /// knows its image's size): room for it is made at once, instead of
+    /// growing the output as it's written. A wrong guess costs only time
+    /// and memory, and no more than [`max_output`](Limits::max_output) is
+    /// ever made room for.
+    ///
+    /// ```
+    /// use forgo_lib_deflate::{Level, Limits, decompress_with};
+    ///
+    /// let data = vec![7u8; 50_000];
+    /// let packed = forgo_lib_deflate::compress(&data, Level::DEFAULT);
+    /// let out = decompress_with(&packed, Limits::new().expect_output(data.len())).unwrap();
+    /// assert_eq!(out.data, data);
+    /// ```
+    pub const fn expect_output(self, bytes: usize) -> Limits {
+        Limits {
+            expected: bytes,
+            ..self
+        }
     }
 
     /// The most output allowed.
@@ -114,16 +140,6 @@ impl<'a> BitReader<'a> {
         }
     }
 
-    /// Loads bits until at least 56 are held, without a branch: the caller
-    /// has checked that 8 bytes of input are left.
-    #[inline(always)]
-    fn refill_fast(&mut self, word: [u8; 8]) {
-        self.buf |= u64::from_le_bytes(word) << self.count;
-        let take = (63 - self.count) >> 3;
-        self.pos += take as usize;
-        self.count += take * 8;
-    }
-
     fn error(&self, kind: ErrorKind) -> Error {
         Error::new(kind, self.consumed())
     }
@@ -199,6 +215,12 @@ pub(crate) fn inflate(input: &[u8], limits: Limits, out: &mut Vec<u8>) -> Result
     // `out[..pos]` is the output; the rest is room, kept from block to
     // block so that it's zeroed once.
     let mut pos = out.len();
+    // The expected output is the whole of it (earlier gzip members
+    // included), with room for the fast loop past its end.
+    let room = limits.expected.min(limits.max_output).saturating_add(SLACK);
+    if limits.expected > 0 && out.len() < room {
+        out.resize(room, 0);
+    }
     let result = blocks(input, limits, out, &mut pos);
     out.truncate(pos);
     result
@@ -349,8 +371,8 @@ fn base_extra(payload: u32) -> (usize, u32) {
 }
 
 /// Output room kept ahead of the write position by the fast loop: a
-/// longest match, and the up to 7 bytes its 8-byte copies write past it.
-const SLACK: usize = 258 + 8;
+/// longest match, and the up to 15 bytes its 16-byte copies write past it.
+const SLACK: usize = 258 + 16;
 
 /// Decodes a block's literals and matches, through its end-of-block code.
 ///
@@ -385,8 +407,15 @@ fn grow(out: &mut Vec<u8>, need: usize, limits: Limits) {
     }
 }
 
+/// Where the fast loop must check its output: `SLACK` before the end of
+/// the room, or at the output limit.
+#[inline]
+fn room_end(out: &[u8], max: usize) -> usize {
+    out.len().saturating_sub(SLACK).min(max)
+}
+
 /// The fast loop: `Ok(true)` at the end of the block, `Ok(false)` when the
-/// input left is too short for it. `out[..*pos]` is the output; the rest
+/// input left is too short for it, or the output has reached its limit. `out[..*pos]` is the output; the rest
 /// is room.
 fn fast(
     r: &mut BitReader<'_>,
@@ -398,83 +427,125 @@ fn fast(
 ) -> Result<bool, Error> {
     let max = limits.max_output;
     let mut p = *pos;
-    let result = loop {
-        let Some(&word) = r.data.get(r.pos..).and_then(|rest| rest.first_chunk::<8>()) else {
+    // Below `room`, a longest match fits in the output's room, and is
+    // within the limit: one compare a symbol checks both.
+    let mut room = room_end(out, max);
+    // The reader's state and the output, held here (in registers) until
+    // the loop ends.
+    let data = r.data;
+    let (mut buf, mut count, mut at) = (r.buf, r.count, r.pos);
+    let mut o: &mut [u8] = out;
+    // A refill reads the 8 bytes at `at`: from `last` on, the last ones.
+    let Some(last) = data.len().checked_sub(8) else {
+        return Ok(false);
+    };
+    let result: Result<bool, ErrorKind> = loop {
+        if at > last {
             break Ok(false);
-        };
-        if out.len() < p + SLACK {
-            grow(out, p + SLACK, limits);
         }
-        r.refill_fast(word);
-        let e = lit.lookup(r.buf);
+        let mut word = [0u8; 8];
+        word.copy_from_slice(&data[at..at + 8]);
+        if p >= room {
+            if p >= max {
+                // At the limit, only the end of the block may follow: the
+                // careful loop checks each symbol against it.
+                break Ok(false);
+            }
+            grow(out, p + SLACK, limits);
+            room = room_end(out, max);
+            o = out;
+        }
+        // Refill to at least 56 bits, without a branch: load 8 bytes, and
+        // keep the whole ones that fit (the rest are loaded again next).
+        buf |= u64::from_le_bytes(word) << count;
+        let take = (63 - count) >> 3;
+        at += take as usize;
+        count += take * 8;
+        let e = lit.lookup(buf);
         let len = e & 0xFF;
         if len == 0 {
-            break Err(r.error(ErrorKind::InvalidCode));
+            break Err(ErrorKind::InvalidCode);
         }
-        r.buf >>= len;
-        r.count -= len;
+        buf >>= len;
+        count -= len;
         let payload = e >> 8;
         match payload & 3 {
             LITERAL => {
-                if p >= max {
-                    break Err(r.error(ErrorKind::OutputLimit));
-                }
-                out[p] = (payload >> 2) as u8;
+                o[p] = (payload >> 2) as u8;
                 p += 1;
-                // A second literal, if it's next: at least 41 bits are
-                // left.
-                let e = lit.lookup(r.buf);
+                // Two more literals, if they're next: at least 41 bits
+                // were left, enough for two codes. `p` stays below `room`
+                // plus 2, within the room, but may pass the limit.
+                let e = lit.lookup(buf);
                 let len = e & 0xFF;
                 if len != 0 && (e >> 8) & 3 == LITERAL && p < max {
-                    r.buf >>= len;
-                    r.count -= len;
-                    out[p] = (e >> 10) as u8;
+                    buf >>= len;
+                    count -= len;
+                    o[p] = (e >> 10) as u8;
                     p += 1;
+                    let e = lit.lookup(buf);
+                    let len = e & 0xFF;
+                    if len != 0 && (e >> 8) & 3 == LITERAL && p < max {
+                        buf >>= len;
+                        count -= len;
+                        o[p] = (e >> 10) as u8;
+                        p += 1;
+                    }
                 }
                 continue;
             }
             MATCH => {}
             END => break Ok(true),
-            _ => break Err(r.error(ErrorKind::InvalidSymbol)),
+            _ => break Err(ErrorKind::InvalidSymbol),
         }
         let (base, extra) = base_extra(payload);
-        let length = base + (r.buf & ((1 << extra) - 1)) as usize;
-        r.buf >>= extra;
-        r.count -= extra;
-        let e = dist.lookup(r.buf);
+        let length = base + (buf & ((1 << extra) - 1)) as usize;
+        buf >>= extra;
+        count -= extra;
+        let e = dist.lookup(buf);
         let len = e & 0xFF;
         if len == 0 {
-            break Err(r.error(ErrorKind::InvalidCode));
+            break Err(ErrorKind::InvalidCode);
         }
-        r.buf >>= len;
-        r.count -= len;
+        buf >>= len;
+        count -= len;
         let payload = e >> 8;
         if payload & 3 != MATCH {
-            break Err(r.error(ErrorKind::InvalidSymbol));
+            break Err(ErrorKind::InvalidSymbol);
         }
         let (base, extra) = base_extra(payload);
-        let distance = base + (r.buf & ((1 << extra) - 1)) as usize;
-        r.buf >>= extra;
-        r.count -= extra;
+        let distance = base + (buf & ((1 << extra) - 1)) as usize;
+        buf >>= extra;
+        count -= extra;
         if distance > p {
-            break Err(r.error(ErrorKind::DistanceTooFar));
+            break Err(ErrorKind::DistanceTooFar);
         }
         if p + length > max {
-            break Err(r.error(ErrorKind::OutputLimit));
+            break Err(ErrorKind::OutputLimit);
         }
-        copy_within(out, p, distance, length);
+        copy_within(o, p, distance, length);
         p += length;
     };
+    (r.buf, r.count, r.pos) = (buf, count, at);
     *pos = p;
-    result
+    result.map_err(|kind| r.error(kind))
 }
 
 /// Copies `len` bytes from `distance` back to `out[pos..]`, which may
-/// overlap them (a run), writing up to 7 bytes of room past them.
+/// overlap them (a run), writing up to 15 bytes of room past them.
 #[inline(always)]
 fn copy_within(out: &mut [u8], pos: usize, distance: usize, len: usize) {
     let src = pos - distance;
-    if distance >= 8 {
+    if distance >= 16 {
+        // Each 16 bytes read were written before: src + i + 16 <= pos + i.
+        let mut i = 0;
+        while i < len {
+            let mut v = [0u8; 16];
+            v.copy_from_slice(&out[src + i..src + i + 16]);
+            out[pos + i..pos + i + 16].copy_from_slice(&v);
+            i += 16;
+        }
+    } else if distance >= 8 {
         // Each 8 bytes read were written before: src + i + 8 <= pos + i.
         let mut i = 0;
         while i < len {

@@ -336,6 +336,48 @@ fn limits() {
         let d = decompress_with(&packed, Limits::new().max_output(1 << 20)).unwrap();
         assert_eq!(d.data.len(), 1 << 20);
     }
+    // Mostly literals (random bytes, and text), with limits on either side
+    // of the output's end and of the fast loop's checks, with and without
+    // room made for the output at once.
+    for data in [common::random_bytes(21, 3000), common::text(22, 3000)] {
+        let n = data.len();
+        for level in [0, 1, 6] {
+            let packed = forgo_lib_deflate::compress(&data, Level::new(level).unwrap());
+            for max in [0, 1, 2, 3, 17, 300, n - 300, n - 3, n - 2, n - 1, n, n + 1] {
+                for expect in [0, max, n] {
+                    let limits = Limits::new().max_output(max).expect_output(expect);
+                    match decompress_with(&packed, limits) {
+                        Ok(d) => {
+                            assert!(max >= n, "level {level}, limit {max}");
+                            assert_eq!(d.data, data);
+                        }
+                        Err(e) => {
+                            assert!(max < n, "level {level}, limit {max}: {e}");
+                            assert_eq!(e.kind(), ErrorKind::OutputLimit);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // A limit of exactly the output's size, in streams whose trailer keeps
+    // the fast loop going to the end-of-block code.
+    for exact in [common::random_bytes(23, 50_000), common::text(24, 50_000)] {
+        let n = exact.len();
+        for level in [1, 6] {
+            let l = Level::new(level).unwrap();
+            let limits = Limits::new().max_output(n);
+            let z = zlib::compress(&exact, l);
+            assert_eq!(zlib::decompress_with(&z, limits).unwrap().data, exact);
+            let g = gzip::compress(&exact, l);
+            assert_eq!(gzip::decompress_with(&g, limits).unwrap().data, exact);
+            let mut raw = forgo_lib_deflate::compress(&exact, l);
+            raw.extend_from_slice(&[0; 16]);
+            assert_eq!(decompress_with(&raw, limits).unwrap().data, exact);
+            let e = gzip::decompress_with(&g, Limits::new().max_output(n - 1)).unwrap_err();
+            assert_eq!(e.kind(), ErrorKind::OutputLimit);
+        }
+    }
     // gzip's limit counts every member's output.
     let two = [
         gzip::compress(&data, Level::BEST),

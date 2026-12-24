@@ -11,8 +11,10 @@ Adler-32 checksums they use. No dependencies, no `unsafe`, `no_std` (with
   malformed streams as zlib does.
 - **Safe on untrusted input.** Never panics on any input, and `Limits` caps
   the output against decompression bombs.
-- **zlib's levels.** 0 (stored) to 9, with zlib's match-finding settings, and
-  each block written in the smallest of its three forms.
+- **zlib's levels.** 0 (stored) to 9: 1 to 3 from a bucketed hash table,
+  4 to 9 with zlib's match-finding settings, and each block written in the
+  smallest of its three forms. As small as zlib's
+  output or smaller at every level.
 
 ## Install
 

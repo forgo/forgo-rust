@@ -196,8 +196,11 @@ fn forgo_compress(data: &[u8], level: u8) -> Option<Vec<u8>> {
     ))
 }
 
-fn forgo_decompress(data: &[u8], _: usize) -> Result<Vec<u8>, String> {
-    forgo_lib_deflate::zlib::decompress(data).map_err(|e| e.to_string())
+fn forgo_decompress(data: &[u8], len: usize) -> Result<Vec<u8>, String> {
+    let limits = forgo_lib_deflate::Limits::new().expect_output(len);
+    forgo_lib_deflate::zlib::decompress_with(data, limits)
+        .map(|d| d.data)
+        .map_err(|e| e.to_string())
 }
 
 fn zlib_compress(data: &[u8], level: u8) -> Option<Vec<u8>> {
@@ -209,9 +212,9 @@ fn zlib_compress(data: &[u8], level: u8) -> Option<Vec<u8>> {
     e.finish().ok()
 }
 
-fn zlib_decompress(data: &[u8], _: usize) -> Result<Vec<u8>, String> {
+fn zlib_decompress(data: &[u8], len: usize) -> Result<Vec<u8>, String> {
     let mut d = flate2::Decompress::new(true);
-    let mut out = Vec::with_capacity(data.len().saturating_mul(2).max(4096));
+    let mut out = Vec::with_capacity(len.max(64));
     loop {
         let consumed = d.total_in() as usize;
         let status = d
@@ -259,8 +262,22 @@ fn miniz_compress(data: &[u8], level: u8) -> Option<Vec<u8>> {
     Some(miniz_oxide::deflate::compress_to_vec_zlib(data, level))
 }
 
-fn miniz_decompress(data: &[u8], _: usize) -> Result<Vec<u8>, String> {
-    miniz_oxide::inflate::decompress_to_vec_zlib(data).map_err(|e| format!("{:?}", e.status))
+fn miniz_decompress(data: &[u8], len: usize) -> Result<Vec<u8>, String> {
+    use miniz_oxide::inflate::TINFLStatus;
+    use miniz_oxide::inflate::core::{DecompressorOxide, decompress, inflate_flags};
+    // Its one-call API, into a buffer of the output's size.
+    let flags = inflate_flags::TINFL_FLAG_PARSE_ZLIB_HEADER
+        | inflate_flags::TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+    let mut d = Box::<DecompressorOxide>::default();
+    let mut out = vec![0u8; len];
+    let (status, _, n) = decompress(&mut d, data, &mut out, 0, flags);
+    match status {
+        TINFLStatus::Done => {
+            out.truncate(n);
+            Ok(out)
+        }
+        s => Err(format!("{s:?}")),
+    }
 }
 
 fn libdeflate_compress(data: &[u8], level: u8) -> Option<Vec<u8>> {
@@ -285,6 +302,24 @@ fn fdeflate_compress(data: &[u8], level: u8) -> Option<Vec<u8>> {
     (level == 1).then(|| fdeflate::compress_to_vec(data))
 }
 
-fn fdeflate_decompress(data: &[u8], _: usize) -> Result<Vec<u8>, String> {
-    fdeflate::decompress_to_vec(data).map_err(|e| format!("{e:?}"))
+fn fdeflate_decompress(data: &[u8], len: usize) -> Result<Vec<u8>, String> {
+    // decompress_to_vec's loop, with room for the output made at once.
+    let mut d = fdeflate::Decompressor::new();
+    let mut out = vec![0u8; len.max(1)];
+    let (mut used, mut made) = (0, 0);
+    loop {
+        let (u, m) = d
+            .read(&data[used..], &mut out, made, true)
+            .map_err(|e| format!("{e:?}"))?;
+        used += u;
+        made += m;
+        if d.is_done() {
+            out.truncate(made);
+            return Ok(out);
+        }
+        if made < out.len() && u == 0 && m == 0 {
+            return Err("no progress".into());
+        }
+        out.resize(made + 32 * 1024, 0);
+    }
 }
