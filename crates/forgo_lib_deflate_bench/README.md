@@ -1,8 +1,9 @@
 # forgo_lib_deflate_bench
 
 Compares forgo_lib_deflate with the other DEFLATE implementations a Rust
-program can use. The report is in [RESULTS.md](RESULTS.md), rendered from
-the saved runs in [`results/`](results). This crate isn't part of the root
+program can use. Its report, `RESULTS.md`, is rendered from saved runs in
+`results/`. Neither exists yet: publishing needs three runs on a quiet
+machine (below), and those haven't been made. This crate isn't part of the root
 workspace. It has its own `[workspace]`, `Cargo.lock` and pinned toolchain
 (`rust-toolchain.toml`), so the crates it compares against never enter the
 main lockfile. Two of them build C libraries, so a C compiler is needed.
