@@ -95,6 +95,30 @@ fn checksums() {
         b = (b + a) % 65521;
     }
     assert_eq!(adler32(&ff), ((b << 16) | a) as u32);
+    // Byte by byte, against the sixteen-lane sums: lengths around a row
+    // (16 bytes) and a block (65,536), and data that starts mid-row.
+    let naive = |d: &[u8]| {
+        let (mut a, mut b) = (1u64, 0u64);
+        for &x in d {
+            a = (a + x as u64) % 65521;
+            b = (b + a) % 65521;
+        }
+        ((b << 16) | a) as u32
+    };
+    let random = random_bytes(15, 200_003);
+    for len in [
+        1, 15, 16, 17, 31, 5552, 65_535, 65_536, 65_537, 131_089, 200_003,
+    ] {
+        assert_eq!(adler32(&random[..len]), naive(&random[..len]), "{len}");
+        assert_eq!(
+            adler32(&random[3..len.max(3)]),
+            naive(&random[3..len.max(3)])
+        );
+        assert_eq!(
+            adler32(&ff[..len.min(ff.len())]),
+            naive(&ff[..len.min(ff.len())])
+        );
+    }
     // Bitwise CRC-32, against the eight-at-a-time tables.
     let data = random_bytes(14, 10_001);
     let mut crc = !0u32;

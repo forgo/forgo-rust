@@ -381,8 +381,8 @@ fn base_extra(payload: u32) -> (usize, u32) {
 }
 
 /// Output room kept ahead of the write position by the fast loop: a
-/// longest match, and the up to 7 bytes its 8-byte copies write past it.
-const SLACK: usize = 258 + 8;
+/// longest match, and the up to 15 bytes its 16-byte copies write past it.
+const SLACK: usize = 258 + 16;
 
 /// Decodes a block's literals and matches, through its end-of-block code.
 ///
@@ -417,6 +417,13 @@ fn grow(out: &mut Vec<u8>, need: usize, limits: Limits) {
     }
 }
 
+/// Where the fast loop must check its output: `SLACK` before the end of
+/// the room, or at the output limit.
+#[inline]
+fn room_end(out: &[u8], max: usize) -> usize {
+    out.len().saturating_sub(SLACK).min(max)
+}
+
 /// The fast loop: `Ok(true)` at the end of the block, `Ok(false)` when the
 /// input left is too short for it. `out[..*pos]` is the output; the rest
 /// is room.
@@ -430,12 +437,19 @@ fn fast(
 ) -> Result<bool, Error> {
     let max = limits.max_output;
     let mut p = *pos;
+    // Below `room`, a longest match fits in the output's room, and is
+    // within the limit: one compare a symbol checks both.
+    let mut room = room_end(out, max);
     let result = loop {
         let Some(&word) = r.data.get(r.pos..).and_then(|rest| rest.first_chunk::<8>()) else {
             break Ok(false);
         };
-        if out.len() < p + SLACK {
+        if p >= room {
+            if p >= max {
+                break Err(r.error(ErrorKind::OutputLimit));
+            }
             grow(out, p + SLACK, limits);
+            room = room_end(out, max);
         }
         r.refill_fast(word);
         let e = lit.lookup(r.buf);
@@ -448,13 +462,11 @@ fn fast(
         let payload = e >> 8;
         match payload & 3 {
             LITERAL => {
-                if p >= max {
-                    break Err(r.error(ErrorKind::OutputLimit));
-                }
                 out[p] = (payload >> 2) as u8;
                 p += 1;
-                // A second literal, if it's next: at least 41 bits are
-                // left.
+                // Two more literals, if they're next: at least 41 bits
+                // were left, enough for two codes. `p` stays below `room`
+                // plus 2, within the room, but may pass the limit.
                 let e = lit.lookup(r.buf);
                 let len = e & 0xFF;
                 if len != 0 && (e >> 8) & 3 == LITERAL && p < max {
@@ -462,6 +474,14 @@ fn fast(
                     r.count -= len;
                     out[p] = (e >> 10) as u8;
                     p += 1;
+                    let e = lit.lookup(r.buf);
+                    let len = e & 0xFF;
+                    if len != 0 && (e >> 8) & 3 == LITERAL && p < max {
+                        r.buf >>= len;
+                        r.count -= len;
+                        out[p] = (e >> 10) as u8;
+                        p += 1;
+                    }
                 }
                 continue;
             }
@@ -502,11 +522,20 @@ fn fast(
 }
 
 /// Copies `len` bytes from `distance` back to `out[pos..]`, which may
-/// overlap them (a run), writing up to 7 bytes of room past them.
+/// overlap them (a run), writing up to 15 bytes of room past them.
 #[inline(always)]
 fn copy_within(out: &mut [u8], pos: usize, distance: usize, len: usize) {
     let src = pos - distance;
-    if distance >= 8 {
+    if distance >= 16 {
+        // Each 16 bytes read were written before: src + i + 16 <= pos + i.
+        let mut i = 0;
+        while i < len {
+            let mut v = [0u8; 16];
+            v.copy_from_slice(&out[src + i..src + i + 16]);
+            out[pos + i..pos + i + 16].copy_from_slice(&v);
+            i += 16;
+        }
+    } else if distance >= 8 {
         // Each 8 bytes read were written before: src + i + 8 <= pos + i.
         let mut i = 0;
         while i < len {
