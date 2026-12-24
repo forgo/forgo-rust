@@ -1,0 +1,52 @@
+# Benchmarks and comparisons of forgo_lib_deflate with the other DEFLATE
+# implementations Rust programs use.
+#
+# Not a member of the root workspace (see the root Cargo.toml `exclude`):
+# it has its own [workspace] and Cargo.lock, so the crates it compares
+# against never appear in the main lockfile. forgo_lib_deflate itself stays
+# dependency-free.
+#
+#   cargo run --release --manifest-path crates/forgo_lib_deflate_bench/Cargo.toml --bin quick
+#
+# See README.md.
+
+[package]
+name = "forgo_lib_deflate_bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+forgo_lib_deflate = { path = "../forgo_lib_deflate" }
+forgo_bench_harness = { path = "../forgo_bench_harness" }
+# C zlib, built from the source libz-sys bundles (not the system's), through
+# flate2's zlib backend.
+flate2 = { version = "=1.1.11", default-features = false, features = ["zlib"] }
+libz-sys = { version = "=1.1.33", default-features = false, features = ["static"] }
+# libdeflate (C), through its Rust bindings.
+libdeflater = "=1.27.1"
+# Rust: miniz_oxide (flate2's default backend), zlib-rs (the Rust port of
+# zlib-ng), and fdeflate (the png crate's fast path).
+miniz_oxide = { version = "=0.9.1", features = ["with-alloc"] }
+zlib-rs = { version = "=0.6.10", default-features = false, features = ["std", "rust-allocator"] }
+fdeflate = "=0.3.7"
+
+# Cargo's release defaults, written out so every benchmark crate builds the
+# same way, plus line tables for profilers.
+[profile.release]
+opt-level = 3
+debug = 1
+lto = false
+codegen-units = 16
+incremental = false
+panic = "unwind"
+
+# The same with fat LTO, to check that the rankings don't depend on it:
+# `cargo run --profile release-lto --bin report -- run`.
+[profile.release-lto]
+inherits = "release"
+lto = "fat"
+codegen-units = 1

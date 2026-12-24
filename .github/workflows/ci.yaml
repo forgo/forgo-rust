@@ -146,6 +146,7 @@ jobs:
           # Compliance tests fail instead of skipping without their data.
           YAML_TEST_SUITE_REQUIRED: "1"
           SEMVER_NODE_REQUIRED: "1"
+          DEFLATE_BENCH_INPUTS_REQUIRED: "1"
           TOML_TEST_SUITE_REQUIRED: "1"
           JSON_TEST_SUITE_REQUIRED: "1"
           THEMES_REQUIRED: "1"
@@ -207,12 +208,15 @@ jobs:
     # every JSON crate reads the same values as forgo_lib_json; the
     # Markdown bench's, that forgo_lib_markdown writes every spec example
     # exactly through the bench's own adapters; the highlighting bench's,
-    # that every highlighter writes every input it has the language of.
+    # that every highlighter writes every input it has the language of; the
+    # DEFLATE bench's, that every crate reads every other's streams and
+    # judges damaged ones as C zlib does.
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         bench:
+          - forgo_lib_deflate_bench
           - forgo_lib_json_bench
           - forgo_lib_markdown_bench
           - forgo_lib_semver_bench
@@ -226,6 +230,9 @@ jobs:
         uses: actions-rust-lang/setup-rust-toolchain@3f76200202540b8520e0c156f4476e06c333d410 # v2.0.2
         with:
           rust-src-dir: crates/${{ matrix.bench }}
+      - name: Fetch the Silesia files
+        if: matrix.bench == 'forgo_lib_deflate_bench'
+        run: crates/forgo_lib_deflate_bench/scripts/fetch-inputs.sh
       - name: Fetch the toml-test suite
         if: matrix.bench == 'forgo_lib_toml_bench'
         run: crates/forgo_lib_toml/scripts/fetch-toml-test.sh
