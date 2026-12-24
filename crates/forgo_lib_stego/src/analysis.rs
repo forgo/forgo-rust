@@ -177,7 +177,7 @@ pub fn spa(image: &Image) -> f64 {
 /// The root of `ax² + bx + c` nearer zero; `None` if there's no real one.
 fn smaller_root(a: f64, b: f64, c: f64) -> Option<f64> {
     if a.abs() < 1e-12 {
-        return (b.abs() > 1e-12).then(|| -c / b);
+        return (b.abs() > 1e-12).then_some(-c / b);
     }
     let disc = b * b - 4.0 * a * c;
     if disc < 0.0 {
