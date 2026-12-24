@@ -1,0 +1,20 @@
+[package]
+name = "forgo_lib_png"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "PNG for Rust: decodes every image the specification allows (all of PngSuite), encodes with adaptive filters, and keeps a file's ancillary chunks. No dependencies outside this repository, no unsafe, no_std."
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+keywords = ["png", "image", "decoder", "encoder"]
+categories = ["multimedia::images", "no-std"]
+
+[dependencies]
+forgo_lib_deflate = { path = "../forgo_lib_deflate" }
+forgo_lib_image = { path = "../forgo_lib_image" }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

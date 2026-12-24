@@ -8,9 +8,11 @@ members = [
     "crates/forgo_lib_code",
     "crates/forgo_lib_code_wasm",
     "crates/forgo_lib_deflate",
+    "crates/forgo_lib_image",
     "crates/forgo_lib_json",
     "crates/forgo_lib_languages",
     "crates/forgo_lib_markdown",
+    "crates/forgo_lib_png",
     "crates/forgo_lib_regex",
     "crates/forgo_lib_semver",
     "crates/forgo_lib_syntax_highlight",
@@ -27,6 +29,7 @@ exclude = [
     "crates/forgo_lib_deflate_bench",
     "crates/forgo_lib_json_bench",
     "crates/forgo_lib_markdown_bench",
+    "crates/forgo_lib_png_bench",
     "crates/forgo_lib_semver_bench",
     "crates/forgo_lib_syntax_highlight_bench",
     "crates/forgo_lib_toml_bench",
@@ -39,6 +42,12 @@ exclude = [
 [profile.test.package.forgo_lib_syntax_highlight]
 opt-level = 2
 [profile.test.package.forgo_lib_regex]
+opt-level = 2
+# The PNG tests encode and decode thousands of images, damaged and not,
+# through DEFLATE (optimal parsing included): the same, minutes to seconds.
+[profile.test.package.forgo_lib_png]
+opt-level = 2
+[profile.test.package.forgo_lib_deflate]
 opt-level = 2
 
 # The WebAssembly packages (each one's scripts/build.sh): the whole program

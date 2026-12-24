@@ -22,9 +22,11 @@ jobs:
           - forgo_lib_code
           - forgo_lib_code_wasm
           - forgo_lib_deflate
+          - forgo_lib_image
           - forgo_lib_json
           - forgo_lib_languages
           - forgo_lib_markdown
+          - forgo_lib_png
           - forgo_lib_regex
           - forgo_lib_semver
           - forgo_lib_syntax_highlight
@@ -94,9 +96,11 @@ jobs:
           - forgo_lib_code
           - forgo_lib_code_wasm
           - forgo_lib_deflate
+          - forgo_lib_image
           - forgo_lib_json
           - forgo_lib_languages
           - forgo_lib_markdown
+          - forgo_lib_png
           - forgo_lib_regex
           - forgo_lib_semver
           - forgo_lib_syntax_highlight
@@ -140,6 +144,9 @@ jobs:
           crates/forgo_lib_languages/scripts/fetch-vscode.sh
           crates/forgo_lib_regex/scripts/fetch-oniguruma-tests.sh
           crates/forgo_lib_regex/scripts/build-oniguruma.sh
+      - name: Fetch PngSuite
+        if: matrix.project == 'forgo_lib_png'
+        run: crates/forgo_lib_png/scripts/fetch-pngsuite.sh
       - name: Run tests for ${{ matrix.project }}
         run: cargo make test-project ${{ matrix.project }}
         env:
@@ -156,6 +163,7 @@ jobs:
           COMMONMARK_SPEC_REQUIRED: "1"
           GFM_SPEC_REQUIRED: "1"
           ZLIB_ORACLE_REQUIRED: "1"
+          PNGSUITE_REQUIRED: "1"
       - name: Build the WebAssembly package; test it in Node and a browser
         if: matrix.project == 'forgo_lib_syntax_highlight_wasm'
         run: |
@@ -210,7 +218,8 @@ jobs:
     # exactly through the bench's own adapters; the highlighting bench's,
     # that every highlighter writes every input it has the language of; the
     # DEFLATE bench's, that every crate reads every other's streams and
-    # judges damaged ones as C zlib does.
+    # judges damaged ones as C zlib does; the PNG bench's, that
+    # forgo_lib_png decodes every PngSuite image to the png crate's pixels.
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -219,6 +228,7 @@ jobs:
           - forgo_lib_deflate_bench
           - forgo_lib_json_bench
           - forgo_lib_markdown_bench
+          - forgo_lib_png_bench
           - forgo_lib_semver_bench
           - forgo_lib_syntax_highlight_bench
           - forgo_lib_toml_bench
@@ -233,6 +243,9 @@ jobs:
       - name: Fetch the Silesia files
         if: matrix.bench == 'forgo_lib_deflate_bench'
         run: crates/forgo_lib_deflate_bench/scripts/fetch-inputs.sh
+      - name: Fetch PngSuite
+        if: matrix.bench == 'forgo_lib_png_bench'
+        run: crates/forgo_lib_png/scripts/fetch-pngsuite.sh
       - name: Fetch the toml-test suite
         if: matrix.bench == 'forgo_lib_toml_bench'
         run: crates/forgo_lib_toml/scripts/fetch-toml-test.sh
@@ -260,6 +273,7 @@ jobs:
           JSON_TEST_SUITE_REQUIRED: "1"
           COMMONMARK_SPEC_REQUIRED: "1"
           GFM_SPEC_REQUIRED: "1"
+          PNGSUITE_REQUIRED: "1"
         run: cargo test --release --locked
 
   dependencies:

@@ -1,0 +1,18 @@
+[package]
+name = "forgo_lib_image"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "Images in memory for Rust: gray, gray and alpha, RGB and RGBA pixels at 8 or 16 bits, with exact conversions. No dependencies, no unsafe, no_std."
+keywords = ["image", "pixels", "graphics"]
+categories = ["multimedia::images", "no-std"]
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+
+[dependencies]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
