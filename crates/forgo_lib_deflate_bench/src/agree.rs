@@ -3,6 +3,7 @@
 //! in CI; the report shows it.
 
 use crate::{CONTENDERS, LEVELS, Lcg, contender, input, png_rows};
+use forgo_lib_rand::Rng;
 
 /// The inputs agreement is checked on: small generated ones and, when
 /// they've been fetched, the first 300 KB of each Silesia file.
@@ -97,8 +98,8 @@ pub fn damaged() -> (usize, Vec<(&'static str, usize)>) {
         };
         for _ in 0..DAMAGED_PER_LEVEL {
             let mut bad = packed.clone();
-            let i = (g.step() >> 11) as usize % bad.len();
-            bad[i] ^= 1 << (g.step() >> 61);
+            let i = (g.next_u64() >> 11) as usize % bad.len();
+            bad[i] ^= 1 << (g.next_u64() >> 61);
             let room = data.len() * 2 + 1024;
             let reference = zlib_decompress(&bad, room);
             cases += 1;

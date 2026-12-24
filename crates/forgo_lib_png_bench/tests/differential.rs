@@ -11,7 +11,7 @@ mod build;
 
 use std::path::PathBuf;
 
-use build::{ALLOWED, Rng, file, random_spec, zlib_stored};
+use build::{ALLOWED, Rng, XorShift64, file, random_spec, zlib_stored};
 
 use forgo_lib_image::Format;
 use forgo_lib_png_bench::{ours, ours_encode, photo, theirs, theirs_encode};
@@ -41,7 +41,7 @@ fn suite() -> Vec<(String, Vec<u8>)> {
 /// Every color type and depth, at sizes that leave Adam7's passes empty or
 /// ragged, interlaced and not, under each filter.
 fn spec_files() -> Vec<(String, Vec<u8>)> {
-    let mut rng = Rng(0x5eed);
+    let mut rng = XorShift64(0x5eed);
     let mut files = Vec::new();
     for (color, depths) in ALLOWED {
         for &depth in depths {
@@ -53,13 +53,13 @@ fn spec_files() -> Vec<(String, Vec<u8>)> {
                         let entries = (1usize << depth).min(256);
                         before.push((
                             b"PLTE",
-                            (0..entries * 3).map(|_| rng.next() as u8).collect(),
+                            (0..entries * 3).map(|_| rng.next_u64() as u8).collect(),
                         ));
                         // And transparency for some entries, half the time.
-                        if rng.next() % 2 == 0 {
+                        if rng.next_u64() % 2 == 0 {
                             before.push((
                                 b"tRNS",
-                                (0..entries / 2 + 1).map(|_| rng.next() as u8).collect(),
+                                (0..entries / 2 + 1).map(|_| rng.next_u64() as u8).collect(),
                             ));
                         }
                     }

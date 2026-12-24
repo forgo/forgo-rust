@@ -20,6 +20,7 @@ serde_core = { version = "1.0.220", optional = true, default-features = false, f
 serde = ["dep:serde_core"]
 
 [dev-dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
 # Reads JSON (YAML 1.2) as a second opinion on values in the conformance
 # tests.
 forgo_lib_yaml = { path = "../forgo_lib_yaml" }

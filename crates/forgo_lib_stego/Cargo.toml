@@ -12,6 +12,7 @@ repository = "https://github.com/forgo/forgo-rust"
 readme = "README.md"
 
 [dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
 forgo_lib_image = { path = "../forgo_lib_image" }
 
 [dev-dependencies]

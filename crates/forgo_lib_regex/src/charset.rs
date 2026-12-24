@@ -377,6 +377,7 @@ pub(crate) fn fold_starters(c: u32) -> CharSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use forgo_lib_rand::{Rng, XorShift64};
 
     #[test]
     fn sets() {
@@ -428,13 +429,8 @@ mod tests {
     /// Sets of a few ranges, some wide and some single characters, around
     /// ASCII and the cased scripts.
     fn random_sets(n: usize) -> Vec<CharSet> {
-        let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
-        let mut next = move |m: u32| {
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            (x % u64::from(m)) as u32
-        };
+        let mut rng = XorShift64(0x9E37_79B9_7F4A_7C15);
+        let mut next = move |m: u32| rng.below(u64::from(m)) as u32;
         (0..n)
             .map(|_| {
                 let mut s = CharSet::new();

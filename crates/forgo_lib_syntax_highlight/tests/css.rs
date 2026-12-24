@@ -6,6 +6,7 @@
 
 #![cfg(feature = "themes")]
 
+use forgo_lib_rand::{Rng, XorShift64Star};
 use forgo_lib_syntax_highlight::{Color, CssOptions, FontStyle, Scope, Style, Theme};
 
 /// One compound in a selector: a scope (matching it and the scopes that
@@ -170,22 +171,6 @@ fn expected(style: Style) -> Computed {
     }
 }
 
-/// xorshift64*, for stacks that are the same every run.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn pick<'a>(&mut self, v: &'a [String]) -> &'a str {
-        &v[(self.next() % v.len() as u64) as usize]
-    }
-}
-
 /// Scope names to build stacks from: those the theme's CSS names, each
 /// with a longer variant, and scopes grammars use.
 fn vocabulary(rules: &[CssRule]) -> Vec<String> {
@@ -227,11 +212,13 @@ fn css_matches_the_theme() {
         let css = theme.css(&CssOptions::scopes());
         let (root, rules) = parse(&css);
         let words = vocabulary(&rules);
-        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let mut rng = XorShift64Star(0x9e37_79b9_7f4a_7c15);
         let mut differences = Vec::new();
         for _ in 0..4000 {
-            let depth = 1 + (rng.next() % 5) as usize;
-            let chain: Vec<&str> = (0..depth).map(|_| rng.pick(&words)).collect();
+            let depth = 1 + rng.index(5);
+            let chain: Vec<&str> = (0..depth)
+                .map(|_| rng.choose(&words).unwrap().as_str())
+                .collect();
             let scopes: Vec<Scope> = chain.iter().map(|s| Scope::new(s)).collect();
             let want = expected(theme.style(&scopes));
             let got = cascade(&root, &rules, &chain);

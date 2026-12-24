@@ -6,6 +6,7 @@ use forgo_lib_png::{
     Chunk, ColorType, ErrorKind, Limits, Options, Place, SIGNATURE, Transparency, decode,
     decode_with, encode,
 };
+use forgo_lib_rand::{Rng as _, XorShift64};
 
 fn picture(width: u32, height: u32, format: Format) -> Image {
     let mut image = Image::new(width, height, format).unwrap();
@@ -263,20 +264,17 @@ fn palette_indices_past_the_palette_are_rejected() {
 }
 
 /// xorshift, for damage that is the same on every run.
-struct Rng(u64);
+struct Rng(XorShift64);
 
 impl Rng {
     fn step(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
+        self.0.next_u64()
     }
 }
 
 #[test]
 fn damaged_files_never_panic() {
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+    let mut rng = Rng(XorShift64(0x9e37_79b9_7f4a_7c15));
     for format in FORMATS {
         for interlaced in [false, true] {
             let options = Options {

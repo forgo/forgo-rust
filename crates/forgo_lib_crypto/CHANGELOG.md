@@ -7,4 +7,5 @@ Versioning](https://semver.org).
 
 The first release (not yet published): XChaCha20-Poly1305 `seal` and
 `open`, in place or not; `Key` (cleared on drop, hex, HChaCha20 subkeys);
-`Nonce`; `Stream`, ChaCha20's keystream as random numbers; `fill_random`.
+`Nonce`; `Stream`, ChaCha20's keystream as random numbers (it implements
+`forgo_lib_rand::Rng`); `fill_random`.

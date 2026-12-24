@@ -414,6 +414,7 @@ impl Applied {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use forgo_lib_rand::{Rng, XorShift64};
 
     fn p(line: usize, column: usize) -> Position {
         Position::new(line, column)
@@ -570,13 +571,9 @@ mod tests {
             Stickiness::GrowsBefore,
             Stickiness::GrowsAfter,
         ];
-        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
-        let mut next = move |n: usize| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            (seed % n as u64) as usize
-        };
+        let seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut rng = XorShift64(seed);
+        let mut next = move |n: usize| rng.index(n);
         let at = |s: &str, i: usize| {
             let line = s[..i].matches('\n').count();
             let start = s[..i].rfind('\n').map_or(0, |s| s + 1);
@@ -629,13 +626,9 @@ mod tests {
     #[test]
     fn random_batches() {
         let pieces = ["", "a", "é", "\n", "xy\nz", "😀"];
-        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
-        let mut next = move |n: usize| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            (seed % n as u64) as usize
-        };
+        let seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut rng = XorShift64(seed);
+        let mut next = move |n: usize| rng.index(n);
         for _ in 0..500 {
             let start = "ab\ncdé\n\nfg😀h\nij";
             let mut text = Text::new(start);

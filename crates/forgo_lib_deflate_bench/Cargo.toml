@@ -20,6 +20,7 @@ license = "MIT"
 [workspace]
 
 [dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
 forgo_lib_deflate = { path = "../forgo_lib_deflate" }
 forgo_bench_harness = { path = "../forgo_bench_harness" }
 # C zlib, built from the source libz-sys bundles (not the system's), through

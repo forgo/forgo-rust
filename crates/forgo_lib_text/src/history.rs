@@ -150,6 +150,7 @@ impl History {
 mod tests {
     use super::*;
     use crate::{Batch, Position, Text};
+    use forgo_lib_rand::{Rng, XorShift64};
 
     fn caret(line: usize, column: usize) -> Vec<Selection> {
         vec![Selection::caret(Position::new(line, column))]
@@ -217,13 +218,9 @@ mod tests {
     #[test]
     fn random_undo_and_redo() {
         let pieces = ["", "a", "é", "\n", "xy\nz", "😀"];
-        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
-        let mut next = move |n: usize| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            (seed % n as u64) as usize
-        };
+        let seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut rng = XorShift64(seed);
+        let mut next = move |n: usize| rng.index(n);
         for _ in 0..100 {
             let mut t = Text::new("ab\ncd");
             let mut h = History::new();

@@ -13,6 +13,9 @@ categories = ["compression", "no-std"]
 
 [dependencies]
 
+[dev-dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

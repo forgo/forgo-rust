@@ -1106,13 +1106,9 @@ mod tests {
         ];
         for seed in 0..12u64 {
             // Small and deterministic: a linear congruential generator.
-            let mut seed = seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1;
-            let mut rand = move |n: usize| {
-                seed = seed
-                    .wrapping_mul(6_364_136_223_846_793_005)
-                    .wrapping_add(1_442_695_040_888_963_407);
-                (seed >> 33) as usize % n.max(1)
-            };
+            let mut lcg = forgo_lib_rand::Mmix(seed.wrapping_mul(0x2545_f491_4f6c_dd1d) | 1);
+            let mut rand =
+                move |n: usize| (forgo_lib_rand::Rng::next_u64(&mut lcg) >> 33) as usize % n.max(1);
             for (name, text) in texts {
                 let Some(language) = Language::find(name) else {
                     continue;

@@ -150,6 +150,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "forgo_lib_rand"
+version = "0.0.0"
+
+[[package]]
 name = "forgo_lib_regex"
 version = "0.0.0"
 
@@ -168,6 +172,7 @@ version = "0.0.0"
 dependencies = [
  "forgo_bench_harness",
  "forgo_lib_code",
+ "forgo_lib_rand",
  "forgo_lib_syntax_highlight",
  "syntect",
  "tree-sitter",

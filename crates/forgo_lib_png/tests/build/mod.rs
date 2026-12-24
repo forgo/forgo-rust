@@ -230,16 +230,7 @@ pub fn file(spec: &Spec, before: &[(&[u8; 4], Vec<u8>)], idat: &[u8], split: &[u
 }
 
 /// xorshift, for samples that are the same on every run.
-pub struct Rng(pub u64);
-
-impl Rng {
-    pub fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-}
+pub use forgo_lib_rand::{Rng, XorShift64};
 
 /// The color types and the depths §11.2.1 allows each.
 pub const ALLOWED: [(u8, &[u8]); 5] = [
@@ -256,7 +247,7 @@ pub fn random_spec(
     depth: u8,
     color: u8,
     interlaced: bool,
-    rng: &mut Rng,
+    rng: &mut XorShift64,
 ) -> Spec {
     let max = if color == 3 {
         (1u64 << depth).min(256)
@@ -265,7 +256,7 @@ pub fn random_spec(
     };
     let n = samples_per_pixel(color);
     let pixels = (0..width * height)
-        .map(|_| (0..n).map(|_| (rng.next() % max) as u16).collect())
+        .map(|_| (0..n).map(|_| (rng.next_u64() % max) as u16).collect())
         .collect();
     Spec {
         width,

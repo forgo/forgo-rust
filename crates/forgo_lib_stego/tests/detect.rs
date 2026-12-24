@@ -13,9 +13,9 @@ mod common;
 
 use std::sync::OnceLock;
 
-use common::Rng;
+use common::XorShift64Star;
 use forgo_lib_image::{Format, Image};
-use forgo_lib_stego::Source;
+use forgo_lib_stego::Rng;
 use forgo_lib_stego::analysis::{self, Problem};
 
 fn covers() -> &'static [(String, Image)] {
@@ -93,7 +93,7 @@ fn flat_and_palette_images_are_poor_covers() {
 
     // Noise, but in 16 colors: a palette image's.
     let mut palette = Image::new(128, 128, Format::RGB8).unwrap();
-    let mut r = Rng(5);
+    let mut r = XorShift64Star(5);
     for y in 0..128 {
         for x in 0..128 {
             let c = (r.next_u64() % 16) as u16;

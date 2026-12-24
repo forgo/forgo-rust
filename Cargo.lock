@@ -139,6 +139,7 @@ name = "forgo_lib_code"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_languages",
+ "forgo_lib_rand",
  "forgo_lib_regex",
  "forgo_lib_syntax_highlight",
  "forgo_lib_text",
@@ -162,6 +163,7 @@ dependencies = [
  "chacha20",
  "chacha20poly1305",
  "forgo_lib_json",
+ "forgo_lib_rand",
  "getrandom",
  "zeroize",
 ]
@@ -169,6 +171,9 @@ dependencies = [
 [[package]]
 name = "forgo_lib_deflate"
 version = "0.0.0"
+dependencies = [
+ "forgo_lib_rand",
+]
 
 [[package]]
 name = "forgo_lib_image"
@@ -178,6 +183,7 @@ version = "0.0.0"
 name = "forgo_lib_json"
 version = "0.0.0"
 dependencies = [
+ "forgo_lib_rand",
  "forgo_lib_yaml",
  "serde",
  "serde_core",
@@ -205,13 +211,19 @@ version = "0.0.0"
 dependencies = [
  "forgo_lib_deflate",
  "forgo_lib_image",
+ "forgo_lib_rand",
 ]
+
+[[package]]
+name = "forgo_lib_rand"
+version = "0.0.0"
 
 [[package]]
 name = "forgo_lib_regex"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_json",
+ "forgo_lib_rand",
 ]
 
 [[package]]
@@ -219,6 +231,7 @@ name = "forgo_lib_semver"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_json",
+ "forgo_lib_rand",
 ]
 
 [[package]]
@@ -227,6 +240,7 @@ version = "0.0.0"
 dependencies = [
  "forgo_lib_image",
  "forgo_lib_png",
+ "forgo_lib_rand",
 ]
 
 [[package]]
@@ -236,6 +250,7 @@ dependencies = [
  "forgo_lib_json",
  "forgo_lib_languages",
  "forgo_lib_markdown",
+ "forgo_lib_rand",
  "forgo_lib_regex",
 ]
 
@@ -250,6 +265,9 @@ dependencies = [
 [[package]]
 name = "forgo_lib_text"
 version = "0.0.0"
+dependencies = [
+ "forgo_lib_rand",
+]
 
 [[package]]
 name = "forgo_lib_toml"
@@ -265,6 +283,7 @@ name = "forgo_lib_yaml"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_json",
+ "forgo_lib_rand",
  "serde",
  "serde_core",
 ]

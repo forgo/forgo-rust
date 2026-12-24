@@ -22,6 +22,7 @@ license = "MIT"
 [workspace]
 
 [dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
 forgo_lib_png = { path = "../forgo_lib_png" }
 forgo_lib_image = { path = "../forgo_lib_image" }
 forgo_lib_deflate = { path = "../forgo_lib_deflate" }

@@ -397,17 +397,13 @@ mod tests {
     use alloc::format;
     use alloc::string::{String, ToString};
 
-    struct Rng(u64);
+    use forgo_lib_rand::{Rng as _, XorShift64Star};
+
+    struct Rng(XorShift64Star);
 
     impl Rng {
-        fn next(&mut self) -> u64 {
-            self.0 ^= self.0 >> 12;
-            self.0 ^= self.0 << 25;
-            self.0 ^= self.0 >> 27;
-            self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-        }
         fn below(&mut self, n: usize) -> usize {
-            (self.next() % n as u64) as usize
+            self.0.index(n)
         }
         fn pick<'a>(&mut self, xs: &[&'a str]) -> &'a str {
             xs[self.below(xs.len())]
@@ -464,7 +460,7 @@ mod tests {
 
     #[test]
     fn the_fast_path_agrees_with_the_full_pipeline() {
-        let mut r = Rng(0x0fa5_7001);
+        let mut r = Rng(XorShift64Star(0x0fa5_7001));
         let mut fast = 0;
         for _ in 0..200_000 {
             let text = range(&mut r);

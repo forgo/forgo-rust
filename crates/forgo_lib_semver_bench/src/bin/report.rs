@@ -195,7 +195,7 @@ const INVALID: &[&str] = &[
 ];
 
 fn parsing_compliance() -> String {
-    let mut r = Rng(0x5e3f_be4c_0001);
+    let mut r = Rng::new(0x5e3f_be4c_0001);
     let mut generated: Vec<(String, bool)> = Vec::new();
     for _ in 0..20_000 {
         let v = grammar_version(&mut r);
@@ -308,7 +308,7 @@ fn node_eval(ranges: &[String], versions: &[String]) -> Result<Vec<NodeResult>, 
 }
 
 fn npm_compliance() -> String {
-    let mut r = Rng(0x5e3f_be4c_0002);
+    let mut r = Rng::new(0x5e3f_be4c_0002);
     let ranges: Vec<String> = (0..4000).map(|_| npm_range(&mut r)).collect();
     let versions: Vec<String> = (0..24).map(|_| probe_version(&mut r)).collect();
     let node = match node_eval(&ranges, &versions) {
@@ -356,7 +356,7 @@ fn npm_compliance() -> String {
 // ---------------------------------------------------------------------------
 
 fn cargo_compliance() -> String {
-    let mut r = Rng(0x5e3f_be4c_0003);
+    let mut r = Rng::new(0x5e3f_be4c_0003);
     let reqs: Vec<String> = (0..20_000).map(|_| cargo_req(&mut r)).collect();
     let versions: Vec<String> = (0..24).map(|_| probe_version(&mut r)).collect();
     let (ours_v, theirs_v): (Vec<_>, Vec<_>) = versions
@@ -410,7 +410,7 @@ fn cargo_compliance() -> String {
 // ---------------------------------------------------------------------------
 
 fn performance(timer: &Timer) -> String {
-    let mut r = Rng(0x5e3f_be4c_0004);
+    let mut r = Rng::new(0x5e3f_be4c_0004);
     let typical: Vec<String> = (0..10_000).map(|_| typical_version(&mut r)).collect();
     let n = typical.len();
 

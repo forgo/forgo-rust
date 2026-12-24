@@ -29,14 +29,16 @@ replaced:
 
 | Detector | Covers | Clean (natural bias) | Replacement (control) | This crate | Mean change |
 |---|---|---|---|---|---|
-| RS analysis (Fridrich, Goljan, Du) | simulated | −0.033 to +0.042 | +0.041 to +0.058 | −0.0051 to +0.0030 | 0.0020 |
-| | Kodak | −0.044 to +0.25 | +0.037 to +0.059 | −0.0024 to +0.011 | 0.0019 |
-| Sample pair analysis (Dumitrescu, Wu, Wang) | simulated | −0.042 to +0.020 | +0.043 to +0.061 | −0.0038 to +0.0036 | 0.0014 |
-| | Kodak | −0.024 to +0.15 | +0.043 to +0.052 | −0.0015 to +0.012 | 0.0018 |
+| RS analysis (Fridrich, Goljan, Du) | simulated | −0.033 to +0.042 | +0.041 to +0.066 | −0.0051 to +0.0030 | 0.0020 |
+| | Kodak | −0.044 to +0.25 | +0.040 to +0.061 | −0.0024 to +0.011 | 0.0019 |
+| Sample pair analysis (Dumitrescu, Wu, Wang) | simulated | −0.042 to +0.020 | +0.044 to +0.055 | −0.0038 to +0.0036 | 0.0014 |
+| | Kodak | −0.024 to +0.15 | +0.042 to +0.053 | −0.0015 to +0.012 | 0.0018 |
 | Chi-square attack (Westfeld, Pfitzmann), p of embedding | both | 0.000 | 0.000 at this rate; over 0.95 at full replacement | 0.000 | |
 
 The mean change is the mean of the absolute changes. The control's bits
-are 5% of the samples, which is what both estimates rise by.
+are 5% of the samples, which is what both estimates rise by. Its samples
+are the first of a keyed `forgo_lib_rand::Permutation`, so the control
+is the same on every run.
 
 The tests assert, for each photo:
 - the control is found: both estimates rise by over 0.03;
@@ -101,4 +103,6 @@ RGBA, at 8 and 16 bits):
 - the changes are spread over the whole image;
 - the wrong key or code reads noise.
 
-The keyed order is checked to be a permutation at sizes from 1 to 5,000.
+The keyed order is `forgo_lib_rand::Permutation`, which that crate checks
+to be a permutation at every size from 0 to 300 and at 1,000, 4,096, 4,097
+and 5,000.

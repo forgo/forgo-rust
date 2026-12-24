@@ -4,22 +4,18 @@
 //!
 //! ```
 //! use forgo_lib_image::{Format, Image};
-//! use forgo_lib_stego::{Capacity, Source, embed, extract};
+//! use forgo_lib_rand::Xoshiro256;
+//! use forgo_lib_stego::{Capacity, embed, extract};
 //!
-//! // Any keyed random stream: forgo_lib_crypto's `Stream` in real use.
-//! struct Toy(u64);
-//! impl Source for Toy {
-//!     fn next_u64(&mut self) -> u64 {
-//!         self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-//!         self.0 ^ (self.0 >> 29)
-//!     }
-//! }
+//! // Any keyed random stream will do (forgo_lib_crypto's `Stream` in real
+//! // use); a seeded generator here.
+//! let key = || Xoshiro256::seed(7);
 //!
 //! let mut image = Image::new(64, 64, Format::RGB8)?;
 //! let message = b"meet at noon";
 //! let k = Capacity::of(&image).code_for(message.len()).unwrap();
-//! embed(&mut image, &mut Toy(7), &mut Toy(99), k, message)?;
-//! assert_eq!(extract(&image, &mut Toy(7), k, message.len())?, message);
+//! embed(&mut image, &mut key(), &mut Xoshiro256::seed(99), k, message)?;
+//! assert_eq!(extract(&image, &mut key(), k, message.len())?, message);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -36,7 +32,7 @@
 //!   transparent pixel, never change.
 //!
 //! The crate doesn't depend on cryptography: the caller supplies the keyed
-//! order and the random choice of direction as [`Source`]s. Encrypt the
+//! order and the random choice of direction, as any [`Rng`]. Encrypt the
 //! message first, so the bits embedded are indistinguishable from random.
 //! [`analysis`] has the detectors that check it, and checks covers.
 //! No dependencies outside this repository, no `unsafe`.
@@ -51,28 +47,14 @@
 pub struct ReadmeDoctests;
 
 pub mod analysis;
-mod order;
-
 use core::fmt;
 
 use forgo_lib_image::{Channels, Image};
-use order::Order;
+use forgo_lib_rand::Permutation;
+pub use forgo_lib_rand::Rng;
 
 /// The largest Hamming code used: 2²⁴ − 1 samples a block.
 pub const MAX_K: u8 = 24;
-
-/// A stream of random numbers. For the order, it must be keyed and the
-/// same for embedding and extracting; for the direction of changes, any
-/// random source will do.
-pub trait Source {
-    /// The next 64 random bits.
-    fn next_u64(&mut self) -> u64;
-
-    /// A random bit.
-    fn bit(&mut self) -> bool {
-        self.next_u64() & 1 == 1
-    }
-}
 
 /// Why a message can't be embedded or extracted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,7 +162,7 @@ fn alpha_channel(image: &Image) -> Option<usize> {
 /// position in `samples` of each.
 struct Walk<'a> {
     image: &'a Image,
-    order: Order,
+    order: Permutation,
     /// Color samples a pixel has: those that may change.
     colors: u64,
     channels: u64,
@@ -189,14 +171,14 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    fn new(image: &'a Image, source: &mut impl Source) -> Walk<'a> {
+    fn new(image: &'a Image, source: &mut impl Rng) -> Walk<'a> {
         let pixels = u64::from(image.width()) * u64::from(image.height());
         let channels = image.channels().count() as u64;
         let alpha = alpha_channel(image);
         let colors = channels - u64::from(alpha.is_some());
         Walk {
             image,
-            order: Order::new(pixels * colors, source),
+            order: Permutation::new(pixels * colors, source),
             colors,
             channels,
             alpha,
@@ -244,8 +226,8 @@ fn bit_of(message: &[u8], i: u64) -> u32 {
 /// [`Error::TooLarge`] if the message doesn't fit at this `k`.
 pub fn embed(
     image: &mut Image,
-    order: &mut impl Source,
-    changes: &mut impl Source,
+    order: &mut impl Rng,
+    changes: &mut impl Rng,
     k: u8,
     message: &[u8],
 ) -> Result<Embedded, Error> {
@@ -282,7 +264,7 @@ pub fn embed(
             let up = match v {
                 0 => true,
                 v if v == max => false,
-                _ => changes.bit(),
+                _ => changes.next_u64() & 1 == 1,
             };
             edits.push((p, if up { v + 1 } else { v - 1 }));
         }
@@ -304,12 +286,7 @@ pub fn embed(
 /// # Errors
 ///
 /// As [`embed`], for a `len` the image can't hold at this `k`.
-pub fn extract(
-    image: &Image,
-    order: &mut impl Source,
-    k: u8,
-    len: usize,
-) -> Result<Vec<u8>, Error> {
+pub fn extract(image: &Image, order: &mut impl Rng, k: u8, len: usize) -> Result<Vec<u8>, Error> {
     let (n, needed) = check(image, k, len)?;
     let mut walk = Walk::new(image, order);
     let mut out = vec![0u8; len];

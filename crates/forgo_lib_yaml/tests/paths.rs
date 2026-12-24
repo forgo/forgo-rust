@@ -1,6 +1,7 @@
 //! Paths, typed reads, selection, edits by path, streams, numbers and
 //! errors: the API forgo_lib_yaml shares with forgo_lib_toml.
 
+use forgo_lib_rand::{Rng, XorShift64};
 use forgo_lib_yaml::{
     Document, Elem, ErrorKind, MapKey, Mapping, Node, Path, Scalar, Seg, Stream, Style, Value,
 };
@@ -864,11 +865,9 @@ fn floats_write_as_text_that_reads_back_as_the_same_float() {
     assert_eq!(Node::float(f64::INFINITY).to_string(), ".inf");
     assert_eq!(Node::float(f64::NAN).to_string(), ".nan");
     // Random bit patterns (xorshift, so the test is the same every run).
-    let mut x: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut rng = XorShift64(0x9E37_79B9_7F4A_7C15);
     for _ in 0..10_000 {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
+        let x = rng.next_u64();
         let f = f64::from_bits(x);
         let (back, kind) = float_back(f);
         assert_eq!(kind, "float", "{f:?}");

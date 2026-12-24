@@ -61,17 +61,8 @@ pub fn have_silesia() -> bool {
 }
 
 /// A 64-bit LCG (Knuth's MMIX constants).
-pub struct Lcg(pub u64);
-
-impl Lcg {
-    pub fn step(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0
-    }
-}
+pub use forgo_lib_rand::Mmix as Lcg;
+use forgo_lib_rand::Rng;
 
 /// What a PNG encoder compresses for a photo-like RGB image: each row a
 /// filter byte (4, Paeth) and the row's differences from its predictions.
@@ -92,7 +83,7 @@ pub fn png_rows(width: usize, height: usize) -> Vec<u8> {
                 let d1 = (xf - 500).pow(2) + (yf - 600).pow(2);
                 let d2 = (xf - 1200).pow(2) + (yf - 1100).pow(2);
                 let shape = 60 * 90_000 / (90_000 + d1) - 40 * 120_000 / (120_000 + d2);
-                let noise = (g.step() >> 61) as i64 - 3;
+                let noise = (g.next_u64() >> 61) as i64 - 3;
                 img[(y * width + x) * 3 + c] = (base + shape + noise).clamp(0, 255) as u8;
             }
         }

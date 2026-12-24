@@ -85,12 +85,17 @@ dependencies = [
  "flate2",
  "forgo_bench_harness",
  "forgo_lib_deflate",
+ "forgo_lib_rand",
  "libdeflater",
  "libz-sys",
  "miniz_oxide",
  "zlib-rs",
  "zopfli",
 ]
+
+[[package]]
+name = "forgo_lib_rand"
+version = "0.0.0"
 
 [[package]]
 name = "itoa"

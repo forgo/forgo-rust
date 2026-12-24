@@ -14,6 +14,7 @@
 //! 4. Precedence against a reference written from §11, and the laws
 //!    tying `==`, `Ord` and `Hash` together.
 
+use forgo_lib_rand::{Rng as _, XorShift64Star};
 use forgo_lib_semver::{BuildMetadata, ErrorKind, Num, Part, Prerelease, Version};
 use std::cmp::Ordering;
 use std::collections::hash_map::DefaultHasher;
@@ -404,18 +405,12 @@ mod bnf {
 // 3. Generated inputs
 // ---------------------------------------------------------------------------
 
-struct Rng(u64);
+/// xorshift64*, with the draws these tests make.
+struct Rng(XorShift64Star);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
     fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
+        self.0.index(n)
     }
 }
 
@@ -492,7 +487,7 @@ fn mutate(r: &mut Rng, s: &str) -> String {
 
 #[test]
 fn generated_versions_agree_with_the_oracle() {
-    let mut r = Rng(0x5e3f_0001);
+    let mut r = Rng(XorShift64Star(0x5e3f_0001));
     let (mut valid, mut invalid) = (0, 0);
     for _ in 0..40_000 {
         let original = gen_version(&mut r);
@@ -575,7 +570,7 @@ fn hash_of(v: &Version) -> u64 {
 
 #[test]
 fn precedence_matches_the_reference_and_the_laws_hold() {
-    let mut r = Rng(0x5e3f_0002);
+    let mut r = Rng(XorShift64Star(0x5e3f_0002));
     // A pool with deliberate near-duplicates.
     let mut pool: Vec<String> = (0..400).map(|_| gen_version(&mut r)).collect();
     for i in 0..100 {

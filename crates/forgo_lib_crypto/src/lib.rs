@@ -355,6 +355,14 @@ impl Stream {
     }
 }
 
+/// A `Stream` is a source of random numbers for anything that takes
+/// `forgo_lib_rand::Rng`: `next_u64` is [`Stream::u64`].
+impl forgo_lib_rand::Rng for Stream {
+    fn next_u64(&mut self) -> u64 {
+        self.u64()
+    }
+}
+
 impl Drop for Stream {
     fn drop(&mut self) {
         self.block.zeroize();

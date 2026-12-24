@@ -2,22 +2,12 @@
 //! by how much, alpha, capacity, and keys.
 
 use forgo_lib_image::{Format, Image};
-use forgo_lib_stego::{Capacity, Error, MAX_K, Source, embed, extract};
+use forgo_lib_rand::XorShift64Star;
+use forgo_lib_stego::{Capacity, Error, MAX_K, Rng, embed, extract};
 
 /// xorshift64*, keyed by its seed.
-struct Rng(u64);
-
-impl Source for Rng {
-    fn next_u64(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-}
-
-fn rng(seed: u64) -> Rng {
-    Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
+fn rng(seed: u64) -> XorShift64Star {
+    XorShift64Star(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
 }
 
 /// A noisy picture, as a photo's samples are.
