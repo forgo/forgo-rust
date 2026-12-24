@@ -63,8 +63,8 @@ impl Crc32 {
     pub fn update(&mut self, data: &[u8]) {
         let t = &CRC_TABLES;
         let mut crc = self.state;
-        let mut chunks = data.chunks_exact(8);
-        for c in &mut chunks {
+        let (chunks, rest) = data.as_chunks::<8>();
+        for c in chunks {
             let lo = u32::from_le_bytes([c[0], c[1], c[2], c[3]]) ^ crc;
             let hi = u32::from_le_bytes([c[4], c[5], c[6], c[7]]);
             crc = t[7][(lo & 0xFF) as usize]
@@ -76,7 +76,7 @@ impl Crc32 {
                 ^ t[1][((hi >> 16) & 0xFF) as usize]
                 ^ t[0][(hi >> 24) as usize];
         }
-        for &b in chunks.remainder() {
+        for &b in rest {
             crc = t[0][((crc ^ b as u32) & 0xFF) as usize] ^ (crc >> 8);
         }
         self.state = crc;
@@ -145,8 +145,8 @@ impl Adler32 {
     pub fn update(&mut self, data: &[u8]) {
         let (mut a, mut b) = (self.a, self.b);
         for chunk in data.chunks(NMAX) {
-            let mut quads = chunk.chunks_exact(4);
-            for q in &mut quads {
+            let (quads, rest) = chunk.as_chunks::<4>();
+            for q in quads {
                 a += q[0] as u32;
                 b += a;
                 a += q[1] as u32;
@@ -156,7 +156,7 @@ impl Adler32 {
                 a += q[3] as u32;
                 b += a;
             }
-            for &x in quads.remainder() {
+            for &x in rest {
                 a += x as u32;
                 b += a;
             }
