@@ -318,6 +318,7 @@ const _: () = {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use forgo_lib_rand::{Rng, XorShift64};
 
     #[test]
     fn lines() {
@@ -343,13 +344,9 @@ mod tests {
     #[test]
     fn edits_as_whole_texts() {
         let pieces = ["", "a", "é", "\n", "\r\n", "xy\nz", "😀", "\n\n"];
-        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
-        let mut next = move |n: usize| {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            (seed % n as u64) as usize
-        };
+        let seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut rng = XorShift64(seed);
+        let mut next = move |n: usize| rng.index(n);
         for _ in 0..200 {
             let mut text = Text::new("");
             let mut whole = String::new();

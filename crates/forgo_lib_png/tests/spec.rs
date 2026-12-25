@@ -20,7 +20,7 @@ use forgo_lib_png::{ColorType, ErrorKind, Transparency, decode};
 
 #[test]
 fn every_color_type_depth_size_interlace_and_filter() {
-    let mut rng = Rng(0x1234_5678_9abc_def1);
+    let mut rng = XorShift64(0x1234_5678_9abc_def1);
     // Sizes that leave some passes empty (1×1 has only pass 1), ragged
     // ones, and ones past a whole 8×8 block.
     let sizes = [
@@ -42,7 +42,13 @@ fn every_color_type_depth_size_interlace_and_filter() {
                 for interlaced in [false, true] {
                     let spec = random_spec(w, h, depth, color, interlaced, &mut rng);
                     let palette: Vec<[u8; 3]> = (0..256)
-                        .map(|_| [rng.next() as u8, rng.next() as u8, rng.next() as u8])
+                        .map(|_| {
+                            [
+                                rng.next_u64() as u8,
+                                rng.next_u64() as u8,
+                                rng.next_u64() as u8,
+                            ]
+                        })
                         .collect();
                     let palette = &palette[..(1usize << depth).min(256)];
                     let mut before = Vec::new();
@@ -73,7 +79,7 @@ fn every_color_type_depth_size_interlace_and_filter() {
 
 #[test]
 fn idat_split_every_way() {
-    let mut rng = Rng(77);
+    let mut rng = XorShift64(77);
     let spec = random_spec(17, 11, 8, 2, true, &mut rng);
     let want = expected(&spec, &[], None);
     let idat = zlib_stored(&spec.data(&[4, 1, 0]));
@@ -115,7 +121,7 @@ fn idat_split_every_way() {
 
 #[test]
 fn palettes_and_transparency() {
-    let mut rng = Rng(5);
+    let mut rng = XorShift64(5);
     // A palette of 5 entries with alpha for the first 3: the others are
     // opaque.
     let palette = [
@@ -195,7 +201,7 @@ fn palettes_and_transparency() {
 
 #[test]
 fn ancillary_chunks_are_kept_and_data_after_iend_ignored() {
-    let mut rng = Rng(9);
+    let mut rng = XorShift64(9);
     let spec = random_spec(3, 3, 8, 0, false, &mut rng);
     let mut bytes = file(
         &spec,
@@ -219,7 +225,7 @@ fn ancillary_chunks_are_kept_and_data_after_iend_ignored() {
 type Chunks = Vec<([u8; 4], Vec<u8>)>;
 
 fn good() -> Chunks {
-    let mut rng = Rng(3);
+    let mut rng = XorShift64(3);
     let spec = random_spec(4, 4, 8, 2, false, &mut rng);
     vec![
         (*b"IHDR", ihdr(4, 4, 8, 2, 0)),
@@ -450,7 +456,7 @@ fn palettes_that_break_the_rules() {
     // PLTE in a gray image.
     let mut c = good();
     c[0].1 = ihdr(4, 4, 8, 0, 0);
-    let mut rng = Rng(1);
+    let mut rng = XorShift64(1);
     c[1].1 = zlib_stored(&random_spec(4, 4, 8, 0, false, &mut rng).data(&[0]));
     c.insert(1, plte(2));
     assert_eq!(kind(&build(&c)), Err(ErrorKind::InvalidPalette));
@@ -458,7 +464,7 @@ fn palettes_that_break_the_rules() {
 
 #[test]
 fn transparency_of_the_wrong_size() {
-    let mut rng = Rng(2);
+    let mut rng = XorShift64(2);
     for (color, len) in [(0, 1), (0, 6), (2, 2), (2, 5)] {
         let spec = random_spec(2, 2, 8, color, false, &mut rng);
         let bytes = file(
@@ -477,7 +483,7 @@ fn transparency_of_the_wrong_size() {
 
 #[test]
 fn image_data_that_breaks_the_rules() {
-    let mut rng = Rng(4);
+    let mut rng = XorShift64(4);
     let spec = random_spec(5, 5, 8, 2, true, &mut rng);
     let data = spec.data(&[0]);
     let with = |raw: &[u8]| kind(&file(&spec, &[], &zlib_stored(raw), &[1 << 20]));

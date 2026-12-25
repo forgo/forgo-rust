@@ -13,31 +13,11 @@
 
 use forgo_lib_image::{Format, Image};
 
-pub struct Rng(u64);
+pub use forgo_lib_rand::{Rng, XorShift64Star};
 
-impl Rng {
-    pub fn new(seed: u64) -> Rng {
-        Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
-    }
-
-    pub fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    /// Uniform in [0, 1).
-    pub fn unit(&mut self) -> f64 {
-        (self.next() >> 11) as f64 / (1u64 << 53) as f64
-    }
-
-    /// Standard normal, by Box–Muller.
-    pub fn normal(&mut self) -> f64 {
-        let u = 1.0 - self.unit();
-        let v = self.unit();
-        (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()
-    }
+/// The generator for a seed: xorshift64*, from an odd multiple of it.
+pub fn rng(seed: u64) -> XorShift64Star {
+    XorShift64Star(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
 }
 
 /// Smooth value noise in [0, 1): a lattice of random values, blended.
@@ -47,7 +27,7 @@ struct ValueNoise {
 }
 
 impl ValueNoise {
-    fn new(rng: &mut Rng) -> ValueNoise {
+    fn new(rng: &mut XorShift64Star) -> ValueNoise {
         let size = 64;
         ValueNoise {
             lattice: (0..size * size).map(|_| rng.unit()).collect(),
@@ -104,11 +84,13 @@ struct Scene {
 }
 
 impl Scene {
-    fn new(rng: &mut Rng, w: f64, h: f64) -> Scene {
-        let color = |rng: &mut Rng, lo: f64, hi: f64| [0; 3].map(|_| lo + (hi - lo) * rng.unit());
+    fn new(rng: &mut XorShift64Star, w: f64, h: f64) -> Scene {
+        let color = |rng: &mut XorShift64Star, lo: f64, hi: f64| {
+            [0; 3].map(|_| lo + (hi - lo) * rng.unit())
+        };
         let sky = color(rng, 0.2, 0.8);
         let ground = color(rng, 0.05, 0.5);
-        let shapes = (0..6 + rng.next() % 14)
+        let shapes = (0..6 + rng.next_u64() % 14)
             .map(|_| Shape {
                 cx: rng.unit() * w,
                 cy: rng.unit() * h,
@@ -171,7 +153,7 @@ impl Scene {
 /// A photograph of a random scene, `seed` choosing the scene, its size
 /// (768×512 or 512×384) and the exposure.
 pub fn photo(seed: u64) -> Image {
-    let mut rng = Rng::new(seed);
+    let mut rng = rng(seed);
     let (w, h) = if seed.is_multiple_of(2) {
         (768, 512)
     } else {

@@ -12,6 +12,7 @@
 //! messages of all-ones blocks that push the accumulator past 2¹³⁰ − 5.
 
 use forgo_lib_crypto::{Key, Nonce, Stream, open, seal};
+use forgo_lib_rand::{Rng, XorShift64};
 
 // --- RFC 8439 §2.1–2.4: ChaCha20 -----------------------------------------
 
@@ -256,23 +257,16 @@ fn xchacha20_poly1305_seal(
 
 // --- The comparisons ------------------------------------------------------
 
-struct Rng(u64);
+fn bytes<const N: usize>(rng: &mut XorShift64) -> [u8; N] {
+    let mut out = [0; N];
+    rng.fill(&mut out);
+    out
+}
 
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn bytes<const N: usize>(&mut self) -> [u8; N] {
-        std::array::from_fn(|_| self.next() as u8)
-    }
-
-    fn vec(&mut self, len: usize) -> Vec<u8> {
-        (0..len).map(|_| self.next() as u8).collect()
-    }
+fn vec(rng: &mut XorShift64, len: usize) -> Vec<u8> {
+    let mut out = vec![0; len];
+    rng.fill(&mut out);
+    out
 }
 
 #[test]
@@ -298,12 +292,12 @@ fn hex<const N: usize>(s: &str) -> [u8; N] {
 
 #[test]
 fn seal_and_open_match_the_reference_at_every_length() {
-    let mut rng = Rng(0x0123_4567_89ab_cdef);
+    let mut rng = XorShift64(0x0123_4567_89ab_cdef);
     for len in 0..=300 {
-        let (k, n) = (rng.bytes::<32>(), rng.bytes::<24>());
-        let aad_len = rng.next() as usize % 70;
-        let aad = rng.vec(aad_len);
-        let msg = rng.vec(len);
+        let (k, n) = (bytes::<32>(&mut rng), bytes::<24>(&mut rng));
+        let aad_len = rng.index(70);
+        let aad = vec(&mut rng, aad_len);
+        let msg = vec(&mut rng, len);
         let want = xchacha20_poly1305_seal(&k, &n, &aad, &msg);
         let (key, nonce) = (Key::from_bytes(k), Nonce(n));
         assert_eq!(
@@ -321,12 +315,12 @@ fn extreme_messages_match() {
     // All-ones and all-zero keys, data and associated data: the AEAD's
     // padding and lengths at every block boundary, and Poly1305 blocks at
     // their largest value.
-    let mut rng = Rng(42);
+    let mut rng = XorShift64(42);
     for len in [0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 255, 256, 257] {
         for fill in [0u8, 0xFF] {
             let msg = vec![fill; len];
             for k in [[0xFFu8; 32], [0u8; 32]] {
-                let n = rng.bytes::<24>();
+                let n = bytes::<24>(&mut rng);
                 let want = xchacha20_poly1305_seal(&k, &n, &msg, &msg);
                 let key = Key::from_bytes(k);
                 assert_eq!(
@@ -370,25 +364,25 @@ fn the_reference_poly1305_survives_its_edge_vectors() {
 
 #[test]
 fn subkeys_match_hchacha20() {
-    let mut rng = Rng(7);
+    let mut rng = XorShift64(7);
     for _ in 0..200 {
-        let (k, d) = (rng.bytes::<32>(), rng.bytes::<16>());
+        let (k, d) = (bytes::<32>(&mut rng), bytes::<16>(&mut rng));
         assert_eq!(Key::from_bytes(k).subkey(&d).as_bytes(), &hchacha20(&k, &d));
     }
 }
 
 #[test]
 fn streams_match_chacha20s_keystream() {
-    let mut rng = Rng(9);
+    let mut rng = XorShift64(9);
     for _ in 0..20 {
-        let k = rng.bytes::<32>();
+        let k = bytes::<32>(&mut rng);
         let want = chacha20(&k, 0, &[0; 12], &[0u8; 1000]);
         let mut s = Stream::new(&Key::from_bytes(k));
         let mut got = vec![0u8; 1000];
         // In pieces that cross every block boundary at a different place.
         let mut at = 0;
         while at < 1000 {
-            let n = (rng.next() as usize % 130).min(1000 - at);
+            let n = rng.index(130).min(1000 - at);
             s.fill(&mut got[at..at + n]);
             at += n;
         }
@@ -398,8 +392,8 @@ fn streams_match_chacha20s_keystream() {
 
 #[test]
 fn anything_changed_fails_to_open() {
-    let mut rng = Rng(11);
-    let (k, n) = (rng.bytes::<32>(), rng.bytes::<24>());
+    let mut rng = XorShift64(11);
+    let (k, n) = (bytes::<32>(&mut rng), bytes::<24>(&mut rng));
     let sealed = xchacha20_poly1305_seal(&k, &n, b"aad", b"some message");
     let key = Key::from_bytes(k);
     for i in 0..sealed.len() {

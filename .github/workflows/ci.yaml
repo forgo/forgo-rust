@@ -28,6 +28,7 @@ jobs:
           - forgo_lib_languages
           - forgo_lib_markdown
           - forgo_lib_png
+          - forgo_lib_rand
           - forgo_lib_regex
           - forgo_lib_semver
           - forgo_lib_stego
@@ -104,6 +105,7 @@ jobs:
           - forgo_lib_languages
           - forgo_lib_markdown
           - forgo_lib_png
+          - forgo_lib_rand
           - forgo_lib_regex
           - forgo_lib_semver
           - forgo_lib_stego
@@ -224,7 +226,9 @@ jobs:
     # DEFLATE bench's, that every crate reads every other's streams and
     # judges damaged ones as C zlib does; the PNG bench's, that
     # forgo_lib_png decodes files built from the PNG specification to the
-    # png crate's pixels (PngSuite: .github/workflows/suites.yaml).
+    # png crate's pixels (PngSuite: .github/workflows/suites.yaml); the
+    # random-number bench's, that forgo_lib_rand's generators give
+    # rand_xoshiro's numbers.
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -234,6 +238,7 @@ jobs:
           - forgo_lib_json_bench
           - forgo_lib_markdown_bench
           - forgo_lib_png_bench
+          - forgo_lib_rand_bench
           - forgo_lib_semver_bench
           - forgo_lib_syntax_highlight_bench
           - forgo_lib_toml_bench

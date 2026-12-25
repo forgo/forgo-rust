@@ -1,0 +1,38 @@
+# Comparisons of forgo_lib_rand with the Rust crates people reach for:
+# its generators against rand_xoshiro's (the same numbers from the same
+# state), and draws per second against rand, fastrand and oorandom.
+#
+# Not a member of the root workspace (see the root Cargo.toml `exclude`):
+# it has its own [workspace] and Cargo.lock, so those crates never appear
+# in the main lockfile. forgo_lib_rand itself stays dependency-free.
+#
+#   cargo test --release --manifest-path crates/forgo_lib_rand_bench/Cargo.toml
+#   cargo run --release --manifest-path crates/forgo_lib_rand_bench/Cargo.toml --bin quick
+#
+# See README.md.
+
+[package]
+name = "forgo_lib_rand_bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
+fastrand = "=2.5.0"
+oorandom = "=11.1.5"
+rand = "=0.10.5"
+rand_xoshiro = "=0.8.2"
+
+# Cargo's release defaults, written out so every benchmark crate builds the
+# same way, plus line tables for profilers.
+[profile.release]
+opt-level = 3
+debug = 1
+lto = false
+codegen-units = 16
+incremental = false
+panic = "unwind"

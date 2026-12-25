@@ -15,6 +15,9 @@ categories = ["multimedia::images", "no-std"]
 forgo_lib_deflate = { path = "../forgo_lib_deflate" }
 forgo_lib_image = { path = "../forgo_lib_image" }
 
+[dev-dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]

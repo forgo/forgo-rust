@@ -15,6 +15,9 @@ forgo_lib_languages = { path = "../forgo_lib_languages", default-features = fals
 forgo_lib_markdown = { path = "../forgo_lib_markdown", optional = true }
 forgo_lib_regex = { path = "../forgo_lib_regex" }
 
+[dev-dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
+
 [features]
 default = ["themes", "languages", "fast"]
 # Fast lexers, written in Rust, for the languages that have one (JSON so

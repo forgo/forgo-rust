@@ -3,22 +3,20 @@
 
 #![allow(dead_code)]
 
+use forgo_lib_rand::{Mmix, Rng};
 use std::path::PathBuf;
 
-/// A 64-bit LCG (Knuth's MMIX constants), as the script's `lcg`.
-pub struct Lcg(u64);
+/// A 64-bit LCG (Knuth's MMIX constants), drawn from as the script's
+/// `lcg` draws.
+pub struct Lcg(Mmix);
 
 impl Lcg {
     pub fn new(seed: u64) -> Lcg {
-        Lcg(seed)
+        Lcg(Mmix(seed))
     }
 
     pub fn next(&mut self) -> u64 {
-        self.0 = self
-            .0
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        self.0
+        self.0.next_u64()
     }
 
     pub fn byte(&mut self) -> u8 {

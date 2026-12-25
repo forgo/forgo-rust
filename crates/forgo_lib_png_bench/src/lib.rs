@@ -156,12 +156,9 @@ pub fn photo(width: u32, height: u32, format: Format) -> Image {
     let mut image = Image::new(width, height, format).unwrap();
     let max = f64::from(format.depth.max());
     let channels = format.channels.count();
-    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut rng = forgo_lib_rand::XorShift64(0x2545_f491_4f6c_dd1d);
     let mut noise = move || {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        (state >> 40) as f64 / f64::from(1u32 << 24) - 0.5
+        (forgo_lib_rand::Rng::next_u64(&mut rng) >> 40) as f64 / f64::from(1u32 << 24) - 0.5
     };
     let mut pixel = vec![0u16; channels];
     for y in 0..height {

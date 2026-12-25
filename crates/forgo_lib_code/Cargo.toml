@@ -15,6 +15,9 @@ forgo_lib_regex = { path = "../forgo_lib_regex" }
 forgo_lib_syntax_highlight = { path = "../forgo_lib_syntax_highlight", default-features = false }
 forgo_lib_text = { path = "../forgo_lib_text" }
 
+[dev-dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
+
 [features]
 default = ["languages", "fast"]
 # The highlighter's built-in languages (VS Code's 72); each is also a

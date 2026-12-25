@@ -2,23 +2,8 @@
 //! text comes out whole, HTML tags balance, ANSI codes strip away, and
 //! the highlighter's whole-text and line-by-line output agree.
 
+use forgo_lib_rand::{Rng, XorShift64Star};
 use forgo_lib_syntax_highlight::{Highlighter, Language, Render, Scope, State, Theme, ansi, html};
-
-/// xorshift64*, for sequences that are the same every run.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
-}
 
 #[derive(Clone, Debug)]
 enum Step {
@@ -56,13 +41,13 @@ const TEXTS: &[&str] = &[
     "\x1b[2J",
 ];
 
-fn program(rng: &mut Rng) -> Vec<Step> {
-    let n = rng.below(40);
+fn program(rng: &mut XorShift64Star) -> Vec<Step> {
+    let n = rng.index(40);
     (0..n)
-        .map(|_| match rng.below(3) {
-            0 => Step::Push(Scope::new(SCOPES[rng.below(SCOPES.len())])),
+        .map(|_| match rng.index(3) {
+            0 => Step::Push(Scope::new(SCOPES[rng.index(SCOPES.len())])),
             1 => Step::Pop,
-            _ => Step::Text(TEXTS[rng.below(TEXTS.len())].to_string()),
+            _ => Step::Text(TEXTS[rng.index(TEXTS.len())].to_string()),
         })
         .collect()
 }
@@ -117,7 +102,7 @@ fn any_sequence() {
         ]}"##,
     )
     .unwrap();
-    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+    let mut rng = XorShift64Star(0x2545_f491_4f6c_dd1d);
     for _ in 0..3000 {
         let steps = program(&mut rng);
         let text: String = steps

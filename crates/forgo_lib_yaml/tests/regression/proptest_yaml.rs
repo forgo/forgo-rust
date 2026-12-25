@@ -10,20 +10,19 @@
 use forgo_lib_yaml::Document;
 
 /// Deterministic pseudo-random generator (xorshift64*)
-struct Rng(u64);
+struct Rng(forgo_lib_rand::XorShift64Star);
 
 impl Rng {
     fn new(seed: u64) -> Self {
-        Self(if seed == 0 { 1 } else { seed })
+        Self(forgo_lib_rand::XorShift64Star(if seed == 0 {
+            1
+        } else {
+            seed
+        }))
     }
 
     fn next_u32(&mut self) -> u32 {
-        let mut x = self.0;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        self.0 = x;
-        ((x.wrapping_mul(2685821657736338717)) >> 32) as u32
+        forgo_lib_rand::Rng::next_u32(&mut self.0)
     }
 
     fn gen_range(&mut self, min: u32, max: u32) -> u32 {

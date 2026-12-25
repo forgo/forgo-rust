@@ -2,34 +2,22 @@
 //! them on simulated camera photos, `kodak.rs` on the Kodak suite.
 
 use forgo_lib_image::Image;
+use forgo_lib_rand::Permutation;
+pub use forgo_lib_rand::XorShift64Star;
 use forgo_lib_stego::analysis::{self, Problem};
-use forgo_lib_stego::{Capacity, Source, embed};
+use forgo_lib_stego::{Capacity, Rng, embed};
 
 /// The default rate: bits of message per pixel.
 const RATE: f64 = 0.15;
-
-pub struct Rng(pub u64);
-
-impl Source for Rng {
-    fn next_u64(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-}
 
 /// LSB replacement of `bits` random bits into random samples: the
 /// embedding the detectors were built for.
 fn replace(image: &Image, bits: u64, seed: u64) -> Image {
     let mut out = image.clone();
-    let mut r = Rng(seed);
-    let n = out.samples().len() as u64;
-    let mut chosen = std::collections::HashSet::new();
-    while (chosen.len() as u64) < bits {
-        chosen.insert(r.next_u64() % n);
-    }
-    for &i in &chosen {
+    let mut r = XorShift64Star(seed);
+    // Distinct random samples, in an order fixed by the seed.
+    let order = Permutation::new(out.samples().len() as u64, &mut r);
+    for i in order.iter().take(bits as usize) {
         let v = out.samples().get(i as usize);
         out.samples_mut()
             .set(i as usize, (v & !1) | (r.next_u64() & 1) as u16);
@@ -38,7 +26,7 @@ fn replace(image: &Image, bits: u64, seed: u64) -> Image {
 }
 
 fn message(bytes: usize, seed: u64) -> Vec<u8> {
-    let mut r = Rng(seed);
+    let mut r = XorShift64Star(seed);
     (0..bytes).map(|_| r.next_u64() as u8).collect()
 }
 
@@ -59,7 +47,14 @@ pub fn embedding_at_the_default_rate_is_not_detected_and_replacement_is(
         let msg = message(bytes, i as u64);
         let k = cap.code_for(bytes).unwrap();
         let mut stego = cover.clone();
-        embed(&mut stego, &mut Rng(11 + i as u64), &mut Rng(99), k, &msg).unwrap();
+        embed(
+            &mut stego,
+            &mut XorShift64Star(11 + i as u64),
+            &mut XorShift64Star(99),
+            k,
+            &msg,
+        )
+        .unwrap();
         let control = replace(cover, bytes as u64 * 8, i as u64 + 1);
 
         let (rs0, spa0) = (analysis::rs(cover), analysis::spa(cover));
@@ -103,7 +98,7 @@ pub fn chi_square_finds_full_replacement_only(covers: &[(String, Image)]) {
         assert!(analysis::chi_square(cover) < 0.01, "{name}");
         // Every sample's LSB replaced, as the attack assumes.
         let mut full = cover.clone();
-        let mut r = Rng(5);
+        let mut r = XorShift64Star(5);
         for i in 0..full.samples().len() {
             let v = full.samples().get(i);
             full.samples_mut()
@@ -115,8 +110,8 @@ pub fn chi_square_finds_full_replacement_only(covers: &[(String, Image)]) {
         let mut stego = cover.clone();
         embed(
             &mut stego,
-            &mut Rng(1),
-            &mut Rng(2),
+            &mut XorShift64Star(1),
+            &mut XorShift64Star(2),
             1,
             &message((cap.bits(1) / 8) as usize, 3),
         )

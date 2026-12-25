@@ -4,6 +4,7 @@
 //! have been fetched, and on random text.
 
 use crate::{Grammars, Highlighter, Language, Render, Scope, State};
+use forgo_lib_rand::{Rng, XorShift64};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -222,21 +223,6 @@ fn same_as_textmate_on_files() {
         "{} of {checked} differ: {shown:#?}",
         failures.len()
     );
-}
-
-/// A small, fixed generator: the tests are the same on every run.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
 }
 
 /// Pieces of text for random documents: characters whose class (word,
@@ -469,13 +455,13 @@ fn same_as_textmate_on_random_text() {
     let mut failures = Vec::new();
     for (fast, textmate) in &pairs {
         let own = pieces(fast.name());
-        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let mut rng = XorShift64(0x9e37_79b9_7f4a_7c15);
         for case in 0..3000 {
-            let len = rng.below(80);
+            let len = rng.index(80);
             let text: String = (0..len)
-                .map(|_| match rng.below(3) {
-                    0 => COMMON[rng.below(COMMON.len())],
-                    _ => own[rng.below(own.len())],
+                .map(|_| match rng.index(3) {
+                    0 => COMMON[rng.index(COMMON.len())],
+                    _ => own[rng.index(own.len())],
                 })
                 .collect();
             check(

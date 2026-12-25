@@ -213,6 +213,7 @@ fn floor_log2_pow10(e: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use forgo_lib_rand::{Rng, XorShift64Star};
 
     fn check(x: f64) {
         for x in [x, -x] {
@@ -223,16 +224,13 @@ mod tests {
     }
 
     /// xorshift64*: the same values every run.
-    fn random(state: &mut u64) -> u64 {
-        *state ^= *state >> 12;
-        *state ^= *state << 25;
-        *state ^= *state >> 27;
-        state.wrapping_mul(0x2545_f491_4f6c_dd1d)
+    fn random(state: &mut XorShift64Star) -> u64 {
+        state.next_u64()
     }
 
     #[test]
     fn every_exponent() {
-        let mut state = 0x9e37_79b9_7f4a_7c15;
+        let mut state = XorShift64Star(0x9e37_79b9_7f4a_7c15);
         for biased in 0..0x7ffu64 {
             let fractions = [
                 0,
@@ -308,7 +306,7 @@ mod tests {
 
     #[test]
     fn random_bits() {
-        let mut state = 0x2545_f491_4f6c_dd1d;
+        let mut state = XorShift64Star(0x2545_f491_4f6c_dd1d);
         for _ in 0..200_000 {
             let x = f64::from_bits(random(&mut state));
             if x.is_finite() {
@@ -321,7 +319,7 @@ mod tests {
     #[test]
     #[ignore]
     fn random_bits_many() {
-        let mut state = 0x1234_5678_9abc_def1;
+        let mut state = XorShift64Star(0x1234_5678_9abc_def1);
         let mut out = String::new();
         for _ in 0..100_000_000u64 {
             let x = f64::from_bits(random(&mut state));

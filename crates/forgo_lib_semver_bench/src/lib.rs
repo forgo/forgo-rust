@@ -88,15 +88,16 @@ pub mod bnf {
 // Deterministic inputs
 // ---------------------------------------------------------------------------
 
-/// xorshift64*: the same inputs on every run.
-pub struct Rng(pub u64);
+/// xorshift64*: the same inputs on every run, drawn as they always were.
+pub struct Rng(pub forgo_lib_rand::XorShift64Star);
 
 impl Rng {
+    pub fn new(seed: u64) -> Rng {
+        Rng(forgo_lib_rand::XorShift64Star(seed))
+    }
+
     pub fn next_u64(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        forgo_lib_rand::Rng::next_u64(&mut self.0)
     }
 
     pub fn below(&mut self, n: usize) -> usize {

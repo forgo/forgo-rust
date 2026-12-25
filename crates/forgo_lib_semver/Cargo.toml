@@ -14,5 +14,6 @@ categories = ["parser-implementations", "development-tools", "no-std"]
 [dependencies]
 
 [dev-dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
 # Reads the recorded node-semver behaviour (JSON) in tests/npm.rs.
 forgo_lib_json = { path = "../forgo_lib_json" }

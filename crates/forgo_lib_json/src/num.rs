@@ -367,6 +367,7 @@ fn product(q: i64, w: u64) -> (u64, u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use forgo_lib_rand::{Rng, XorShift64};
 
     /// `read_number` against checking, measuring and reading apart.
     #[cfg(feature = "serde")]
@@ -453,13 +454,8 @@ mod tests {
         ] {
             agrees(text);
         }
-        let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        let mut next = || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state
-        };
+        let mut rng = XorShift64(0x9e37_79b9_7f4a_7c15);
+        let mut next = || rng.next_u64();
         for _ in 0..50_000 {
             let x = f64::from_bits(next());
             if x.is_finite() {
@@ -475,13 +471,9 @@ mod tests {
     }
 
     /// A small, fixed sequence of pseudo-random numbers.
-    fn rng(mut state: u64) -> impl FnMut() -> u64 {
-        move || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state
-        }
+    fn rng(state: u64) -> impl FnMut() -> u64 {
+        let mut rng = XorShift64(state);
+        move || rng.next_u64()
     }
 
     fn check(text: &str) {

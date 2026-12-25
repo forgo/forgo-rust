@@ -14,23 +14,17 @@
 //! The set model is also checked against direct matching, version by
 //! version, and `simplify` must keep the set.
 
+use forgo_lib_rand::{Rng as _, XorShift64Star};
 use forgo_lib_semver::npm::NpmOptions;
 use forgo_lib_semver::{Req, Version};
 use std::cmp::Ordering;
 
-struct Rng(u64);
+/// xorshift64*, with the draws these tests make.
+struct Rng(XorShift64Star);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
-        // xorshift64*
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
-    }
-
     fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
+        self.0.index(n)
     }
 
     fn pick<'a>(&mut self, xs: &'a [&'a str]) -> &'a str {
@@ -38,7 +32,7 @@ impl Rng {
     }
 
     fn chance(&mut self, percent: u64) -> bool {
-        self.next() % 100 < percent
+        self.0.below(100) < percent
     }
 }
 
@@ -268,7 +262,7 @@ fn set_operations_are_exact_with_pre_releases() {
 
 fn check_operations(seed: u64) {
     let universe = universe();
-    let mut rng = Rng(seed);
+    let mut rng = Rng(XorShift64Star(seed));
     let (mut meet, mut sub, mut empty, mut pre_witness) = (0, 0, 0, 0);
     const PAIRS: usize = 6000;
     for _ in 0..PAIRS {
@@ -329,7 +323,7 @@ fn the_set_model_agrees_with_matching() {
         .iter()
         .map(|v| Req::npm_with(&v.to_string(), all).unwrap())
         .collect();
-    let mut rng = Rng(0x5eed_1234_abcd_0002);
+    let mut rng = Rng(XorShift64Star(0x5eed_1234_abcd_0002));
     for _ in 0..150 {
         let a = random_req(&mut rng);
         for (v, eq) in universe.iter().zip(&exact) {
@@ -342,7 +336,7 @@ fn the_set_model_agrees_with_matching() {
 #[test]
 fn simplify_keeps_the_set() {
     let universe = universe();
-    let mut rng = Rng(0x5eed_1234_abcd_0003);
+    let mut rng = Rng(XorShift64Star(0x5eed_1234_abcd_0003));
     for _ in 0..1500 {
         let a = random_req(&mut rng);
         let s = a.simplify();

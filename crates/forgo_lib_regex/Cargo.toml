@@ -12,6 +12,7 @@ readme = "README.md"
 [dependencies]
 
 [dev-dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
 # Reads the built-in grammars, the corpus the tests search with.
 forgo_lib_json = { path = "../forgo_lib_json" }
 

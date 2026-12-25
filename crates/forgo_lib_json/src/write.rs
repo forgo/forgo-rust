@@ -601,11 +601,10 @@ mod tests {
             ten = ten.saturating_mul(10);
         }
         check(u64::MAX);
-        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        use forgo_lib_rand::{Rng, XorShift64};
+        let mut rng = XorShift64(0x9e37_79b9_7f4a_7c15);
         for _ in 0..100_000 {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
+            let state = rng.next_u64();
             check(state);
             check(state >> (state % 64));
         }

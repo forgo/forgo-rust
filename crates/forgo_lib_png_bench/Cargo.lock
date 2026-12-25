@@ -72,8 +72,13 @@ dependencies = [
  "forgo_lib_deflate",
  "forgo_lib_image",
  "forgo_lib_png",
+ "forgo_lib_rand",
  "png",
 ]
+
+[[package]]
+name = "forgo_lib_rand"
+version = "0.0.0"
 
 [[package]]
 name = "miniz_oxide"

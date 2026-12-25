@@ -1,0 +1,21 @@
+[package]
+name = "forgo_lib_rand"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "Reproducible pseudo-random numbers for Rust: xoshiro256**, SplitMix64 and the classic xorshifts, unbiased ranges, floats, shuffles, and keyed permutations in O(1) memory. No dependencies, no unsafe, no_std."
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+
+[features]
+default = ["std"]
+# Rng::normal, which needs the standard library's logarithm and cosine.
+std = []
+
+[dependencies]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

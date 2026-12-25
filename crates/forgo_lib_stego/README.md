@@ -23,7 +23,9 @@ outside this repository, no `unsafe`.
   history test, and a color count that flags palette images.
 
 The crate doesn't depend on cryptography: the caller supplies the keyed
-order and the random choice of direction as `Source`s. Encrypt the message
+order and the random choice of direction, as any
+[`forgo_lib_rand::Rng`](../forgo_lib_rand) (forgo_lib_crypto's keyed
+`Stream` is one). Encrypt the message
 first, as forgo_pngcrypt does with [forgo_lib_crypto](../forgo_lib_crypto),
 so the embedded bits are indistinguishable from random.
 
@@ -37,16 +39,11 @@ cargo add forgo_lib_stego
 
 ```rust
 use forgo_lib_image::{Format, Image};
-use forgo_lib_stego::{Capacity, Source, analysis, embed, extract};
+use forgo_lib_rand::Xoshiro256;
+use forgo_lib_stego::{Capacity, analysis, embed, extract};
 
 // A keyed random stream: forgo_lib_crypto's `Stream` in real use.
-struct Toy(u64);
-impl Source for Toy {
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        self.0 ^ (self.0 >> 29)
-    }
-}
+let key = || Xoshiro256::seed(7);
 
 let mut image = Image::new(256, 256, Format::RGB8)?;
 // … a photo, in practice; check it first.
@@ -57,9 +54,9 @@ assert!(!problems.is_empty(), "a blank image is a poor cover");
 let message = vec![0x5a; (0.15 * 256.0 * 256.0 / 8.0) as usize];
 let capacity = Capacity::of(&image);
 let k = capacity.code_for(message.len()).unwrap();
-let done = embed(&mut image, &mut Toy(7), &mut Toy(99), k, &message)?;
+let done = embed(&mut image, &mut key(), &mut Xoshiro256::seed(99), k, &message)?;
 assert!(done.changed < done.covered / 50);
-assert_eq!(extract(&image, &mut Toy(7), k, message.len())?, message);
+assert_eq!(extract(&image, &mut key(), k, message.len())?, message);
 # Ok::<(), Box<dyn std::error::Error>>(())
 ```
 
