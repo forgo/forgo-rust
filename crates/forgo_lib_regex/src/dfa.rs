@@ -17,6 +17,7 @@
 use super::ast::{Assert, Cond, INFINITE, Node};
 use super::charset::CharSet;
 use super::unicode;
+use forgo_lib_bits::ByteSet;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
@@ -193,14 +194,14 @@ impl Nfa {
     /// start). Only those few bytes can come before count: the others
     /// could start after almost anything, and so start always. Unless
     /// those are small (they don't make the automaton read on much).
-    pub fn gate(&mut self, before: &[Option<([u64; 4], bool)>]) {
+    pub fn gate(&mut self, before: &[Option<(ByteSet, bool)>]) {
         // The patterns that count, and what can come before each.
-        let narrow: Vec<(usize, &([u64; 4], bool))> = self
+        let narrow: Vec<(usize, &(ByteSet, bool))> = self
             .starts
             .iter()
             .enumerate()
             .filter_map(|(i, &(tag, _, _))| Some((i, before.get(tag as usize)?.as_ref()?)))
-            .filter(|(_, (bytes, _))| bytes.iter().map(|w| w.count_ones()).sum::<u32>() <= 64)
+            .filter(|(_, (bytes, _))| bytes.len() <= 64)
             .collect();
         let states: u32 = narrow.iter().map(|&(i, _)| self.starts[i].2).sum();
         if states < 1000 {
@@ -215,7 +216,7 @@ impl Nfa {
             key.iter_mut().for_each(|w| *w = 0);
             for (k, (_, (bytes, at_start))) in narrow.iter().enumerate() {
                 let admits = match b {
-                    Some(b) => bytes[usize::from(b) / 64] >> (b % 64) & 1 != 0,
+                    Some(b) => bytes.contains(b),
                     None => *at_start,
                 };
                 if admits {

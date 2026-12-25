@@ -83,7 +83,7 @@ mod schema;
 mod serde_impl;
 mod stream;
 mod stream_parallel;
-mod swar;
+use forgo_lib_bits::swar;
 pub mod syntax;
 mod text;
 mod typed;

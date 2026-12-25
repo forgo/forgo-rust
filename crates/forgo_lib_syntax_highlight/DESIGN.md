@@ -110,7 +110,7 @@ lexer! {
 
 - **No regex engine.**
   - Rules are literals, byte classes, keyword sets (a perfect hash), and a few built-in recognizers: identifiers (Unicode XID), numbers per language, strings with escapes.
-  - Byte classes are scanned eight bytes at a time (the `swar.rs` the other libraries share).
+  - Byte classes are scanned eight bytes at a time (forgo_lib_bits' `swar`, which the other libraries share).
 - **Scope names** are the TextMate grammar's own for each construct, so themes look the same with either backend.
 - **First languages** (H2): Rust, JavaScript and TypeScript, Python, Go, JSON, YAML, TOML, Bash, HTML, CSS, Markdown. About 30 more come in H10.
 - **Golden tests** (H5) keep them honest:

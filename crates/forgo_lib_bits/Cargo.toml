@@ -1,0 +1,21 @@
+[package]
+name = "forgo_lib_bits"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = true
+license = "MIT"
+description = "Bits and bytes for Rust, fast: SWAR byte search eight bytes at a time, const-built sets of bytes, and LEB128 numbers. No dependencies, no unsafe, no_std."
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+keywords = ["swar", "bitset", "byteset", "leb128", "no_std"]
+categories = ["algorithms", "encoding", "no-std"]
+
+[dependencies]
+
+[dev-dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

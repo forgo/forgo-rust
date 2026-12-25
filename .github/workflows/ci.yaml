@@ -18,6 +18,7 @@ jobs:
           - forgo
           - forgo_dev
           - forgo_docs
+          - forgo_lib_bits
           - forgo_lib_cli
           - forgo_lib_code
           - forgo_lib_code_wasm
@@ -95,6 +96,7 @@ jobs:
           - forgo
           - forgo_dev
           - forgo_docs
+          - forgo_lib_bits
           - forgo_lib_cli
           - forgo_lib_code
           - forgo_lib_code_wasm

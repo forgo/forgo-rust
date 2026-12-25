@@ -92,7 +92,7 @@ mod read;
 #[cfg(feature = "serde")]
 mod serde_impl;
 mod shortest;
-mod swar;
+use forgo_lib_bits::swar;
 mod typed;
 mod write;
 

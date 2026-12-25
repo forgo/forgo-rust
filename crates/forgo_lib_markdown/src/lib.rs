@@ -40,7 +40,7 @@ mod refs;
 mod room;
 mod scan;
 mod slug;
-mod swar;
+use forgo_lib_bits::swar;
 mod unicode;
 
 pub use doc::{

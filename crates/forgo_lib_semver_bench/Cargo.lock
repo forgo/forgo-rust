@@ -135,6 +135,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
+name = "forgo_lib_bits"
+version = "0.0.0"
+
+[[package]]
 name = "forgo_lib_rand"
 version = "0.0.0"
 
@@ -163,6 +167,9 @@ dependencies = [
 [[package]]
 name = "forgo_lib_yaml"
 version = "0.0.0"
+dependencies = [
+ "forgo_lib_bits",
+]
 
 [[package]]
 name = "form_urlencoded"

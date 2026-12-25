@@ -642,13 +642,11 @@ fn this_workspace_manifest() {
             .push("crates/forgo_lib_aaa".into()))
             .unwrap()
     );
-    assert_eq!(
-        doc.to_string(),
-        root.replace(
-            "    \"crates/forgo_lib_cli\",\n",
-            "    \"crates/forgo_lib_aaa\",\n    \"crates/forgo_lib_cli\",\n"
-        )
-    );
+    // In order: before the first library, whichever that is.
+    let first = root.find("    \"crates/forgo_lib_").expect("a library");
+    let mut want = root.to_string();
+    want.insert_str(first, "    \"crates/forgo_lib_aaa\",\n");
+    assert_eq!(doc.to_string(), want);
     assert!(
         doc.edit_string_set(["workspace", "members"], |m| m
             .retain(|x| x != "crates/forgo_lib_aaa"))

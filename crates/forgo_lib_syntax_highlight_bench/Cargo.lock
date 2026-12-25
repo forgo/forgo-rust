@@ -128,6 +128,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "forgo_lib_bits"
+version = "0.0.0"
+
+[[package]]
 name = "forgo_lib_code"
 version = "0.0.0"
 dependencies = [
@@ -140,6 +144,9 @@ dependencies = [
 [[package]]
 name = "forgo_lib_json"
 version = "0.0.0"
+dependencies = [
+ "forgo_lib_bits",
+]
 
 [[package]]
 name = "forgo_lib_languages"
@@ -156,11 +163,15 @@ version = "0.0.0"
 [[package]]
 name = "forgo_lib_regex"
 version = "0.0.0"
+dependencies = [
+ "forgo_lib_bits",
+]
 
 [[package]]
 name = "forgo_lib_syntax_highlight"
 version = "0.0.0"
 dependencies = [
+ "forgo_lib_bits",
  "forgo_lib_json",
  "forgo_lib_languages",
  "forgo_lib_regex",

@@ -7,6 +7,8 @@ Versioning](https://semver.org).
 
 The first release (not yet published).
 
+- Its eight-byte scans come from forgo_lib_bits, a new dependency, which is
+  published first.
 - A YAML 1.2.2 parser that passes all 402 cases of the official
   yaml-test-suite with exact results, plus the YAML 1.2.2 rules the suite
   skips.

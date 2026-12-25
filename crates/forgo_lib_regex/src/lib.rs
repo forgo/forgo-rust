@@ -36,7 +36,7 @@ mod compile;
 pub mod dfa;
 mod parse;
 pub mod store;
-mod swar;
+use forgo_lib_bits::swar;
 #[allow(dead_code)] // Generated tables; not every one is used.
 mod unicode;
 mod vm;
@@ -45,6 +45,9 @@ mod vm;
 mod tests;
 
 pub use charset::CharSet;
+/// The sets of bytes [`Regex::starts_between`] and [`Regex::before_bits`]
+/// give.
+pub use forgo_lib_bits::ByteSet;
 use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 pub use vm::{Cache, Limit};
@@ -335,18 +338,6 @@ impl Captures {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
-}
-
-/// Which of the 256 bytes, as bits.
-fn bits(b: &[bool; 256]) -> [u64; 4] {
-    let mut out = [0u64; 4];
-    for (w, chunk) in out.iter_mut().zip(b.as_chunks::<64>().0) {
-        *w = chunk
-            .iter()
-            .enumerate()
-            .fold(0, |w, (i, &x)| w | u64::from(x) << i);
-    }
-    out
 }
 
 impl Regex {
@@ -641,30 +632,32 @@ impl Regex {
     /// Where a match can start, as [`Regex::try_at`]'s checks before
     /// running say, at a place that isn't the text's, a line's or the
     /// search's start nor the end: the bytes just before it can be, those
-    /// at it, as bits, and whether a word boundary must be there.
-    pub fn starts_between(&self) -> ([u64; 4], [u64; 4], bool) {
+    /// at it, and whether a word boundary must be there.
+    pub fn starts_between(&self) -> (ByteSet, ByteSet, bool) {
         let prog = &self.prog;
-        let all = [u64::MAX; 4];
-        let before = prog.before.as_ref().map_or(all, |x| bits(&x.bytes));
-        let mut at = prog.first.as_deref().map_or(all, bits);
+        let before = prog
+            .before
+            .as_ref()
+            .map_or(ByteSet::FULL, |x| ByteSet::from_table(&x.bytes));
+        let mut at = prog
+            .first
+            .as_deref()
+            .map_or(ByteSet::FULL, ByteSet::from_table);
         if let Some(s) = &prog.starts {
-            let s = bits(&s.bytes);
-            for k in 0..4 {
-                at[k] &= s[k];
-            }
+            at &= ByteSet::from_table(&s.bytes);
         }
         if prog.anchor != Anchor::None {
-            at = [0; 4];
+            at = ByteSet::EMPTY;
         }
         (before, at, prog.boundary.is_some())
     }
 
     /// What can come just before a match, if its checks say (see
-    /// [`Regex::try_at`]): the bytes, as bits, and whether nothing (the
-    /// text's start).
-    pub fn before_bits(&self) -> Option<([u64; 4], bool)> {
+    /// [`Regex::try_at`]): the bytes, and whether nothing (the text's
+    /// start).
+    pub fn before_bits(&self) -> Option<(ByteSet, bool)> {
         let b = self.prog.before.as_ref()?;
-        Some((bits(&b.bytes), b.at_start))
+        Some((ByteSet::from_table(&b.bytes), b.at_start))
     }
 
     /// This pattern's NFA, made the first time it's wanted (from its

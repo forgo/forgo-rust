@@ -216,38 +216,13 @@ fn give_back(text: &[u8], low: usize, at: usize, then: u16) -> Option<usize> {
 /// word at a time.
 #[inline(never)]
 fn find_byte(text: &[u8], from: usize, b: u8) -> usize {
-    let mut i = from;
-    while let Some(x) = swar::word(text, i) {
-        let m = swar::eq(x, b);
-        if m != 0 {
-            return i + swar::first(m);
-        }
-        i += 8;
-    }
-    text[i.min(text.len())..]
-        .iter()
-        .position(|&x| x == b)
-        .map_or(text.len(), |k| i + k)
+    swar::find(text, from, b).unwrap_or(text.len())
 }
 
 /// Where byte `b` last occurs in `text`, a word at a time from the end.
 #[inline(never)]
 fn rfind_byte(text: &[u8], b: u8) -> Option<usize> {
-    const LO: u64 = 0x0101_0101_0101_0101;
-    const LOW7: u64 = 0x7f7f_7f7f_7f7f_7f7f;
-    let mut end = text.len();
-    while end >= 8 {
-        let mut w = [0u8; 8];
-        w.copy_from_slice(&text[end - 8..end]);
-        let y = u64::from_le_bytes(w) ^ (LO * u64::from(b));
-        // Each byte of `y` that's zero, flagged exactly (no borrows).
-        let zero = !(((y & LOW7) + LOW7) | y | LOW7);
-        if zero != 0 {
-            return Some(end - 8 + (63 - zero.leading_zeros() as usize) / 8);
-        }
-        end -= 8;
-    }
-    text[..end].iter().rposition(|&x| x == b)
+    swar::rfind(text, b)
 }
 
 pub(super) fn boundary_at(text: &[u8], pos: usize, ascii: bool) -> bool {

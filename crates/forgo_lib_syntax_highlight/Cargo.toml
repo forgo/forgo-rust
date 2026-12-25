@@ -10,6 +10,7 @@ repository = "https://github.com/forgo/forgo-rust"
 readme = "README.md"
 
 [dependencies]
+forgo_lib_bits = { path = "../forgo_lib_bits" }
 forgo_lib_json = { path = "../forgo_lib_json" }
 forgo_lib_languages = { path = "../forgo_lib_languages", default-features = false }
 forgo_lib_markdown = { path = "../forgo_lib_markdown", optional = true }

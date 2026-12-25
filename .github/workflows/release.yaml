@@ -20,6 +20,7 @@ on:
         default: forgo
         options:
           - forgo
+          - forgo_lib_bits
           - forgo_lib_cli
           - forgo_lib_yaml
       version:

@@ -12,6 +12,8 @@ keywords = ["yaml", "parser", "editor", "comments", "config"]
 categories = ["parser-implementations", "encoding", "config"]
 
 [dependencies]
+# With a version as well, for publishing: forgo_lib_bits is released first.
+forgo_lib_bits = { version = "0.0.0", path = "../forgo_lib_bits" }
 # Only with the `serde` feature. serde_core holds serde's traits and
 # nothing else, so the feature builds no procedural macros.
 serde_core = { version = "1.0.220", optional = true, default-features = false, features = ["std"] }

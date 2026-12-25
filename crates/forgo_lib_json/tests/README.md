@@ -17,7 +17,7 @@ cargo test -p forgo_lib_json
 | `edit_robustness` | every path of every `y_` case, written three ways (as is, pretty, JSONC) | 12,400 edits: each made and checked, or refused cleanly; chains of edits match the same edits to an `Item` |
 | `api` | | error kinds, messages and positions; strings, numbers, repeated keys, large objects (hash index), equality, output, depth, encodings, threads |
 | `paths` | a package.json | the path syntax, `get`, `get_as` into Rust types, `select`, the views, errors with paths and positions, files |
-| unit (`src/`) | | the string scanner, the SWAR helpers (and that every library's copy is identical), number reads (1.2 million floats checked against std's parser, bit for bit; integers at every edge), output escaping and layouts, floats as JSON numbers, item equality, record sizes |
+| unit (`src/`) | | the string scanner, number reads (1.2 million floats checked against std's parser, bit for bit; integers at every edge), output escaping and layouts, floats as JSON numbers, item equality, record sizes |
 | examples | | `read_package`, `explain_errors`, `edit_configs`, `filter_logs` and `serde_config` (feature `serde`) check their own output |
 | doctests | README and API docs | the examples |
 
