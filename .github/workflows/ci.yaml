@@ -25,6 +25,7 @@ jobs:
           - forgo_lib_crypto
           - forgo_lib_data
           - forgo_lib_deflate
+          - forgo_lib_hash
           - forgo_lib_image
           - forgo_lib_json
           - forgo_lib_languages
@@ -107,6 +108,7 @@ jobs:
           - forgo_lib_crypto
           - forgo_lib_data
           - forgo_lib_deflate
+          - forgo_lib_hash
           - forgo_lib_image
           - forgo_lib_json
           - forgo_lib_languages
@@ -237,17 +239,19 @@ jobs:
     # judges damaged ones as C zlib does; the PNG bench's, that
     # forgo_lib_png decodes files built from the PNG specification to the
     # png crate's pixels (PngSuite: .github/workflows/suites.yaml); the
-    # number bench's, that forgo_lib_num writes ryu's and zmij's digits and
-    # reads lexical-core's values; the random-number bench's, that
-    # forgo_lib_rand's generators give rand_xoshiro's numbers; the state
-    # machine bench's, that the same machines in statig, rust-fsm and by
-    # hand do the same.
+    # hash bench's, that forgo_lib_hash's Fx and FNV-1a are rustc-hash's
+    # and fnv's; the number bench's, that forgo_lib_num writes ryu's and
+    # zmij's digits and reads lexical-core's values; the random-number
+    # bench's, that forgo_lib_rand's generators give rand_xoshiro's
+    # numbers; the state machine bench's, that the same machines in
+    # statig, rust-fsm and by hand do the same.
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         bench:
           - forgo_lib_deflate_bench
+          - forgo_lib_hash_bench
           - forgo_lib_json_bench
           - forgo_lib_markdown_bench
           - forgo_lib_num_bench

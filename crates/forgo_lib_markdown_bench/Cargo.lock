@@ -83,10 +83,15 @@ name = "forgo_lib_bits"
 version = "0.0.0"
 
 [[package]]
+name = "forgo_lib_hash"
+version = "0.0.0"
+
+[[package]]
 name = "forgo_lib_markdown"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
+ "forgo_lib_hash",
 ]
 
 [[package]]

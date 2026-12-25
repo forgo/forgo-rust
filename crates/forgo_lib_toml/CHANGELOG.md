@@ -7,6 +7,11 @@ Versioning](https://semver.org).
 
 The first release (not yet published).
 
+- Large tables' keys are indexed with forgo_lib_hash, a new dependency
+  published before this crate. Its seeded hash spreads keys evenly in a
+  table's low bits, where the old one clumped keys that differ only near
+  their ends (`dep-1`, `dep-2`). Parsing is 4–9% faster on files with
+  large tables.
 - Floats and integers are written, and floats parsed, by forgo_lib_num,
   a new dependency shared with forgo_lib_json and forgo_lib_yaml and published
   before this crate: the same text as before (`{:?}`'s shortest floats)

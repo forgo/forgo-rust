@@ -196,6 +196,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "forgo_lib_hash"
+version = "0.0.0"
+dependencies = [
+ "forgo_lib_rand",
+]
+
+[[package]]
 name = "forgo_lib_image"
 version = "0.0.0"
 
@@ -205,6 +212,7 @@ version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
  "forgo_lib_data",
+ "forgo_lib_hash",
  "forgo_lib_num",
  "forgo_lib_rand",
  "forgo_lib_yaml",
@@ -225,6 +233,7 @@ name = "forgo_lib_markdown"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
+ "forgo_lib_hash",
  "forgo_lib_toml",
  "forgo_lib_yaml",
 ]
@@ -255,6 +264,7 @@ name = "forgo_lib_regex"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
+ "forgo_lib_hash",
  "forgo_lib_json",
  "forgo_lib_rand",
 ]
@@ -288,6 +298,7 @@ name = "forgo_lib_syntax_highlight"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
+ "forgo_lib_hash",
  "forgo_lib_json",
  "forgo_lib_languages",
  "forgo_lib_markdown",
@@ -316,6 +327,7 @@ version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
  "forgo_lib_data",
+ "forgo_lib_hash",
  "forgo_lib_json",
  "forgo_lib_num",
  "serde",

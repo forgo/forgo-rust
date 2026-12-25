@@ -26,6 +26,7 @@ alternatives. [ARCHITECTURE.md](ARCHITECTURE.md) maps how they fit.
 | [forgo_lib_cli](crates/forgo_lib_cli) | Command-line programs from one spec: the parser (with suggestions for typos), help, man pages, completions for bash, zsh, fish and PowerShell, and forgo's plugin protocol; config, directories, secrets on stdin, progress, prompts as state machines | POSIX and GNU argument syntax; XDG directories and NO_COLOR; every man page passes `mandoc -T lint`; the bash completion script run against a stand-in program | |
 | [forgo_lib_data](crates/forgo_lib_data) | What the data formats share: paths to values (`bin[0].name`), errors that say where (line, column, path, file), files written atomically | 20,000 random paths print and read back as themselves; line and column at every offset against a character-by-character count | json, toml and yaml as fast as with their own copies |
 | [forgo_lib_num](crates/forgo_lib_num) | Numbers to and from text, fast and exact: floats read correctly rounded and written as the shortest text that reads back (as `{:?}` writes it), integers eight digits at a time | bit for bit std's parser on 1.2 million numbers and every edge form, the same rejections on 400,000 random strings; byte for byte `{:?}` and `to_string`; ryu's and zmij's digits, lexical-core's values | parses floats faster than lexical-core and std; writes them twice as fast as std ([bench](crates/forgo_lib_num_bench)) |
+| [forgo_lib_hash](crates/forgo_lib_hash) | Hashing: a keyed hash for keys from input (so a hostile file can't make its keys collide), Fx, multiply, identity and FNV-1a hashers for a program's own keys, and the formats' open-addressing key index | FNV-1a's published vectors; the same hashes as rustc-hash and fnv; chi-square spread like a random hash's; no key zeroes the hash under every seed; the index against `HashMap` with colliding hashes | the seeded hash 2.6× SipHash's speed; toml parsing 4–9% faster ([bench](crates/forgo_lib_hash_bench)) |
 | [forgo_lib_regex](crates/forgo_lib_regex) | Regular expressions with Oniguruma's syntax and meaning: lookaround, back references, Unicode; lazy DFAs and pattern sets | the real Oniguruma on every pattern of VS Code's grammars (161,672 searches, identical); Oniguruma's own tests | what lets the highlighter tokenize ahead of tree-sitter |
 | [forgo_lib_text](crates/forgo_lib_text) | Text being edited: lines kept with their breaks, edits that say which lines they replaced, columns in bytes or UTF-16 | 6,000 random edits against plain string replacement | |
 | [forgo_lib_languages](crates/forgo_lib_languages) | VS Code's languages: 72 found by name, file or first line, their TextMate grammars and their editing rules, one feature each | the language VS Code colours each of its 109 colorize fixtures as | a first lookup in 7 µs |
@@ -106,6 +107,7 @@ forgo-rust/
     ├── forgo_lib_json/
     ├── forgo_lib_data/                     # what the formats share
     ├── forgo_lib_num/                      # numbers to and from text
+    ├── forgo_lib_hash/                     # hashers and the key index
     ├── forgo_lib_markdown/
     ├── forgo_lib_semver/
     ├── forgo_lib_regex/

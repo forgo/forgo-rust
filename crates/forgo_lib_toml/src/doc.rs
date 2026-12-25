@@ -10,7 +10,6 @@ use crate::datetime::Datetime;
 use crate::error::Error;
 use crate::path::Seg;
 use std::fmt;
-use std::sync::OnceLock;
 
 /// Text in the document: a range of the source, or of the side buffer
 /// (the top bit of `end`, so a text takes 8 bytes; documents are smaller
@@ -425,27 +424,12 @@ impl ParseOptions {
 /// Tables with more entries than this get a hash index.
 const INDEX_FROM: usize = 12;
 
-fn seed() -> u64 {
-    static SEED: OnceLock<u64> = OnceLock::new();
-    *SEED.get_or_init(|| {
-        use std::hash::{BuildHasher, Hasher};
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        h.write_u64(0x5eed);
-        h.finish() | 1
-    })
-}
-
+/// A key's hash: keyed at random once per process, so no document can be
+/// written to make its keys collide (forgo_lib_hash's policy for keys
+/// from input).
+#[inline]
 fn hash(s: &[u8]) -> u64 {
-    let mut h = seed();
-    let (chunks, rest) = s.as_chunks::<8>();
-    for &c in chunks {
-        h = (h.rotate_left(23) ^ u64::from_le_bytes(c)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    }
-    let mut last = [0u8; 8];
-    last[..rest.len()].copy_from_slice(rest);
-    h = (h.rotate_left(23) ^ u64::from_le_bytes(last) ^ s.len() as u64)
-        .wrapping_mul(0x9e37_79b9_7f4a_7c15);
-    h ^ (h >> 29)
+    forgo_lib_hash::Seed::random().hash(s)
 }
 
 /// Equal keys. Keys are short, so a loop beats calling `memcmp`.
@@ -912,20 +896,9 @@ impl Document {
             return None;
         }
         let index = &self.indexes[table.index as usize];
-        let mask = index.len() - 1;
-        let mut slot = hash(key) as usize & mask;
-        loop {
-            match index[slot] {
-                0 => return None,
-                n => {
-                    let e = &self.entries[n as usize - 1];
-                    if same(self.key_bytes(src, e.key), key) {
-                        return Some(n - 1);
-                    }
-                }
-            }
-            slot = (slot + 1) & mask;
-        }
+        forgo_lib_hash::index::find(index, hash(key), |e| {
+            same(self.key_bytes(src, self.entries[e as usize].key), key)
+        })
     }
 
     /// Table `t`'s first entry ([`NONE`] when it is empty).
@@ -986,13 +959,7 @@ impl Document {
             self.rebuild_index(src, t);
         } else {
             let h = hash(self.key_bytes(src, key));
-            let index = &mut self.indexes[index as usize];
-            let mask = index.len() - 1;
-            let mut slot = h as usize & mask;
-            while index[slot] != 0 {
-                slot = (slot + 1) & mask;
-            }
-            index[slot] = idx + 1;
+            forgo_lib_hash::index::place(&mut self.indexes[index as usize], h, idx);
         }
     }
 
@@ -1016,11 +983,7 @@ impl Document {
         let mut e = self.tables[t as usize].first;
         while e != NONE {
             let entry = self.entries[e as usize];
-            let mut slot = hash(self.key_bytes(src, entry.key)) as usize & (cap - 1);
-            while index[slot] != 0 {
-                slot = (slot + 1) & (cap - 1);
-            }
-            index[slot] = e + 1;
+            forgo_lib_hash::index::place(&mut index, hash(self.key_bytes(src, entry.key)), e);
             e = entry.next;
         }
         match self.tables[t as usize].index {

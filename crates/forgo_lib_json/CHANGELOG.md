@@ -7,6 +7,10 @@ Versioning](https://semver.org).
 
 The first release (not yet published).
 
+- Large objects' keys are indexed with forgo_lib_hash's seeded hash,
+  keyed at random once per process, instead of unseeded FNV-1a. Anyone
+  can compute FNV-1a collisions, so a document with one large object of
+  colliding keys made every lookup in it walk the whole object.
 - `Path`, `Seg`, `IntoPath` and `Error` come from forgo_lib_data, a new
   dependency shared with forgo_lib_toml and forgo_lib_yaml and published
   first. `Error` is `forgo_lib_data::Error<ErrorKind>`, with the same

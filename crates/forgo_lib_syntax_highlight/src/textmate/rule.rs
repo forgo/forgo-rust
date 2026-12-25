@@ -604,24 +604,7 @@ impl Default for ScanMemo {
 }
 
 /// Hashes scanner ids, which are distinct counters: as they are.
-type IdHash = std::hash::BuildHasherDefault<IdHasher>;
-
-#[derive(Default)]
-struct IdHasher(u64);
-
-impl std::hash::Hasher for IdHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = self.0.rotate_left(8) ^ u64::from(b);
-        }
-    }
-    fn write_u64(&mut self, n: u64) {
-        self.0 = n;
-    }
-}
+type IdHash = forgo_lib_hash::IdentityBuild;
 
 /// (text epoch, searched from, what was found).
 /// (text epoch, searched from, searched up to (for nothing found), what

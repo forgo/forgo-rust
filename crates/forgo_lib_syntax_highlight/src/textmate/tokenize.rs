@@ -90,7 +90,7 @@ fn push_content_name(list: &Scopes, rule: &Rule, line: &str, captures: &Captures
 /// parent, so no other node takes the parent's place in the key.
 fn push_scope(parent: Scopes, scope: Scope) -> Arc<ScopeNode> {
     use std::cell::RefCell;
-    type Nodes = HashMap<(usize, Scope), Arc<ScopeNode>, std::hash::BuildHasherDefault<MixHasher>>;
+    type Nodes = HashMap<(usize, Scope), Arc<ScopeNode>, forgo_lib_hash::FxBuild>;
     thread_local! {
         static NODES: RefCell<Nodes> = RefCell::new(Nodes::default());
     }
@@ -115,27 +115,6 @@ fn push_scope(parent: Scopes, scope: Scope) -> Arc<ScopeNode> {
         nodes.insert(key, node.clone());
         node
     })
-}
-
-/// A quick hash for keys of pointers and interned names.
-#[derive(Default)]
-struct MixHasher(u64);
-
-impl std::hash::Hasher for MixHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.write_u64(u64::from(b));
-        }
-    }
-    fn write_u64(&mut self, n: u64) {
-        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-    fn write_usize(&mut self, n: usize) {
-        self.write_u64(n as u64);
-    }
 }
 
 /// The scopes from the outermost.

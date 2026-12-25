@@ -173,14 +173,12 @@ pub(crate) struct Indexes {
     slots: Vec<u32>,
 }
 
-/// FNV-1a: small and fast for short keys.
+/// A key's hash: keyed at random once per process, so no document can be
+/// written to make its keys collide (forgo_lib_hash's policy for keys
+/// from input).
 #[inline]
 fn hash(key: &[u8]) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in key {
-        h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
-    }
-    h
+    forgo_lib_hash::Seed::random().hash(key)
 }
 
 impl Document {
@@ -265,20 +263,10 @@ impl Document {
         let index = self.index.get_or_init(|| self.build_indexes());
         let (start, len) = index.tables[id as usize];
         let slots = &index.slots[start as usize..(start + len) as usize];
-        let mask = slots.len() - 1;
-        let mut i = hash(key.as_bytes()) as usize & mask;
-        loop {
-            match slots[i] {
-                0 => return None,
-                m => {
-                    let member = &self.members[m as usize - 1];
-                    if self.text(member.key) == key {
-                        return Some(m as usize - 1);
-                    }
-                }
-            }
-            i = (i + 1) & mask;
-        }
+        forgo_lib_hash::index::find(slots, hash(key.as_bytes()), |m| {
+            self.text(self.members[m as usize].key) == key
+        })
+        .map(|m| m as usize)
     }
 
     #[cold]
@@ -298,20 +286,9 @@ impl Document {
             // Later members win: insert in order, replacing equal keys.
             for m in o.start..o.start + o.len {
                 let key = self.text(self.members[m as usize].key);
-                let mut i = hash(key.as_bytes()) as usize & (cap - 1);
-                loop {
-                    match slots[i] {
-                        0 => {
-                            slots[i] = m + 1;
-                            break;
-                        }
-                        n if self.text(self.members[n as usize - 1].key) == key => {
-                            slots[i] = m + 1;
-                            break;
-                        }
-                        _ => i = (i + 1) & (cap - 1),
-                    }
-                }
+                forgo_lib_hash::index::place_or_replace(slots, hash(key.as_bytes()), m, |n| {
+                    self.text(self.members[n as usize].key) == key
+                });
             }
             index.tables[id] = (start as u32, cap as u32);
         }

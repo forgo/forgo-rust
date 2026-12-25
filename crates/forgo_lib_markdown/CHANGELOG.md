@@ -7,6 +7,8 @@ Versioning](https://semver.org).
 
 The first release (not yet published).
 
+- Link reference labels are indexed with forgo_lib_hash's `KeyIndex`,
+  still hashed with std's SipHash.
 - `Document::parse`: CommonMark 0.31.2's blocks, parsed line by line as
   the reference implementation does: ATX and setext headings,
   paragraphs, block quotes, bullet and ordered lists (tight or loose),
