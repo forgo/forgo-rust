@@ -1,0 +1,32 @@
+[package]
+name = "forgo_pngcrypt"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "forgo-pngcrypt: files hidden in PNG pictures, encrypted, and hard to detect. A forgo plugin, or a program of its own."
+repository = "https://github.com/forgo/forgo-rust"
+keywords = ["steganography", "png", "encryption", "cli", "forgo"]
+categories = ["command-line-utilities", "cryptography"]
+readme = "README.md"
+
+[dependencies]
+forgo_lib_cli = { path = "../forgo_lib_cli" }
+forgo_lib_crypto = { path = "../forgo_lib_crypto" }
+forgo_lib_deflate = { path = "../forgo_lib_deflate" }
+forgo_lib_image = { path = "../forgo_lib_image" }
+forgo_lib_png = { path = "../forgo_lib_png" }
+forgo_lib_stego = { path = "../forgo_lib_stego" }
+
+[dev-dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
+# The manifest the tests read.
+forgo_lib_cli = { path = "../forgo_lib_cli" }
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "forgo-pngcrypt"
+path = "src/main.rs"

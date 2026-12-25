@@ -39,6 +39,7 @@ jobs:
           - forgo_lib_text
           - forgo_lib_toml
           - forgo_lib_yaml
+          - forgo_pngcrypt
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -118,6 +119,7 @@ jobs:
           - forgo_lib_text
           - forgo_lib_toml
           - forgo_lib_yaml
+          - forgo_pngcrypt
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
