@@ -17,9 +17,10 @@ const GOLDEN: u64 = 0x9e37_79b9_7f4a_7c15;
 /// text; use [`Seed`](crate::Seed).
 ///
 /// ```
-/// use forgo_lib_hash::FxHashMap;
+/// use forgo_lib_hash::FxBuild;
+/// use std::collections::HashMap;
 ///
-/// let mut sizes: FxHashMap<u32, usize> = FxHashMap::default();
+/// let mut sizes: HashMap<u32, usize, FxBuild> = HashMap::default();
 /// sizes.insert(7, 70);
 /// assert_eq!(sizes[&7], 70);
 /// ```

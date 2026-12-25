@@ -231,6 +231,7 @@ fn seeds_give_independent_buckets() {
 }
 
 #[test]
+#[cfg(feature = "std")]
 fn the_random_seed_is_the_same_all_process_long() {
     assert_eq!(Seed::random(), Seed::random());
     assert_eq!(Seed::random().key() & 1, 1);
