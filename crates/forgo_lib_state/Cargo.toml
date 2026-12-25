@@ -1,0 +1,21 @@
+[package]
+name = "forgo_lib_state"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+license = "MIT"
+description = "State machines in plain Rust: your own enums, one trait, pure steps that return their effects, statechart hierarchy, exploration with Mermaid and Graphviz output, trace replay and random walks. no_std, no unsafe."
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+keywords = ["state-machine", "fsm", "statechart", "no_std"]
+categories = ["data-structures", "rust-patterns", "no-std"]
+
+[dependencies]
+
+[dev-dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
