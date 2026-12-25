@@ -22,6 +22,8 @@ on:
           - forgo
           - forgo_lib_bits
           - forgo_lib_cli
+          - forgo_lib_state
+          - forgo_lib_toml
           - forgo_lib_yaml
       version:
         description: "Its version, as in its Cargo.toml (e.g. 1.0.0)"

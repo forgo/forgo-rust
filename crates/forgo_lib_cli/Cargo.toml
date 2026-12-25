@@ -2,8 +2,9 @@
 name = "forgo_lib_cli"
 version = "0.0.0"
 edition = "2024"
+rust-version = "1.88"
 publish = true
-description = "A library to help build common features into your CLI (e.g. - device code flow)."
+description = "Command-line programs from one spec: the parser, --help, man pages, shell completions and forgo's plugin manifest; config, directories, secrets on stdin, progress, and prompts as state machines. No unsafe."
 license = "MIT"
 repository = "https://github.com/forgo/forgo-rust"
 keywords = ["cli", "library", "command-line", "forgo"]
@@ -11,3 +12,6 @@ categories = ["command-line-interface"]
 readme = "README.md" # relative to this Cargo.toml
 
 [dependencies]
+# With versions as well, for publishing: these are released first.
+forgo_lib_state = { version = "0.0.0", path = "../forgo_lib_state" }
+forgo_lib_toml = { version = "0.0.0", path = "../forgo_lib_toml" }

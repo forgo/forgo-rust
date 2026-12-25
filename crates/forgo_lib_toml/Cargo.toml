@@ -3,7 +3,7 @@ name = "forgo_lib_toml"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.88"
-publish = false
+publish = true
 license = "MIT"
 description = "TOML 1.1 and 1.0 for Rust: a fast parser, an encoder, serde, and editing that keeps the file's layout. Passes the full toml-test suite; no required dependencies, no unsafe."
 repository = "https://github.com/forgo/forgo-rust"
@@ -12,7 +12,7 @@ keywords = ["toml", "parser", "config", "cargo", "editor"]
 categories = ["parser-implementations", "encoding", "config"]
 
 [dependencies]
-forgo_lib_bits = { path = "../forgo_lib_bits" }
+forgo_lib_bits = { version = "0.0.0", path = "../forgo_lib_bits" }
 # Only with the `serde` feature. serde_core holds serde's traits and
 # nothing else, so the feature builds no procedural macros.
 serde_core = { version = "1.0.220", optional = true, default-features = false, features = ["std"] }
