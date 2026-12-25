@@ -59,17 +59,23 @@ impl Context<'_> {
     /// Writes `text` to standard output. A reader that stopped early
     /// (`| head`) isn't an error.
     pub fn print(&mut self, text: &str) -> Result<(), Failure> {
-        write_out(self.out, text)
+        write_out(self.out, text.as_bytes())
+    }
+
+    /// Writes `bytes` to standard output, as [`print`](Context::print)
+    /// does text.
+    pub fn print_bytes(&mut self, bytes: &[u8]) -> Result<(), Failure> {
+        write_out(self.out, bytes)
     }
 
     /// Writes `text` to standard error: progress and notes, not results.
     pub fn note(&mut self, text: &str) -> Result<(), Failure> {
-        write_out(self.err, text)
+        write_out(self.err, text.as_bytes())
     }
 }
 
-fn write_out(out: &mut dyn Write, text: &str) -> Result<(), Failure> {
-    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+fn write_out(out: &mut dyn Write, bytes: &[u8]) -> Result<(), Failure> {
+    match out.write_all(bytes).and_then(|()| out.flush()) {
         Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e.into()),
         _ => Ok(()),
     }
@@ -188,7 +194,7 @@ impl App {
         match args.first().map(String::as_str) {
             Some("--forgo-manifest") => {
                 let m = Manifest::of(&self.command, &self.version, self.requires_forgo.as_deref());
-                return code(write_out(io.out, &m.to_toml()), io, &prog);
+                return code(write_out(io.out, m.to_toml().as_bytes()), io, &prog);
             }
             Some("--forgo-man") => {
                 let Some(dir) = args.get(1) else {
@@ -208,7 +214,7 @@ impl App {
                 let shell = args.get(1).map(|s| s.parse::<Shell>());
                 return match shell {
                     Some(Ok(sh)) => code(
-                        write_out(io.out, &complete::script(sh, &self.command.name)),
+                        write_out(io.out, complete::script(sh, &self.command.name).as_bytes()),
                         io,
                         &prog,
                     ),
@@ -234,7 +240,10 @@ impl App {
                     .filter(|a| *a == "--")
                     .map_or(&args[2..], |_| &args[3..]);
                 return code(
-                    write_out(io.out, &complete::respond(&self.command, shell, words)),
+                    write_out(
+                        io.out,
+                        complete::respond(&self.command, shell, words).as_bytes(),
+                    ),
                     io,
                     &prog,
                 );
@@ -278,14 +287,17 @@ impl App {
             Ok(Parsed::Run(m)) => m,
             Ok(Parsed::Help(path)) => {
                 return code(
-                    write_out(io.out, &help(&self.command, &path, &prog, width)),
+                    write_out(io.out, help(&self.command, &path, &prog, width).as_bytes()),
                     io,
                     &prog,
                 );
             }
             Ok(Parsed::Version) => {
                 return code(
-                    write_out(io.out, &format!("{} {}\n", self.command.name, self.version)),
+                    write_out(
+                        io.out,
+                        format!("{} {}\n", self.command.name, self.version).as_bytes(),
+                    ),
                     io,
                     &prog,
                 );

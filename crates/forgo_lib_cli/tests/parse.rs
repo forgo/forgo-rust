@@ -244,7 +244,7 @@ fn mistakes_say_what_is_wrong() {
     let m = run(&["hide", "a", "b", "-r", "lots"]);
     assert_eq!(
         m.get::<f64>("rate").unwrap_err().to_string(),
-        "invalid value 'lots' for 'rate': invalid float literal"
+        "invalid value 'lots' for '--rate': invalid float literal"
     );
     // Hidden commands run, but aren't suggested.
     assert_eq!(run(&["debug"]).path(), ["debug"]);

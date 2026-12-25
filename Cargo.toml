@@ -25,6 +25,7 @@ members = [
     "crates/forgo_lib_text",
     "crates/forgo_lib_toml",
     "crates/forgo_lib_yaml",
+    "crates/forgo_pngcrypt",
 ]
 # Standalone benchmark crates with their own lockfiles (third-party deps stay
 # out of the main workspace), and the measurement code they share: see

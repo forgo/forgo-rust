@@ -71,6 +71,8 @@ pub struct Matches {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
     id: String,
+    /// How messages name it (`'--rate'`, `<FILE>`).
+    label: String,
     values: Vec<String>,
     count: usize,
     source: Source,
@@ -126,7 +128,11 @@ impl Matches {
         };
         v.parse().map(Some).map_err(|e: T::Err| Error {
             kind: ErrorKind::InvalidValue,
-            message: format!("invalid value '{v}' for {}: {e}", id_label(id)),
+            message: format!(
+                "invalid value '{v}' for {}: {e}",
+                self.entry(id)
+                    .map_or_else(|| format!("'{id}'"), |e| e.label.clone())
+            ),
             path: self.path.clone(),
         })
     }
@@ -136,7 +142,8 @@ impl Matches {
         self.entry(id).map(|e| &e.source)
     }
 
-    fn set(&mut self, id: &str, value: Option<String>, multiple: bool, source: Source) {
+    fn set(&mut self, arg: &Arg, value: Option<String>, source: Source) {
+        let (id, multiple) = (arg.id.as_str(), arg.multiple);
         match self.entries.iter_mut().find(|e| e.id == id) {
             Some(e) => {
                 e.count += 1;
@@ -149,6 +156,7 @@ impl Matches {
             }
             None => self.entries.push(Entry {
                 id: id.to_string(),
+                label: label(arg),
                 values: value.into_iter().collect(),
                 count: 1,
                 source,
@@ -284,13 +292,13 @@ pub fn parse_with<S: AsRef<str>>(
                         &m,
                     ));
                 }
-                m.set(&arg.id, None, true, Source::CommandLine);
+                m.set(arg, None, Source::CommandLine);
             } else {
                 let value = match inline {
                     Some(v) => v,
                     None => take_value(args, &mut i, arg, &m)?,
                 };
-                m.set(&arg.id, Some(value), arg.multiple, Source::CommandLine);
+                m.set(arg, Some(value), Source::CommandLine);
             }
             continue;
         }
@@ -305,7 +313,7 @@ pub fn parse_with<S: AsRef<str>>(
                     ));
                 };
                 if arg.kind == Kind::Flag {
-                    m.set(&arg.id, None, true, Source::CommandLine);
+                    m.set(arg, None, Source::CommandLine);
                     continue;
                 }
                 // The rest of the cluster is the value (`-tdark`, `-t=dark`).
@@ -315,7 +323,7 @@ pub fn parse_with<S: AsRef<str>>(
                 } else {
                     after.strip_prefix('=').unwrap_or(after).to_string()
                 };
-                m.set(&arg.id, Some(value), arg.multiple, Source::CommandLine);
+                m.set(arg, Some(value), Source::CommandLine);
                 break;
             }
             continue;
@@ -355,12 +363,7 @@ pub fn parse_with<S: AsRef<str>>(
                 &m,
             ));
         };
-        m.set(
-            &slot.id,
-            Some(a.to_string()),
-            slot.multiple,
-            Source::CommandLine,
-        );
+        m.set(slot, Some(a.to_string()), Source::CommandLine);
         if !slot.multiple {
             positional += 1;
         }
@@ -458,7 +461,7 @@ fn fill(m: &mut Matches, arg: &Arg, sources: &dyn Sources) -> Result<(), Error> 
     if let Some((v, source)) = found {
         if arg.kind == Kind::Flag {
             match truth(&v) {
-                Some(true) => m.set(&arg.id, None, true, source),
+                Some(true) => m.set(arg, None, source),
                 Some(false) => {}
                 None => {
                     return Err(err(
@@ -473,12 +476,12 @@ fn fill(m: &mut Matches, arg: &Arg, sources: &dyn Sources) -> Result<(), Error> 
                 }
             }
         } else {
-            m.set(&arg.id, Some(v), arg.multiple, source);
+            m.set(arg, Some(v), source);
         }
         return Ok(());
     }
     if let Some(d) = &arg.default {
-        m.set(&arg.id, Some(d.clone()), arg.multiple, Source::Default);
+        m.set(arg, Some(d.clone()), Source::Default);
     }
     Ok(())
 }
@@ -542,10 +545,6 @@ pub(crate) fn label(arg: &Arg) -> String {
         Kind::Positional => format!("<{}>", arg.value_label()),
         _ => format!("'--{}'", arg.id),
     }
-}
-
-fn id_label(id: &str) -> String {
-    format!("'{id}'")
 }
 
 fn is_number(s: &str) -> bool {
