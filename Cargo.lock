@@ -245,6 +245,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "forgo_lib_state"
+version = "0.0.0"
+dependencies = [
+ "forgo_lib_rand",
+]
+
+[[package]]
 name = "forgo_lib_stego"
 version = "0.0.0"
 dependencies = [
