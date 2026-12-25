@@ -121,57 +121,59 @@ impl Rs {
     }
 }
 
-/// Sample pair analysis (Dumitrescu, Wu and Wang), in its simplest form:
-/// the estimated fraction of samples carrying message bits by LSB
-/// replacement, from horizontally and vertically adjacent pairs.
+/// Sample pair analysis (Dumitrescu, Wu and Wang): the estimated fraction
+/// of samples carrying message bits by LSB replacement, from horizontally
+/// and vertically adjacent pairs.
 ///
-/// For pairs `(u, v)`, natural images have as many differing by one across
-/// a boundary of value pairs (⌊u/2⌋ ≠ ⌊v/2⌋, the set X₁) as within one
-/// (⌊u/2⌋ = ⌊v/2⌋, Y₁). Replacement at rate `p` moves pairs between these
-/// sets by known amounts, and solving for the `p` that makes them equal
-/// again gives the estimate.
+/// For pairs `(u, v)` differing by an odd `2m + 1`, natural images have as
+/// many that cross a boundary of value pairs `(2k, 2k + 1)` one more time
+/// (u odd: the set X₂ₘ₊₁) as one fewer (u even: Y₂ₘ₊₁). Replacement at
+/// rate `p` moves pairs between these sets by known amounts, and solving
+/// for the `p` that balances them again gives the estimate. The equations
+/// for each `m` are summed over all of them, which keeps the estimate
+/// stable on noisy images, where the equation for `m = 0` alone has
+/// almost no information.
 pub fn spa(image: &Image) -> f64 {
-    // C₀: pairs in one value pair; C₁: in neighbouring ones. D₀ ⊂ C₀:
-    // equal; Y₁ ⊂ C₀: differing by one; X₁ ⊂ C₁: differing by one; Y₃ ⊂
-    // C₁: differing by three.
-    let (mut c0, mut c1, mut x1, mut y1, mut y3) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    // C[m]: pairs whose value pairs are m apart (|⌊u/2⌋ − ⌊v/2⌋| = m);
+    // D[n]: pairs differing by n; X[m] and Y[m]: pairs differing by
+    // 2m + 1 with the smaller value odd and even.
+    let size = 1usize << image.depth().bits();
+    let (mut c, mut d) = (vec![0.0f64; size / 2], vec![0.0f64; size]);
+    let (mut x, mut y) = (vec![0.0f64; size / 2], vec![0.0f64; size / 2]);
+    let mut top = 0usize;
     let mut pair = |u: i32, v: i32| {
         let (u, v) = if u <= v { (u, v) } else { (v, u) };
-        match (v >> 1) - (u >> 1) {
-            0 => {
-                c0 += 1.0;
-                if v != u {
-                    y1 += 1.0;
-                }
+        let n = (v - u) as usize;
+        c[((v >> 1) - (u >> 1)) as usize] += 1.0;
+        d[n] += 1.0;
+        if n % 2 == 1 {
+            if u % 2 == 1 {
+                x[n / 2] += 1.0;
+            } else {
+                y[n / 2] += 1.0;
             }
-            1 => {
-                c1 += 1.0;
-                match v - u {
-                    1 => x1 += 1.0,
-                    3 => y3 += 1.0,
-                    _ => {}
-                }
-            }
-            _ => {}
         }
+        top = top.max(n);
     };
     planes(image, |plane, w, h| {
-        for y in 0..h {
-            for x in 0..w {
-                let v = plane[y * w + x];
-                if x + 1 < w {
-                    pair(v, plane[y * w + x + 1]);
+        for row in 0..h {
+            for col in 0..w {
+                let v = plane[row * w + col];
+                if col + 1 < w {
+                    pair(v, plane[row * w + col + 1]);
                 }
-                if y + 1 < h {
-                    pair(v, plane[(y + 1) * w + x]);
+                if row + 1 < h {
+                    pair(v, plane[(row + 1) * w + col]);
                 }
             }
         }
     });
-    // (C₁/2 − C₀)p² + (2C₀ − C₁ − X₁ + Y₃)p + 2(X₁ − Y₁) = 0, in the
-    // stego image's counts.
-    let (a, b, c) = (c1 / 2.0 - c0, 2.0 * c0 - c1 - x1 + y3, 2.0 * (x1 - y1));
-    smaller_root(a, b, c).unwrap_or(0.0)
+    // Summed over m = 0..=j, with j past every difference seen, so
+    // C[j + 1] and D[2j + 2] are 0:
+    //   (2C₀ − C_{j+1})p²/4 − (2D₀ − D_{2j+2} + 2S)p/2 + S = 0,
+    //   S = Σ (Y₂ₘ₊₁ − X₂ₘ₊₁).
+    let s: f64 = (0..=top / 2).map(|m| y[m] - x[m]).sum();
+    smaller_root(c[0] / 2.0, -(d[0] + s), s).unwrap_or(0.0)
 }
 
 /// The root of `ax² + bx + c` nearer zero; `None` if there's no real one.

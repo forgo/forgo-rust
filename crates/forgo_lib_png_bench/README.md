@@ -7,7 +7,7 @@ isn't part of the root workspace. It has its own `[workspace]`,
 enters the main lockfile.
 
 ```bash
-crates/forgo_lib_png/scripts/fetch-pngsuite.sh   # PngSuite, once
+crates/forgo_lib_png/scripts/fetch-pngsuite.sh   # PngSuite, once (optional)
 cd crates/forgo_lib_png_bench
 cargo test --release                             # agreement with png
 cargo run --release --bin quick                  # decode and encode, speed and size
@@ -15,12 +15,18 @@ cargo run --release --bin quick                  # decode and encode, speed and 
 
 ## What the tests check
 
-- Every valid PngSuite image decodes to the same pixels in both crates.
-  Palettes, depths under 8 and tRNS are expanded as `png`'s `EXPAND` does.
-- Both crates reject all 14 broken images.
+- 900 files built byte by byte from the PNG specification (forgo_lib_png's
+  `tests/build/`: every color type and depth, interlaced and not, under
+  each filter, palettes with and without tRNS) decode to the same pixels
+  in both crates. Palettes, depths under 8 and tRNS are expanded as
+  `png`'s `EXPAND` does.
 - `png` reads every file forgo_lib_png writes (8 formats × 4 sizes × levels
-  0, 1, 6 and 9, and every PngSuite image re-encoded) to the same pixels,
-  and forgo_lib_png reads every file `png` writes.
+  0, 1, 6 and 9, and each of those 900 images re-encoded) to the same
+  pixels, and forgo_lib_png reads every file `png` writes.
+- With PngSuite fetched: every valid image decodes to the same pixels in
+  both crates, both reject all 14 broken ones, and the re-encodings agree.
+  CI runs these without PngSuite; the weekly third-party audit
+  (`.github/workflows/suites.yaml`) runs them with it.
 
 ## Quick numbers
 

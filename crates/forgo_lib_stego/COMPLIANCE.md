@@ -1,22 +1,42 @@
 # Compliance
 
 Steganography has no specification to comply with. What it has is
-detectors, and this crate is held to them. The covers are the 24 photos of
-the Kodak Lossless True Color Image Suite (768×512 RGB, fetched by
-`scripts/fetch-kodak.sh`; `KODAK_REQUIRED` in CI). The detectors are in
-`src/analysis.rs`, and `tests/detect.rs` runs them.
+detectors, and this crate is held to them. The detectors are in
+`src/analysis.rs`.
+
+The covers are photographs of two kinds:
+
+- **Simulated camera photos**, made at test time by `tests/camera/`. Each
+  is a scene rendered in linear light, sampled through a Bayer filter with
+  a sensor's shot and read noise, digitized at 12 bits, demosaiced,
+  reduced to half the sensor's resolution, gamma-encoded, lightly
+  sharpened and rounded to 8 bits. There are 16, at 768×512 and 512×384,
+  from bright, clean exposures to dim ones at high gain. `tests/detect.rs`
+  runs on them, and CI gates on it. They need nothing from anyone else.
+- **The Kodak Lossless True Color Image Suite**, 24 scanned photographs
+  at 768×512, fetched by `scripts/fetch-kodak.sh`. `tests/kodak.rs` runs
+  the same checks on them. It passes vacuously without them, and the
+  weekly third-party audit (`.github/workflows/suites.yaml`) sets
+  `KODAK_REQUIRED`. They're a check against real photos, not a
+  dependency.
 
 ## Undetected at the default rate
 
-At 0.15 bits per pixel (7,372 bytes in each photo, at Hamming code
-`k = 7`), compared with LSB replacement of the same bits into random
-samples as the control:
+At 0.15 bits per pixel (Hamming code `k = 7`), compared with LSB
+replacement of the same bits into random samples as the control. The
+change is in each detector's estimate of the fraction of samples
+replaced:
 
-| Detector | Clean covers | Replacement (control) | This crate |
-|---|---|---|---|
-| RS analysis (Fridrich, Goljan, Du), change in the estimate | −0.044 to 0.25 (natural bias) | +0.038 to +0.058 on every photo | −0.0024 to +0.011; mean of absolute changes 0.0019 |
-| Sample pair analysis (Dumitrescu, Wu, Wang), change in the estimate | −0.026 to 0.025 | +0.045 to +0.053 on every photo | −0.0008 to +0.013; mean of absolute changes 0.0027 |
-| Chi-square attack (Westfeld, Pfitzmann), p of embedding | 0.000 | 0.000 at this rate; over 0.998 at full replacement | 0.000 |
+| Detector | Covers | Clean (natural bias) | Replacement (control) | This crate | Mean change |
+|---|---|---|---|---|---|
+| RS analysis (Fridrich, Goljan, Du) | simulated | −0.033 to +0.042 | +0.041 to +0.058 | −0.0051 to +0.0030 | 0.0020 |
+| | Kodak | −0.044 to +0.25 | +0.037 to +0.059 | −0.0024 to +0.011 | 0.0019 |
+| Sample pair analysis (Dumitrescu, Wu, Wang) | simulated | −0.042 to +0.020 | +0.043 to +0.061 | −0.0038 to +0.0036 | 0.0014 |
+| | Kodak | −0.024 to +0.15 | +0.043 to +0.052 | −0.0015 to +0.012 | 0.0018 |
+| Chi-square attack (Westfeld, Pfitzmann), p of embedding | both | 0.000 | 0.000 at this rate; over 0.95 at full replacement | 0.000 | |
+
+The mean change is the mean of the absolute changes. The control's bits
+are 5% of the samples, which is what both estimates rise by.
 
 The tests assert, for each photo:
 - the control is found: both estimates rise by over 0.03;
@@ -26,14 +46,27 @@ The tests assert, for each photo:
 
 On average across the photos, this crate's changes are under 0.01.
 
-Two things make this work. Matrix embedding changes one sample in about
-140 (8,400 of 1.18 million), and ±1 changes don't produce the pairs of
-values the detectors measure.
+Two things make this work. Matrix embedding changes about one sample in
+140. And ±1 changes don't produce the pairs of values the detectors
+measure.
+
+### Sample pair analysis in full
+
+SPA sums Dumitrescu, Wu and Wang's equations over every difference of a
+pair, which gives
+
+(2C₀ − C_{j+1})p²/4 − (2D₀ − D_{2j+2} + 2S)p/2 + S = 0, where S = Σ (Y₂ₘ₊₁ − X₂ₘ₊₁).
+
+The equation for pairs differing by one alone, which this crate first
+used, carries almost no information on noisy images. There C₁ ≈ 2C₀ and
+X₁ ≈ Y₃, so its quadratic degenerates. On simulated photos with noise 4
+to 6, that form read clean covers as 0.2 to 0.45 and missed the control.
+Kodak's photos never showed it.
 
 ## Limits
 
 - **Rate.** At full capacity (one bit in every sample, `k = 1`), ±1
-  embedding moves the sample pair estimate by as much as 0.85 on these photos.
+  embedding moves the sample pair estimate by as much as 0.70 on the Kodak photos (0.055 on the simulated ones).
   It disturbs the pair statistics even without replacement's signature.
   The rate is what keeps the embedding quiet, so the default is low and
   forgo_pngcrypt warns above it.
@@ -43,15 +76,16 @@ values the detectors measure.
 
 ## Cover checks
 
-| Check | Measure | Threshold | On the Kodak photos | On poor covers |
-|---|---|---|---|---|
-| Flat or synthetic | noise standard deviation (Immerkær), in 8-bit levels | under 1.0 | 1.76 to 8.8 | a smooth gradient: under 1 |
-| JPEG history | how strongly the low-frequency DCT coefficients of the 8×8 luma blocks sit on multiples of one quantization step, 0 to 1 | over 0.1 | 0.000 to 0.003 | the photos through a JPEG round trip (JFIF YCbCr, the standard tables, no subsampling): 0.23 to 0.28 at quality 90; 0.79 to 0.98 at quality 75 |
-| Palette | distinct colors | 256 or fewer | thousands | a 16-color image |
+| Check | Measure | Threshold | Simulated photos | Kodak photos | Poor covers |
+|---|---|---|---|---|---|
+| Flat or synthetic | noise standard deviation (Immerkær), in 8-bit levels | under 1.0 | 2.1 to 5.9 | 1.76 to 8.8 | a smooth gradient: under 1 |
+| JPEG history | how strongly the low-frequency DCT coefficients of the 8×8 luma blocks sit on multiples of one quantization step, 0 to 1 | over 0.1 | 0.005 to 0.026 | 0.004 to 0.011 | the photos through a JPEG round trip (JFIF YCbCr, the standard tables, no subsampling): 0.23 to 0.28 at quality 90; 0.84 to 1.0 at quality 75 |
+| Palette | distinct colors | 256 or fewer | over 10,000 | thousands | a 16-color image |
 
-All 24 photos pass, and every poor cover is flagged. The JPEG round trip is
-done by the test itself, so no JPEG files are needed. Quality 95 and above
-(steps under 3) isn't detected.
+Every photo of both kinds passes, and every poor cover is flagged. The
+JPEG round trip is run on every fourth photo, by the test itself, so no
+JPEG files are needed. Quality 95 and above (steps under 3) isn't
+detected.
 
 ## Embedding
 

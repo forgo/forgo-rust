@@ -1,12 +1,17 @@
-//! forgo_lib_png and the png crate agree: on every PngSuite image's
-//! pixels, on which of its images are broken, and each reads the other's
-//! files.
-//!
-//! The suite is fetched by `crates/forgo_lib_png/scripts/fetch-pngsuite.sh`.
-//! Without it the PngSuite tests pass vacuously, unless `PNGSUITE_REQUIRED`
-//! is set (as CI sets it).
+//! forgo_lib_png and the png crate agree: on the pixels of files built
+//! from the specification (forgo_lib_png's `tests/build/`) in every color
+//! type, bit depth, interlacing and filter, and each reads the other's
+//! files. And on PngSuite, when it's been fetched (by
+//! `crates/forgo_lib_png/scripts/fetch-pngsuite.sh`): every image's
+//! pixels, and which are broken. Without it those tests pass vacuously,
+//! unless `PNGSUITE_REQUIRED` is set, as the scheduled audit sets it.
+
+#[path = "../../forgo_lib_png/tests/build/mod.rs"]
+mod build;
 
 use std::path::PathBuf;
+
+use build::{ALLOWED, Rng, file, random_spec, zlib_stored};
 
 use forgo_lib_image::Format;
 use forgo_lib_png_bench::{ours, ours_encode, photo, theirs, theirs_encode};
@@ -31,6 +36,75 @@ fn suite() -> Vec<(String, Vec<u8>)> {
         .collect();
     files.sort();
     files
+}
+
+/// Every color type and depth, at sizes that leave Adam7's passes empty or
+/// ragged, interlaced and not, under each filter.
+fn spec_files() -> Vec<(String, Vec<u8>)> {
+    let mut rng = Rng(0x5eed);
+    let mut files = Vec::new();
+    for (color, depths) in ALLOWED {
+        for &depth in depths {
+            for (w, h) in [(1, 1), (3, 5), (8, 8), (13, 4), (33, 17)] {
+                for interlaced in [false, true] {
+                    let spec = random_spec(w, h, depth, color, interlaced, &mut rng);
+                    let mut before = Vec::new();
+                    if color == 3 {
+                        let entries = (1usize << depth).min(256);
+                        before.push((
+                            b"PLTE",
+                            (0..entries * 3).map(|_| rng.next() as u8).collect(),
+                        ));
+                        // And transparency for some entries, half the time.
+                        if rng.next() % 2 == 0 {
+                            before.push((
+                                b"tRNS",
+                                (0..entries / 2 + 1).map(|_| rng.next() as u8).collect(),
+                            ));
+                        }
+                    }
+                    for filters in [&[0u8][..], &[1], &[2], &[3], &[4], &[0, 1, 2, 3, 4]] {
+                        let idat = zlib_stored(&spec.data(filters));
+                        files.push((
+                            format!("color {color}, depth {depth}, {w}×{h}, interlaced {interlaced}, filters {filters:?}"),
+                            file(&spec, &before, &idat, &[1 << 20]),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    files
+}
+
+#[test]
+fn every_spec_file_decodes_to_the_same_pixels() {
+    let files = spec_files();
+    assert_eq!(files.len(), 15 * 5 * 2 * 6);
+    for (name, file) in files {
+        let (a, b) = (ours(&file).unwrap(), theirs(&file).unwrap());
+        assert_eq!(
+            (a.width, a.height, a.channels, a.depth),
+            (b.width, b.height, b.channels, b.depth),
+            "{name}"
+        );
+        assert!(a.samples == b.samples, "{name}: the pixels differ");
+    }
+}
+
+#[test]
+fn each_reads_the_others_reencodings_of_spec_files() {
+    for (name, file) in spec_files() {
+        let image = forgo_lib_png::decode(&file).unwrap().image;
+        let mine = ours_encode(&image, 6);
+        assert_eq!(theirs(&mine).unwrap(), ours(&mine).unwrap(), "{name}");
+        let other = theirs_encode(&image, false);
+        assert_eq!(
+            forgo_lib_png::decode(&other).unwrap().image,
+            image,
+            "{name}"
+        );
+    }
 }
 
 #[test]

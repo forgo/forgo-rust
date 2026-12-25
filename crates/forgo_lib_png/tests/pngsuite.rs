@@ -5,7 +5,7 @@
 //!
 //! The suite is fetched, not committed: `scripts/fetch-pngsuite.sh`.
 //! Without it these tests pass vacuously, unless `PNGSUITE_REQUIRED` is
-//! set (as CI sets it).
+//! set, as the weekly third-party audit sets it.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;

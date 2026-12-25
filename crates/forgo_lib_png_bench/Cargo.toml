@@ -1,6 +1,7 @@
 # Comparisons of forgo_lib_png with the png crate (the decoder and encoder
-# the image crate uses): the same pixels from every PngSuite image, each
-# reading the other's files, and decode and encode speed and size.
+# the image crate uses): the same pixels from files built from the PNG
+# specification (and PngSuite's, when fetched), each reading the other's
+# files, and decode and encode speed and size.
 #
 # Not a member of the root workspace (see the root Cargo.toml `exclude`):
 # it has its own [workspace] and Cargo.lock, so the png crate never appears

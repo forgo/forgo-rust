@@ -3,8 +3,8 @@
 //! has a nonce this API can't be given.
 //!
 //! The vectors are fetched by `scripts/fetch-wycheproof.sh`. Without them
-//! this test passes vacuously, unless `WYCHEPROOF_REQUIRED` is set (as CI
-//! sets it).
+//! this test passes vacuously, unless `WYCHEPROOF_REQUIRED` is set (as the
+//! weekly third-party audit sets it).
 
 use std::path::PathBuf;
 
