@@ -3,26 +3,36 @@
 //! Schubfach way to render doubles", 2020), as Alexander Bolz arranges it
 //! in drachennest, in safe Rust.
 
+use crate::int::{PAIRS, eight};
 use crate::pow10::{POW10, SMALLEST};
-use crate::write::{PAIRS, eight};
+use alloc::string::String;
+use alloc::vec::Vec;
 
 /// `x` (finite) as briefly as reads back the same, onto `out`: the same
 /// text as `{:?}` (an exponent below 1e-4 and from 1e16, a `.0` on whole
 /// numbers).
-pub(crate) fn write(x: f64, out: &mut String) {
+///
+/// ```
+/// let mut out = String::new();
+/// forgo_lib_num::write_f64(0.1 + 0.2, &mut out);
+/// assert_eq!(out, "0.30000000000000004");
+/// assert_eq!(out, format!("{:?}", 0.1 + 0.2));
+/// ```
+#[inline]
+pub fn write_f64(x: f64, out: &mut String) {
     let mut buf = Buf([0; 80]);
     let len = format(x, &mut buf.0);
     // The buffer is all ASCII. Checking a fixed, aligned 32 bytes of it
     // goes a word at a time; the text's own length, a byte at a time.
-    if let Ok(text) = std::str::from_utf8(&buf.0[AT..AT + 32]) {
+    if let Ok(text) = core::str::from_utf8(&buf.0[AT..AT + 32]) {
         out.push_str(&text[..len]);
     }
 }
 
 /// `x` (finite) as [`write`] writes it, onto `out`: a fixed 32 bytes
 /// pushed, then cut to the text.
-#[cfg(feature = "serde")]
-pub(crate) fn write_bytes(x: f64, out: &mut Vec<u8>) {
+#[inline]
+pub fn write_f64_bytes(x: f64, out: &mut Vec<u8>) {
     let mut buf = Buf([0; 80]);
     let len = format(x, &mut buf.0);
     let start = out.len();
@@ -41,6 +51,7 @@ const AT: usize = 24;
 /// `x` (finite) into `buf` from [`AT`], as [`write`] writes it (at most
 /// 24 bytes); its length. Digits are written 24 at a time, ending where
 /// they belong; the zeros before them make the zeros of `0.000ddd`.
+#[inline]
 fn format(x: f64, buf: &mut [u8; 80]) -> usize {
     let negative = x.is_sign_negative();
     let at = AT + usize::from(negative);
@@ -128,6 +139,7 @@ fn digits(d: u64, buf: &mut [u8; 80], end: usize) {
 /// 10^`exponent`, with the fewest digits that read back as it (the
 /// nearest of those, and the larger of two as near), with no trailing
 /// zeros.
+#[inline]
 fn shortest(bits: u64) -> (u64, i32) {
     let fraction = bits & ((1 << 52) - 1);
     let biased = (bits >> 52) as i32;
@@ -218,7 +230,7 @@ mod tests {
     fn check(x: f64) {
         for x in [x, -x] {
             let mut out = String::new();
-            write(x, &mut out);
+            write_f64(x, &mut out);
             assert_eq!(out, format!("{x:?}"), "bits {:#018x}", x.to_bits());
         }
     }
@@ -315,7 +327,7 @@ mod tests {
         }
     }
 
-    /// Many more: `cargo test --release -p forgo_lib_json -- --ignored`.
+    /// Many more: `cargo test --release -p forgo_lib_num -- --ignored`.
     #[test]
     #[ignore]
     fn random_bits_many() {
@@ -325,7 +337,7 @@ mod tests {
             let x = f64::from_bits(random(&mut state));
             if x.is_finite() {
                 out.clear();
-                write(x, &mut out);
+                write_f64(x, &mut out);
                 assert_eq!(out, format!("{x:?}"), "bits {:#018x}", x.to_bits());
             }
         }

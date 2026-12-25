@@ -151,6 +151,7 @@ version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
  "forgo_lib_data",
+ "forgo_lib_num",
 ]
 
 [[package]]
@@ -159,6 +160,13 @@ version = "0.0.0"
 dependencies = [
  "forgo_lib_json",
  "forgo_lib_regex",
+]
+
+[[package]]
+name = "forgo_lib_num"
+version = "0.0.0"
+dependencies = [
+ "forgo_lib_bits",
 ]
 
 [[package]]

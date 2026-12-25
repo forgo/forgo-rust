@@ -1,0 +1,41 @@
+# Comparisons of forgo_lib_num with the Rust crates people reach for: its
+# float printing against ryu and zmij (the same digits), its float parsing
+# against lexical-core (the same bits), its integers against itoa, and
+# numbers per second against each and std.
+#
+# Not a member of the root workspace (see the root Cargo.toml `exclude`):
+# it has its own [workspace] and Cargo.lock, so those crates never appear
+# in the main lockfile. forgo_lib_num itself depends only on this
+# repository's crates.
+#
+#   cargo test --release --manifest-path crates/forgo_lib_num_bench/Cargo.toml
+#   cargo run --release --manifest-path crates/forgo_lib_num_bench/Cargo.toml --bin quick
+#
+# See README.md.
+
+[package]
+name = "forgo_lib_num_bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+forgo_lib_num = { path = "../forgo_lib_num" }
+forgo_lib_rand = { path = "../forgo_lib_rand" }
+itoa = "=1.0.19"
+lexical-core = "=1.0.6"
+ryu = "=1.0.23"
+zmij = "=1.0.23"
+
+# Cargo's release defaults, written out so every benchmark crate builds the
+# same way, plus line tables for profilers.
+[profile.release]
+opt-level = 3
+debug = 1
+lto = false
+codegen-units = 16
+incremental = false
+panic = "unwind"

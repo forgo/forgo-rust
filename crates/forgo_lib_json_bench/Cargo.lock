@@ -117,6 +117,7 @@ version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
  "forgo_lib_data",
+ "forgo_lib_num",
  "serde_core",
 ]
 
@@ -133,6 +134,13 @@ dependencies = [
  "serde_json",
  "simd-json",
  "sonic-rs",
+]
+
+[[package]]
+name = "forgo_lib_num"
+version = "0.0.0"
+dependencies = [
+ "forgo_lib_bits",
 ]
 
 [[package]]

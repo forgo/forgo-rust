@@ -30,6 +30,7 @@ jobs:
         include:
           - lockfile: .
             issues: true
+          - lockfile: crates/forgo_lib_num_bench
           - lockfile: crates/forgo_lib_rand_bench
           - lockfile: crates/forgo_lib_semver_bench
           - lockfile: crates/forgo_lib_state_bench

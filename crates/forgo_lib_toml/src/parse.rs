@@ -1636,6 +1636,8 @@ fn number(tok: &str) -> Result<Node, String> {
             return Err("malformed float exponent".into());
         }
     }
+    // The grammar is checked: what's left is the value, correctly
+    // rounded (forgo_lib_num agrees with std's parser on every number).
     let parsed = if tok.contains('_') {
         // Without the underscores, on the stack when short.
         let mut buf = [0u8; 64];
@@ -1653,18 +1655,16 @@ fn number(tok: &str) -> Result<Node, String> {
             }
         }
         if long.is_empty() {
-            std::str::from_utf8(&buf[..n])
-                .expect("ASCII")
-                .parse::<f64>()
+            forgo_lib_num::parse_f64(std::str::from_utf8(&buf[..n]).expect("ASCII"))
         } else {
-            long.parse::<f64>()
+            forgo_lib_num::parse_f64(&long)
         }
     } else {
-        tok.parse::<f64>()
+        forgo_lib_num::parse_f64(tok)
     };
     parsed
         .map(Node::float)
-        .map_err(|_| "malformed float".to_string())
+        .ok_or_else(|| "malformed float".to_string())
 }
 
 #[cfg(test)]

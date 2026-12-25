@@ -858,7 +858,7 @@ from_int!(i8, i16, i32, i64, i128, u8, u16, u32, u64);
 impl From<isize> for Elem {
     fn from(i: isize) -> Elem {
         Elem::new(Node::Scalar(Scalar::Num {
-            text: i.to_string().into(),
+            text: int_text(i as i128).into(),
         }))
     }
 }
@@ -866,16 +866,16 @@ impl From<isize> for Elem {
 impl From<usize> for Elem {
     fn from(i: usize) -> Elem {
         Elem::new(Node::Scalar(Scalar::Num {
-            text: i.to_string().into(),
+            text: int_text(i as i128).into(),
         }))
     }
 }
 
 impl From<u128> for Elem {
     fn from(i: u128) -> Elem {
-        Elem::new(Node::Scalar(Scalar::Num {
-            text: i.to_string().into(),
-        }))
+        let mut text = String::new();
+        forgo_lib_num::write_u128(i, &mut text);
+        Elem::new(Node::Scalar(Scalar::Num { text: text.into() }))
     }
 }
 
@@ -906,6 +906,23 @@ impl<T: Into<Elem>> FromIterator<T> for Elem {
     fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Elem {
         Elem::new(Node::Seq(iter.into_iter().map(Into::into).collect()))
     }
+}
+
+/// `i` in decimal.
+fn int_text(i: i128) -> String {
+    let mut text = String::new();
+    forgo_lib_num::write_i128(i, &mut text);
+    text
+}
+
+/// [`float_text`] for an `f64`, without the formatting machinery.
+fn f64_text(f: f64) -> String {
+    if !f.is_finite() {
+        return float_text(f, f.is_nan(), f.is_infinite());
+    }
+    let mut text = String::new();
+    forgo_lib_num::write_f64(f, &mut text);
+    text
 }
 
 /// The shortest text that reads back as the float `f` (as written by
@@ -1522,7 +1539,7 @@ impl Node {
     #[inline]
     pub fn int(i: impl Into<i128>) -> Self {
         Node::Scalar(Scalar::Num {
-            text: i.into().to_string().into(),
+            text: int_text(i.into()).into(),
         })
     }
 
@@ -1541,7 +1558,7 @@ impl Node {
     #[inline]
     pub fn float(f: f64) -> Self {
         Node::Scalar(Scalar::Num {
-            text: float_text(f, f.is_nan(), f.is_infinite()).into(),
+            text: f64_text(f).into(),
         })
     }
 

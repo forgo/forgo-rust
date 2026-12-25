@@ -1603,7 +1603,7 @@ impl Out {
     /// `x` (finite) as briefly as reads back the same.
     #[inline]
     fn float(&mut self, x: f64) {
-        crate::shortest::write_bytes(x, &mut self.ascii);
+        forgo_lib_num::write_f64_bytes(x, &mut self.ascii);
     }
 }
 

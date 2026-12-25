@@ -205,6 +205,7 @@ version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
  "forgo_lib_data",
+ "forgo_lib_num",
  "forgo_lib_rand",
  "forgo_lib_yaml",
  "serde",
@@ -226,6 +227,14 @@ dependencies = [
  "forgo_lib_bits",
  "forgo_lib_toml",
  "forgo_lib_yaml",
+]
+
+[[package]]
+name = "forgo_lib_num"
+version = "0.0.0"
+dependencies = [
+ "forgo_lib_bits",
+ "forgo_lib_rand",
 ]
 
 [[package]]
@@ -308,6 +317,7 @@ dependencies = [
  "forgo_lib_bits",
  "forgo_lib_data",
  "forgo_lib_json",
+ "forgo_lib_num",
  "serde",
  "serde_core",
 ]
@@ -319,6 +329,7 @@ dependencies = [
  "forgo_lib_bits",
  "forgo_lib_data",
  "forgo_lib_json",
+ "forgo_lib_num",
  "forgo_lib_rand",
  "serde",
  "serde_core",

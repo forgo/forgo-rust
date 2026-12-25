@@ -119,7 +119,8 @@ pub(crate) fn float_value(s: &str) -> Option<f64> {
         }),
         ".nan" | ".NaN" | ".NAN" if s == body => Some(f64::NAN),
         _ if is_int(s) => int_value(s).map(|i| i as f64),
-        _ if is_float(s) => s.parse().ok(),
+        // The core schema's float syntax is forgo_lib_num's.
+        _ if is_float(s) => forgo_lib_num::parse_f64(s),
         _ => None,
     }
 }

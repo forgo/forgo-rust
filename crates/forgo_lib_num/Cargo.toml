@@ -1,0 +1,22 @@
+[package]
+name = "forgo_lib_num"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = true
+license = "MIT"
+description = "Numbers to and from decimal text, fast and exact: correctly rounded float parsing (Eisel-Lemire), shortest float printing (Schubfach) identical to {:?}, and integers eight digits at a time. No dependencies, no unsafe, no_std."
+keywords = ["float", "parse", "format", "ryu", "no_std"]
+categories = ["parsing", "value-formatting", "no-std"]
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+
+[dependencies]
+forgo_lib_bits = { version = "0.0.0", path = "../forgo_lib_bits" }
+
+[dev-dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

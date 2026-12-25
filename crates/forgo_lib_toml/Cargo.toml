@@ -13,6 +13,7 @@ categories = ["parser-implementations", "encoding", "config"]
 
 [dependencies]
 forgo_lib_data = { version = "0.0.0", path = "../forgo_lib_data" }
+forgo_lib_num = { version = "0.0.0", path = "../forgo_lib_num" }
 forgo_lib_bits = { version = "0.0.0", path = "../forgo_lib_bits" }
 # Only with the `serde` feature. serde_core holds serde's traits and
 # nothing else, so the feature builds no procedural macros.
