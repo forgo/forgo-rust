@@ -7,6 +7,12 @@ Versioning](https://semver.org).
 
 The first release (not yet published).
 
+- `Path`, `Seg`, `IntoPath` and `Error` come from forgo_lib_data, a new
+  dependency shared with forgo_lib_toml and forgo_lib_yaml and published
+  first. `Error` is `forgo_lib_data::Error<ErrorKind>`, with the same
+  methods; `Path::parse` returns a `PathError`, which `?` turns into an
+  `Error` of kind `Path`. Positions in errors never panic on an offset
+  inside a character.
 - `Document`: JSON as RFC 8259 specifies it, parsed in one pass without
   recursion, and read through borrowed `Value`, `Object`, `Array` and
   `Number` views. Accepts and rejects every JSONTestSuite case as the

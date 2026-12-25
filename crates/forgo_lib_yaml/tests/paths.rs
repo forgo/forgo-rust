@@ -81,7 +81,7 @@ fn malformed_paths_say_where() {
         ("\"open", 1),
         ("a b", 3),
     ] {
-        let err = Path::parse(text).unwrap_err();
+        let err = forgo_lib_yaml::Error::from(Path::parse(text).unwrap_err());
         assert_eq!(err.kind(), ErrorKind::Path, "{text}");
         assert!(
             err.message().ends_with(&format!("at column {column}")),

@@ -158,47 +158,6 @@ pub fn to_item<T: Serialize + ?Sized>(value: &T) -> Result<Item> {
 // Errors
 // ---------------------------------------------------------------------
 
-impl de::Error for Error {
-    fn custom<T: fmt::Display>(msg: T) -> Self {
-        Error::custom(msg)
-    }
-
-    fn invalid_type(unexp: de::Unexpected<'_>, exp: &dyn de::Expected) -> Self {
-        Error::new(
-            ErrorKind::Type,
-            format!("invalid type: {unexp}, expected {exp}"),
-        )
-    }
-
-    fn invalid_value(unexp: de::Unexpected<'_>, exp: &dyn de::Expected) -> Self {
-        Error::new(
-            ErrorKind::Type,
-            format!("invalid value: {unexp}, expected {exp}"),
-        )
-    }
-
-    fn invalid_length(len: usize, exp: &dyn de::Expected) -> Self {
-        Error::new(
-            ErrorKind::Type,
-            format!("invalid length {len}, expected {exp}"),
-        )
-    }
-
-    fn missing_field(field: &'static str) -> Self {
-        Error::new(ErrorKind::NotFound, format!("missing field `{field}`"))
-    }
-
-    fn duplicate_field(field: &'static str) -> Self {
-        Error::new(ErrorKind::Duplicate, format!("duplicate field `{field}`"))
-    }
-}
-
-impl ser::Error for Error {
-    fn custom<T: fmt::Display>(msg: T) -> Self {
-        Error::custom(msg)
-    }
-}
-
 fn under(seg: Seg<'_>) -> impl FnOnce(Error) -> Error + '_ {
     move |e| e.within(&Path::from(vec![seg]))
 }

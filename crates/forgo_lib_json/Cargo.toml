@@ -10,6 +10,7 @@ repository = "https://github.com/forgo/forgo-rust"
 readme = "README.md"
 
 [dependencies]
+forgo_lib_data = { version = "0.0.0", path = "../forgo_lib_data" }
 forgo_lib_bits = { path = "../forgo_lib_bits" }
 # Only with the `serde` feature. serde_core holds serde's traits and
 # nothing else, so the feature builds no procedural macros.
@@ -18,7 +19,7 @@ serde_core = { version = "1.0.220", optional = true, default-features = false, f
 [features]
 # `from_str`, `to_string`, and `Serialize`/`Deserialize` for documents,
 # values and items.
-serde = ["dep:serde_core"]
+serde = ["dep:serde_core", "forgo_lib_data/serde"]
 
 [dev-dependencies]
 forgo_lib_rand = { path = "../forgo_lib_rand" }

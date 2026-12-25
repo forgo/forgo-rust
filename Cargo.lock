@@ -141,6 +141,7 @@ dependencies = [
 name = "forgo_lib_cli"
 version = "0.0.0"
 dependencies = [
+ "forgo_lib_data",
  "forgo_lib_state",
  "forgo_lib_toml",
 ]
@@ -180,6 +181,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "forgo_lib_data"
+version = "0.0.0"
+dependencies = [
+ "forgo_lib_rand",
+ "serde_core",
+]
+
+[[package]]
 name = "forgo_lib_deflate"
 version = "0.0.0"
 dependencies = [
@@ -195,6 +204,7 @@ name = "forgo_lib_json"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
+ "forgo_lib_data",
  "forgo_lib_rand",
  "forgo_lib_yaml",
  "serde",
@@ -296,6 +306,7 @@ name = "forgo_lib_toml"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
+ "forgo_lib_data",
  "forgo_lib_json",
  "serde",
  "serde_core",
@@ -306,6 +317,7 @@ name = "forgo_lib_yaml"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
+ "forgo_lib_data",
  "forgo_lib_json",
  "forgo_lib_rand",
  "serde",
@@ -318,6 +330,7 @@ version = "0.0.0"
 dependencies = [
  "forgo_lib_cli",
  "forgo_lib_crypto",
+ "forgo_lib_data",
  "forgo_lib_deflate",
  "forgo_lib_image",
  "forgo_lib_png",

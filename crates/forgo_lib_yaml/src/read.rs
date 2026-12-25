@@ -36,7 +36,7 @@ impl Document {
     /// # Ok::<(), forgo_lib_yaml::Error>(())
     /// ```
     pub fn get<'p>(&self, path: impl IntoPath<'p>) -> Option<Value<'_>> {
-        let path = path.into_path().ok()?;
+        let path = path.into_path().map_err(crate::Error::from).ok()?;
         self.lookup(&path).ok().flatten()
     }
 
@@ -56,7 +56,7 @@ impl Document {
     /// # Ok::<(), forgo_lib_yaml::Error>(())
     /// ```
     pub fn get_mut<'p>(&mut self, path: impl IntoPath<'p>) -> Option<&mut Elem> {
-        let path = path.into_path().ok()?;
+        let path = path.into_path().map_err(crate::Error::from).ok()?;
         let at = self.select_mut(&path).into_iter().next()?;
         Some(at.1)
     }
@@ -147,7 +147,7 @@ impl Document {
     /// ```
     pub fn select_mut<'p>(&mut self, path: impl IntoPath<'p>) -> Vec<(Path<'static>, &mut Elem)> {
         let mut out = Vec::new();
-        if let Ok(path) = path.into_path() {
+        if let Ok(path) = path.into_path().map_err(crate::Error::from) {
             collect_mut(
                 self.root_mut(),
                 path.segments(),
@@ -203,7 +203,7 @@ impl<'a> Value<'a> {
     /// ```
     #[inline]
     pub fn get<'p>(&self, path: impl IntoPath<'p>) -> Option<Value<'a>> {
-        let path = path.into_path().ok()?;
+        let path = path.into_path().map_err(crate::Error::from).ok()?;
         walk(*self, path.segments()).ok().flatten()
     }
 
@@ -285,7 +285,7 @@ impl<'a> Value<'a> {
     /// ```
     pub fn select<'p>(&self, path: impl IntoPath<'p>) -> Select<'a> {
         let mut out = Vec::new();
-        if let Ok(path) = path.into_path() {
+        if let Ok(path) = path.into_path().map_err(crate::Error::from) {
             collect(*self, path.segments(), &mut Path::root(), &mut out);
         }
         Select {

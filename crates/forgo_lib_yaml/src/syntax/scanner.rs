@@ -480,7 +480,7 @@ impl<'a> Scanner<'a> {
     }
 
     fn err(&self, mark: Mark, msg: impl Into<String>) -> Error {
-        Error::at_mark(crate::ErrorKind::Syntax, mark, msg)
+        crate::error::at_mark(crate::ErrorKind::Syntax, mark, msg)
     }
 
     /// The input.

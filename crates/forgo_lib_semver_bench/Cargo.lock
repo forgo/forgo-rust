@@ -139,6 +139,10 @@ name = "forgo_lib_bits"
 version = "0.0.0"
 
 [[package]]
+name = "forgo_lib_data"
+version = "0.0.0"
+
+[[package]]
 name = "forgo_lib_rand"
 version = "0.0.0"
 
@@ -169,6 +173,7 @@ name = "forgo_lib_yaml"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
+ "forgo_lib_data",
 ]
 
 [[package]]

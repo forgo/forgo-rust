@@ -47,7 +47,7 @@ pub struct Parser<'a> {
 }
 
 fn err(mark: Mark, msg: impl Into<String>) -> Error {
-    Error::at_mark(crate::ErrorKind::Syntax, mark, msg)
+    crate::error::at_mark(crate::ErrorKind::Syntax, mark, msg)
 }
 
 /// `e`, a syntax error in `src`, with a hint at the slip that most often

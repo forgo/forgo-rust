@@ -197,7 +197,8 @@ fn enums_are_strings_one_key_mappings_or_tags() {
         ]
     );
     let err = both_err::<Shape>("Triangle\n");
-    assert_eq!(err.kind(), ErrorKind::Custom);
+    // A value of the wrong type, as forgo_lib_json and forgo_lib_toml say.
+    assert_eq!(err.kind(), ErrorKind::Type);
     assert!(
         err.to_string().contains("unknown variant `Triangle`"),
         "{err}"

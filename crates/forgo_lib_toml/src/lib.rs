@@ -84,7 +84,7 @@ pub use doc::{Array, ArrayIter, Document, ParseOptions, Table, TableIter, TomlVe
 pub use edit::edit_file_in_place;
 pub use error::{Error, ErrorKind, Result};
 pub use item::Item;
-pub use path::{IntoPath, Path, Seg};
+pub use path::{IntoPath, Path, PathError, Seg};
 pub use read::Select;
 #[cfg(feature = "serde")]
 pub use serde_impl::{from_document, from_slice, from_str, from_value, to_item, to_string};

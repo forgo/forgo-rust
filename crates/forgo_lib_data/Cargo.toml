@@ -1,0 +1,26 @@
+[package]
+name = "forgo_lib_data"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = true
+license = "MIT"
+description = "What forgo's data formats share: paths to values, errors that say where (line, column, path, file), and files written atomically. No dependencies, no unsafe."
+keywords = ["path", "error", "json", "toml", "yaml"]
+categories = ["parser-implementations"]
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+
+[dependencies]
+# Only with the `serde` feature: serde's error traits for `Error`.
+serde_core = { version = "1.0.220", optional = true, default-features = false, features = ["std"] }
+
+[dev-dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
+
+[features]
+serde = ["dep:serde_core"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

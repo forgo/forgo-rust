@@ -22,12 +22,11 @@ mod tree;
 mod view;
 
 use crate::ast::{Document, Elem};
-use crate::error::{Error, ErrorKind, Result};
+use crate::error::{Error, Result};
 use crate::path::{Path, Seg};
 use crate::view::Value;
 use serde_core::de::{self, Deserialize, DeserializeOwned};
-use serde_core::ser::{self as serde_ser, Serialize};
-use std::fmt;
+use serde_core::ser::Serialize;
 
 // ---------------------------------------------------------------------
 // Entry points
@@ -59,8 +58,8 @@ use std::fmt;
 ///
 /// # Errors
 ///
-/// A syntax error; [`ErrorKind::MultipleDocuments`] for text with more
-/// than one document; [`ErrorKind::Alias`] for an alias with no anchor
+/// A syntax error; [`ErrorKind::MultipleDocuments`](crate::ErrorKind::MultipleDocuments) for text with more
+/// than one document; [`ErrorKind::Alias`](crate::ErrorKind::Alias) for an alias with no anchor
 /// before it, inside the node it names, or expanding past a million nodes;
 /// or the first value that doesn't fit `T`, with its path ([`Error::path`])
 /// and position.
@@ -98,7 +97,7 @@ pub fn from_str<'de, T: Deserialize<'de>>(text: &'de str) -> Result<T> {
 ///
 /// # Errors
 ///
-/// As [`from_str`], without [`ErrorKind::MultipleDocuments`].
+/// As [`from_str`], without [`ErrorKind::MultipleDocuments`](crate::ErrorKind::MultipleDocuments).
 pub fn from_str_all<'de, T: Deserialize<'de>>(text: &'de str) -> Result<Vec<T>> {
     let mut src = events::Source::new(text, crate::ParseOptions::default().max_depth);
     let mut out = Vec::new();
@@ -118,7 +117,7 @@ pub fn from_str_all<'de, T: Deserialize<'de>>(text: &'de str) -> Result<Vec<T>> 
 ///
 /// # Errors
 ///
-/// [`ErrorKind::Encoding`], and as [`from_str`].
+/// [`ErrorKind::Encoding`](crate::ErrorKind::Encoding), and as [`from_str`].
 pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     let text = crate::syntax::input::decode(bytes)?;
     from_str(&text)
@@ -144,7 +143,7 @@ pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
 /// # Errors
 ///
 /// The first value that doesn't fit `T`, with its path and position, and
-/// the document's file if it was read from one; [`ErrorKind::Alias`] as
+/// the document's file if it was read from one; [`ErrorKind::Alias`](crate::ErrorKind::Alias) as
 /// for [`from_str`].
 pub fn from_document<'de, T: Deserialize<'de>>(doc: &'de Document) -> Result<T> {
     from_value(doc.root()).map_err(|e| doc.tag(e))
@@ -209,47 +208,6 @@ pub fn to_elem<T: Serialize + ?Sized>(value: &T) -> Result<Elem> {
 // ---------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------
-
-impl de::Error for Error {
-    fn custom<T: fmt::Display>(msg: T) -> Self {
-        Error::custom(msg)
-    }
-
-    fn invalid_type(unexp: de::Unexpected<'_>, exp: &dyn de::Expected) -> Self {
-        Error::new(
-            ErrorKind::Type,
-            format!("invalid type: {unexp}, expected {exp}"),
-        )
-    }
-
-    fn invalid_value(unexp: de::Unexpected<'_>, exp: &dyn de::Expected) -> Self {
-        Error::new(
-            ErrorKind::Type,
-            format!("invalid value: {unexp}, expected {exp}"),
-        )
-    }
-
-    fn invalid_length(len: usize, exp: &dyn de::Expected) -> Self {
-        Error::new(
-            ErrorKind::Type,
-            format!("invalid length {len}, expected {exp}"),
-        )
-    }
-
-    fn missing_field(field: &'static str) -> Self {
-        Error::new(ErrorKind::NotFound, format!("missing field `{field}`"))
-    }
-
-    fn duplicate_field(field: &'static str) -> Self {
-        Error::new(ErrorKind::Duplicate, format!("duplicate field `{field}`"))
-    }
-}
-
-impl serde_ser::Error for Error {
-    fn custom<T: fmt::Display>(msg: T) -> Self {
-        Error::custom(msg)
-    }
-}
 
 /// An error under the step `seg`.
 fn under(seg: Seg<'_>) -> impl FnOnce(Error) -> Error + '_ {

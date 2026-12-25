@@ -9,7 +9,6 @@ use crate::error::{Error, ErrorKind, Result};
 use crate::path::{IntoPath, Path, Seg};
 use crate::stream::Stream;
 use crate::typed::a;
-use std::path::Path as FilePath;
 
 impl Document {
     /// Set the value at `path`, keeping the rest of the document.
@@ -55,15 +54,18 @@ impl Document {
     /// - [`ErrorKind::NotFound`]: an index past the end of a sequence.
     pub fn set<'p>(&mut self, path: impl IntoPath<'p>, value: impl Into<Elem>) -> Result<()> {
         let value = value.into();
-        let r = path.into_path().and_then(|path| {
-            if !path.has_wildcard() {
-                return self.set_one(&path, value);
-            }
-            self.each(&path, true, |doc, p| {
-                doc.set_one(p, value.clone()).map(|()| true)
-            })
-            .map(|_| ())
-        });
+        let r = path
+            .into_path()
+            .map_err(crate::Error::from)
+            .and_then(|path| {
+                if !path.has_wildcard() {
+                    return self.set_one(&path, value);
+                }
+                self.each(&path, true, |doc, p| {
+                    doc.set_one(p, value.clone()).map(|()| true)
+                })
+                .map(|_| ())
+            });
         r.map_err(|e| self.tag(e))
     }
 
@@ -86,20 +88,23 @@ impl Document {
     /// As [`Document::set`].
     pub fn insert<'p>(&mut self, path: impl IntoPath<'p>, value: impl Into<Elem>) -> Result<bool> {
         let value = value.into();
-        let r = path.into_path().and_then(|path| {
-            if !path.has_wildcard() {
-                if self.lookup(&path)?.is_some() {
-                    return Ok(false);
+        let r = path
+            .into_path()
+            .map_err(crate::Error::from)
+            .and_then(|path| {
+                if !path.has_wildcard() {
+                    if self.lookup(&path)?.is_some() {
+                        return Ok(false);
+                    }
+                    return self.set_one(&path, value).map(|()| true);
                 }
-                return self.set_one(&path, value).map(|()| true);
-            }
-            self.each(&path, true, |doc, p| {
-                if doc.lookup(p)?.is_some() {
-                    return Ok(false);
-                }
-                doc.set_one(p, value.clone()).map(|()| true)
-            })
-        });
+                self.each(&path, true, |doc, p| {
+                    if doc.lookup(p)?.is_some() {
+                        return Ok(false);
+                    }
+                    doc.set_one(p, value.clone()).map(|()| true)
+                })
+            });
         r.map_err(|e| self.tag(e))
     }
 
@@ -129,6 +134,7 @@ impl Document {
     pub fn remove<'p>(&mut self, path: impl IntoPath<'p>) -> Result<bool> {
         let r = path
             .into_path()
+            .map_err(crate::Error::from)
             .and_then(|path| self.each(&path, false, |doc, p| doc.remove_one(p)));
         r.map_err(|e| self.tag(e))
     }
@@ -162,6 +168,7 @@ impl Document {
     ) -> Result<bool> {
         let r = path
             .into_path()
+            .map_err(crate::Error::from)
             .and_then(|path| self.each(&path, true, |doc, p| doc.edit_array_one(p, &mut f)));
         r.map_err(|e| self.tag(e))
     }
@@ -197,46 +204,49 @@ impl Document {
         path: impl IntoPath<'p>,
         mut f: impl FnMut(&mut Vec<String>),
     ) -> Result<bool> {
-        let r = path.into_path().and_then(|path| {
-            self.each(&path, true, |doc, p| {
-                // Only strings: check before changing anything.
-                if let Some(Node::Seq(items)) = doc.lookup_raw(p)?.map(Elem::node) {
-                    let other = items
-                        .iter()
-                        .enumerate()
-                        .find(|(_, e)| !matches!(e.node, Node::Scalar(Scalar::Str(_))));
-                    if let Some((i, e)) = other {
-                        return Err(Error::at_path(
-                            ErrorKind::Type,
-                            &p.clone().join(i),
-                            format!("expected a string, found {}", a(e.type_name())),
-                        ));
+        let r = path
+            .into_path()
+            .map_err(crate::Error::from)
+            .and_then(|path| {
+                self.each(&path, true, |doc, p| {
+                    // Only strings: check before changing anything.
+                    if let Some(Node::Seq(items)) = doc.lookup_raw(p)?.map(Elem::node) {
+                        let other = items
+                            .iter()
+                            .enumerate()
+                            .find(|(_, e)| !matches!(e.node, Node::Scalar(Scalar::Str(_))));
+                        if let Some((i, e)) = other {
+                            return Err(Error::at_path(
+                                ErrorKind::Type,
+                                &p.clone().join(i),
+                                format!("expected a string, found {}", a(e.type_name())),
+                            ));
+                        }
                     }
-                }
-                doc.edit_array_one(p, &mut |items: &mut Vec<Elem>| {
-                    let mut strings: Vec<String> = items
-                        .iter()
-                        .filter_map(|e| e.as_str().map(str::to_string))
-                        .collect();
-                    f(&mut strings);
-                    strings.sort();
-                    strings.dedup();
-                    let mut old: Vec<Option<Elem>> = items.drain(..).map(Some).collect();
-                    *items = strings
-                        .into_iter()
-                        .map(|s| {
-                            let kept = old.iter().position(|o| {
-                                o.as_ref().is_some_and(|e| e.as_str() == Some(s.as_str()))
-                            });
-                            match kept {
-                                Some(i) => old[i].take().expect("unused"),
-                                None => Elem::string(s),
-                            }
-                        })
-                        .collect();
+                    doc.edit_array_one(p, &mut |items: &mut Vec<Elem>| {
+                        let mut strings: Vec<String> = items
+                            .iter()
+                            .filter_map(|e| e.as_str().map(str::to_string))
+                            .collect();
+                        f(&mut strings);
+                        strings.sort();
+                        strings.dedup();
+                        let mut old: Vec<Option<Elem>> = items.drain(..).map(Some).collect();
+                        *items = strings
+                            .into_iter()
+                            .map(|s| {
+                                let kept = old.iter().position(|o| {
+                                    o.as_ref().is_some_and(|e| e.as_str() == Some(s.as_str()))
+                                });
+                                match kept {
+                                    Some(i) => old[i].take().expect("unused"),
+                                    None => Elem::string(s),
+                                }
+                            })
+                            .collect();
+                    })
                 })
-            })
-        });
+            });
         r.map_err(|e| self.tag(e))
     }
 
@@ -560,7 +570,8 @@ pub fn edit_file_in_place<T>(
     if after == before {
         return Ok(false);
     }
-    write_atomically(path, after.as_bytes()).map_err(|e| Error::from(e).with_file(path))?;
+    forgo_lib_data::fs::write_atomically(path, after.as_bytes())
+        .map_err(|e| Error::from(e).with_file(path))?;
     Ok(true)
 }
 
@@ -596,50 +607,7 @@ pub fn edit_stream_in_place<T>(
     if after == before {
         return Ok(false);
     }
-    write_atomically(path, after.as_bytes()).map_err(|e| Error::from(e).with_file(path))?;
+    forgo_lib_data::fs::write_atomically(path, after.as_bytes())
+        .map_err(|e| Error::from(e).with_file(path))?;
     Ok(true)
-}
-
-/// Write `bytes` over `path` atomically: to a temporary file in the same
-/// directory (with `path`'s permissions), flushed to disk, then renamed
-/// over `path`, and the directory flushed where that's possible. A
-/// symbolic link is followed: the file it points to is replaced, and the
-/// link stays.
-fn write_atomically(path: &FilePath, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let path = &std::fs::canonicalize(path)?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = path.with_file_name(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let result = (|| {
-        let permissions = std::fs::metadata(path)?.permissions();
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
-        file.write_all(bytes)?;
-        file.set_permissions(permissions)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&tmp, path)?;
-        #[cfg(unix)]
-        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty())
-            && let Ok(d) = std::fs::File::open(dir)
-        {
-            let _ = d.sync_all();
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
 }

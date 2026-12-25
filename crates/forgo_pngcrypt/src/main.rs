@@ -101,14 +101,8 @@ fn write(path: &Path, data: &[u8], overwrite: bool) -> Result<(), Failure> {
             "{shown} exists (--overwrite to replace it)"
         )));
     }
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(format!(".{}.tmp", std::process::id()));
-    let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, data).map_err(|e| Failure::error(format!("{shown}: {e}")))?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        Failure::error(format!("{shown}: {e}"))
-    })
+    forgo_lib_data::fs::create_atomically(path, data)
+        .map_err(|e| Failure::error(format!("{shown}: {e}")))
 }
 
 fn rate(cx: &Context<'_>) -> Result<f64, Failure> {
