@@ -96,7 +96,7 @@ fn malformed_paths_say_where() {
         (r#""\q""#, 2),
         (r#""\uD800""#, 2),
     ] {
-        let err = Path::parse(text).unwrap_err();
+        let err = forgo_lib_toml::Error::from(Path::parse(text).unwrap_err());
         assert_eq!(err.kind(), ErrorKind::Path, "{text}");
         assert!(
             err.message().ends_with(&format!("at column {column}")),

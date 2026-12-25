@@ -13,5 +13,6 @@ readme = "README.md" # relative to this Cargo.toml
 
 [dependencies]
 # With versions as well, for publishing: these are released first.
+forgo_lib_data = { version = "0.0.0", path = "../forgo_lib_data" }
 forgo_lib_state = { version = "0.0.0", path = "../forgo_lib_state" }
 forgo_lib_toml = { version = "0.0.0", path = "../forgo_lib_toml" }

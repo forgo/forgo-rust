@@ -23,6 +23,7 @@ jobs:
           - forgo_lib_code
           - forgo_lib_code_wasm
           - forgo_lib_crypto
+          - forgo_lib_data
           - forgo_lib_deflate
           - forgo_lib_image
           - forgo_lib_json
@@ -103,6 +104,7 @@ jobs:
           - forgo_lib_code
           - forgo_lib_code_wasm
           - forgo_lib_crypto
+          - forgo_lib_data
           - forgo_lib_deflate
           - forgo_lib_image
           - forgo_lib_json

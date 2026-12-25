@@ -86,7 +86,7 @@ fn malformed_paths_say_where() {
         ("a b", 3),
         (r#""\q""#, 2),
     ] {
-        let err = Path::parse(text).unwrap_err();
+        let err = forgo_lib_json::Error::from(Path::parse(text).unwrap_err());
         assert_eq!(err.kind(), ErrorKind::Path, "{text}");
         assert!(
             err.message().ends_with(&format!("at column {column}")),

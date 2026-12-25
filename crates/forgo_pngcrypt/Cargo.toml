@@ -14,6 +14,7 @@ readme = "README.md"
 [dependencies]
 forgo_lib_cli = { path = "../forgo_lib_cli" }
 forgo_lib_crypto = { path = "../forgo_lib_crypto" }
+forgo_lib_data = { path = "../forgo_lib_data" }
 forgo_lib_deflate = { path = "../forgo_lib_deflate" }
 forgo_lib_image = { path = "../forgo_lib_image" }
 forgo_lib_png = { path = "../forgo_lib_png" }

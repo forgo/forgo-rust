@@ -114,13 +114,8 @@ impl Config {
     /// never sees half of it.
     pub fn save(&self) -> Result<(), String> {
         let path = self.path.as_ref().ok_or("no file to save to")?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        }
-        let tmp = path.with_extension("toml.tmp");
-        std::fs::write(&tmp, self.doc.to_string())
-            .map_err(|e| format!("{}: {e}", tmp.display()))?;
-        std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+        forgo_lib_data::fs::create_atomically(path, self.doc.to_string().as_bytes())
+            .map_err(|e| format!("{}: {e}", path.display()))
     }
 }
 

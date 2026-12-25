@@ -12,6 +12,7 @@ keywords = ["yaml", "parser", "editor", "comments", "config"]
 categories = ["parser-implementations", "encoding", "config"]
 
 [dependencies]
+forgo_lib_data = { version = "0.0.0", path = "../forgo_lib_data" }
 # With a version as well, for publishing: forgo_lib_bits is released first.
 forgo_lib_bits = { version = "0.0.0", path = "../forgo_lib_bits" }
 # Only with the `serde` feature. serde_core holds serde's traits and
@@ -21,7 +22,7 @@ serde_core = { version = "1.0.220", optional = true, default-features = false, f
 [features]
 # `from_str`, `to_string`, and `Serialize`/`Deserialize` for documents,
 # values and the tree.
-serde = ["dep:serde_core"]
+serde = ["dep:serde_core", "forgo_lib_data/serde"]
 
 [dev-dependencies]
 forgo_lib_rand = { path = "../forgo_lib_rand" }

@@ -9,6 +9,7 @@ members = [
     "crates/forgo_lib_code",
     "crates/forgo_lib_code_wasm",
     "crates/forgo_lib_crypto",
+    "crates/forgo_lib_data",
     "crates/forgo_lib_deflate",
     "crates/forgo_lib_image",
     "crates/forgo_lib_json",

@@ -14,7 +14,6 @@ use crate::item::{self, Item};
 use crate::path::{IntoPath, Path, Seg};
 use crate::{ParseOptions, Value};
 use std::fmt;
-use std::path::Path as FilePath;
 
 // ---------------------------------------------------------------------
 // Paths inside the editor
@@ -144,12 +143,15 @@ impl Document {
     ///   intended (a bug in the editor).
     pub fn set<'p>(&mut self, path: impl IntoPath<'p>, value: impl Into<Item>) -> Result<()> {
         let value = value.into();
-        let r = path.into_path().and_then(|path| {
-            self.each(&path, |doc, steps| {
-                doc.set_steps(steps, &value).map(|_| false)
-            })
-            .map(|_| ())
-        });
+        let r = path
+            .into_path()
+            .map_err(crate::Error::from)
+            .and_then(|path| {
+                self.each(&path, |doc, steps| {
+                    doc.set_steps(steps, &value).map(|_| false)
+                })
+                .map(|_| ())
+            });
         r.map_err(|e| self.tag(e))
     }
 
@@ -172,14 +174,17 @@ impl Document {
     /// As [`Document::set`].
     pub fn insert<'p>(&mut self, path: impl IntoPath<'p>, value: impl Into<Item>) -> Result<bool> {
         let value = value.into();
-        let r = path.into_path().and_then(|path| {
-            self.each(&path, |doc, steps| {
-                if doc.lookup(&to_path(steps))?.is_some() {
-                    return Ok(false);
-                }
-                doc.set_steps(steps, &value).map(|_| true)
-            })
-        });
+        let r = path
+            .into_path()
+            .map_err(crate::Error::from)
+            .and_then(|path| {
+                self.each(&path, |doc, steps| {
+                    if doc.lookup(&to_path(steps))?.is_some() {
+                        return Ok(false);
+                    }
+                    doc.set_steps(steps, &value).map(|_| true)
+                })
+            });
         r.map_err(|e| self.tag(e))
     }
 
@@ -216,6 +221,7 @@ impl Document {
     pub fn remove<'p>(&mut self, path: impl IntoPath<'p>) -> Result<bool> {
         let r = path
             .into_path()
+            .map_err(crate::Error::from)
             .and_then(|path| self.each(&path, |doc, steps| doc.remove_steps(steps)));
         r.map_err(|e| self.tag(e))
     }
@@ -266,6 +272,7 @@ impl Document {
     ) -> Result<bool> {
         let r = path
             .into_path()
+            .map_err(crate::Error::from)
             .and_then(|path| self.each(&path, |doc, steps| doc.edit_array_steps(steps, &mut f)));
         r.map_err(|e| self.tag(e))
     }
@@ -306,37 +313,40 @@ impl Document {
         path: impl IntoPath<'p>,
         mut f: impl FnMut(&mut Vec<String>),
     ) -> Result<bool> {
-        let r = path.into_path().and_then(|path| {
-            self.each(&path, |doc, steps| {
-                // The first item that isn't a string: its index and type.
-                let mut other = None;
-                let changed = doc.edit_array_steps(steps, &mut |items: &mut Vec<Item>| {
-                    if let Some((i, item)) =
-                        items.iter().enumerate().find(|(_, i)| i.as_str().is_none())
-                    {
-                        other = Some((i, item.type_name()));
-                        return;
+        let r = path
+            .into_path()
+            .map_err(crate::Error::from)
+            .and_then(|path| {
+                self.each(&path, |doc, steps| {
+                    // The first item that isn't a string: its index and type.
+                    let mut other = None;
+                    let changed = doc.edit_array_steps(steps, &mut |items: &mut Vec<Item>| {
+                        if let Some((i, item)) =
+                            items.iter().enumerate().find(|(_, i)| i.as_str().is_none())
+                        {
+                            other = Some((i, item.type_name()));
+                            return;
+                        }
+                        let mut strings: Vec<String> = items
+                            .iter()
+                            .filter_map(|i| i.as_str().map(str::to_string))
+                            .collect();
+                        f(&mut strings);
+                        strings.sort();
+                        strings.dedup();
+                        *items = strings.into_iter().map(Item::String).collect();
+                    })?;
+                    if let Some((i, found)) = other {
+                        let item: Path<'_> = to_path(steps).join(i);
+                        return Err(Error::at_path(
+                            ErrorKind::Type,
+                            &item,
+                            format!("expected a string, found {}", crate::typed::a(found)),
+                        ));
                     }
-                    let mut strings: Vec<String> = items
-                        .iter()
-                        .filter_map(|i| i.as_str().map(str::to_string))
-                        .collect();
-                    f(&mut strings);
-                    strings.sort();
-                    strings.dedup();
-                    *items = strings.into_iter().map(Item::String).collect();
-                })?;
-                if let Some((i, found)) = other {
-                    let item: Path<'_> = to_path(steps).join(i);
-                    return Err(Error::at_path(
-                        ErrorKind::Type,
-                        &item,
-                        format!("expected a string, found {}", crate::typed::a(found)),
-                    ));
-                }
-                Ok(changed)
-            })
-        });
+                    Ok(changed)
+                })
+            });
         r.map_err(|e| self.tag(e))
     }
 
@@ -890,54 +900,9 @@ pub fn edit_file_in_place<T>(
     if doc.src == before {
         return Ok(false);
     }
-    write_atomically(path, doc.src.as_bytes()).map_err(|e| Error::from(e).with_file(path))?;
+    forgo_lib_data::fs::write_atomically(path, doc.src.as_bytes())
+        .map_err(|e| Error::from(e).with_file(path))?;
     Ok(true)
-}
-
-/// Write `bytes` over `path` atomically: to a temporary file in the same
-/// directory (with `path`'s permissions), flushed to disk, then renamed
-/// over `path`, and the directory flushed where that's possible. A
-/// symbolic link is followed: the file it points to is replaced, and the
-/// link stays.
-pub(crate) fn write_atomically(path: &FilePath, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let path = &std::fs::canonicalize(path)?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let tmp = path.with_file_name(format!(
-        ".{name}.{}.{}.tmp",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let result = (|| {
-        let permissions = std::fs::metadata(path)?.permissions();
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp)?;
-        file.write_all(bytes)?;
-        file.set_permissions(permissions)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&tmp, path)?;
-        // The rename itself is durable once the directory is flushed (on
-        // Unix; Windows can't open a directory as a file).
-        #[cfg(unix)]
-        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty())
-            && let Ok(d) = std::fs::File::open(dir)
-        {
-            let _ = d.sync_all();
-        }
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
 }
 
 // ---------------------------------------------------------------------

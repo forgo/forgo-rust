@@ -102,7 +102,7 @@ pub use error::{Error, ErrorKind, Result};
 pub use item::{Item, NumberBuf};
 pub use lines::{LineReader, Lines, LinesIter};
 pub use parse::ParseOptions;
-pub use path::{IntoPath, Path, Seg};
+pub use path::{IntoPath, Path, PathError, Seg};
 pub use read::Select;
 #[cfg(feature = "serde")]
 pub use serde_impl::{

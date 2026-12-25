@@ -7,6 +7,12 @@ Versioning](https://semver.org).
 
 The first release (not yet published).
 
+- `Path`, `Seg`, `IntoPath` and `Error` come from forgo_lib_data, a new
+  dependency shared with forgo_lib_json and forgo_lib_toml and published
+  first. `Error` is `forgo_lib_data::Error<ErrorKind>`, with the same
+  methods; `Path::parse` returns a `PathError`, which `?` turns into an
+  `Error` of kind `Path`. serde's unknown fields and variants are `Type`
+  errors that list what was expected, as forgo_lib_json's are.
 - Its eight-byte scans come from forgo_lib_bits, a new dependency, which is
   published first.
 - A YAML 1.2.2 parser that passes all 402 cases of the official

@@ -51,7 +51,7 @@ pub(crate) fn compose_stream_with(
 pub(crate) fn compose_one(input: &str, options: &crate::ParseOptions) -> Result<Document, Error> {
     let mut docs = compose(input, options, true)?;
     if docs.len() > 1 {
-        return Err(Error::at_offset(
+        return Err(crate::error::at_offset(
             crate::ErrorKind::MultipleDocuments,
             input,
             docs[1].origin.range.0,
@@ -463,7 +463,7 @@ impl<'a> Composer<'a> {
 
     fn check_depth(&self, span: Span) -> Result<(), Error> {
         if self.stack.len() >= self.max_depth {
-            return Err(Error::at_mark(
+            return Err(crate::error::at_mark(
                 crate::ErrorKind::Depth,
                 span.start,
                 format!(
@@ -632,7 +632,7 @@ impl<'a> Composer<'a> {
             Event::Alias { name } => {
                 self.saw_alias = true;
                 if !self.anchors.contains(name.as_ref()) {
-                    return Err(Error::at_mark(
+                    return Err(crate::error::at_mark(
                         crate::ErrorKind::Alias,
                         span.start,
                         format!(

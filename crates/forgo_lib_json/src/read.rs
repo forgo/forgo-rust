@@ -26,7 +26,7 @@ impl Document {
     /// # Ok::<(), forgo_lib_json::Error>(())
     /// ```
     pub fn get<'p>(&self, path: impl IntoPath<'p>) -> Option<Value<'_>> {
-        let path = path.into_path().ok()?;
+        let path = path.into_path().map_err(crate::Error::from).ok()?;
         self.lookup(&path).ok().flatten()
     }
 
@@ -117,7 +117,7 @@ impl<'a> Value<'a> {
     /// ```
     #[inline]
     pub fn get<'p>(&self, path: impl IntoPath<'p>) -> Option<Value<'a>> {
-        let path = path.into_path().ok()?;
+        let path = path.into_path().map_err(crate::Error::from).ok()?;
         walk(*self, &path).ok().flatten()
     }
 
@@ -166,7 +166,7 @@ impl<'a> Value<'a> {
     /// ```
     pub fn select<'p>(&self, path: impl IntoPath<'p>) -> Select<'a> {
         let mut out = Vec::new();
-        if let Ok(path) = path.into_path() {
+        if let Ok(path) = path.into_path().map_err(crate::Error::from) {
             collect(*self, path.segments(), &mut Path::root(), &mut out);
         }
         Select {

@@ -92,7 +92,7 @@ mod view;
 pub use ast::{Document, Elem, MapKey, Mapping, Meta, Node, Scalar, Style};
 pub use edit::{edit_file_in_place, edit_stream_in_place};
 pub use error::{Error, ErrorKind, Result};
-pub use path::{IntoPath, Path, Seg};
+pub use path::{IntoPath, Path, PathError, Seg};
 pub use read::Select;
 #[cfg(feature = "serde")]
 pub use serde_impl::{

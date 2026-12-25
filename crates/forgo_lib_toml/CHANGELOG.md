@@ -7,6 +7,13 @@ Versioning](https://semver.org).
 
 The first release (not yet published).
 
+- `Path`, `Seg`, `IntoPath` and `Error` come from forgo_lib_data, a new
+  dependency shared with forgo_lib_json and forgo_lib_yaml and published
+  first. `Error` is `forgo_lib_data::Error<ErrorKind>`, with the same
+  methods; `Path::parse` returns a `PathError`, which `?` turns into an
+  `Error` of kind `Path`. Positions in errors never panic on an offset
+  inside a character. serde's unknown fields and variants are `Type`
+  errors that list what was expected, as forgo_lib_json's are.
 - `Document`: TOML 1.1 (the default) and 1.0, read through borrowed
   `Table`, `Array` and `Value` views. Passes every case of toml-test for
   both versions, and toml-test's own runner.
