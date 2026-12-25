@@ -9,6 +9,7 @@
 use super::ast::Assert;
 use super::charset::CharSet;
 use super::compile::{Anchor, Before, Inst, Literal, Literals, Prog, Starts};
+use forgo_lib_bits::varint;
 
 /// A pattern's source as a key: two independent 64-bit hashes (FNV-1a and
 /// a multiply-rotate), so no two patterns share one in practice.
@@ -27,16 +28,8 @@ pub fn key(source: &str) -> (u64, u64) {
 struct Writer(Vec<u8>);
 
 impl Writer {
-    fn n(&mut self, mut v: u64) {
-        loop {
-            let byte = (v & 0x7F) as u8;
-            v >>= 7;
-            if v == 0 {
-                self.0.push(byte);
-                return;
-            }
-            self.0.push(byte | 0x80);
-        }
+    fn n(&mut self, v: u64) {
+        varint::push(&mut self.0, v);
     }
 
     fn u(&mut self, v: usize) {
@@ -72,15 +65,9 @@ impl Reader<'_> {
     }
 
     fn n(&mut self) -> Option<u64> {
-        let mut v = 0u64;
-        for shift in (0..64).step_by(7) {
-            let byte = self.byte()?;
-            v |= u64::from(byte & 0x7F) << shift;
-            if byte & 0x80 == 0 {
-                return Some(v);
-            }
-        }
-        None
+        let (v, len) = varint::read(self.b.get(self.at..)?)?;
+        self.at += len;
+        Some(v)
     }
 
     fn u(&mut self) -> Option<usize> {

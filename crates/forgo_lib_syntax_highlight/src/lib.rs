@@ -90,7 +90,7 @@ use forgo_lib_regex as regex;
 mod render;
 mod scope;
 mod style;
-mod swar;
+use forgo_lib_bits::swar;
 mod textmate;
 mod theme;
 

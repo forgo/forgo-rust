@@ -20,6 +20,7 @@ use super::raw::RawGrammar;
 #[cfg(test)]
 use super::rule::Source;
 use crate::regex::{CharSet, Regex, store};
+use forgo_lib_bits::varint;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -111,17 +112,9 @@ fn stored() -> &'static Stored {
 }
 
 /// A number from the start of `bytes`, and the rest.
-fn number(mut bytes: &[u8]) -> Option<(usize, &[u8])> {
-    let mut n = 0usize;
-    for shift in (0..35).step_by(7) {
-        let (&x, rest) = bytes.split_first()?;
-        bytes = rest;
-        n |= usize::from(x & 0x7F) << shift;
-        if x & 0x80 == 0 {
-            return Some((n, bytes));
-        }
-    }
-    None
+fn number(bytes: &[u8]) -> Option<(usize, &[u8])> {
+    let (n, len) = varint::read(bytes)?;
+    Some((usize::try_from(n).ok()?, &bytes[len..]))
 }
 
 /// A file's sets and its programs.
@@ -184,16 +177,8 @@ fn sources(g: &BuiltinGrammar) -> std::collections::BTreeSet<String> {
 
 /// A number as [`number`] reads it.
 #[cfg(test)]
-fn push_number(out: &mut Vec<u8>, mut n: usize) {
-    loop {
-        let byte = (n & 0x7F) as u8;
-        n >>= 7;
-        if n == 0 {
-            out.push(byte);
-            return;
-        }
-        out.push(byte | 0x80);
-    }
+fn push_number(out: &mut Vec<u8>, n: usize) {
+    varint::push(out, n as u64);
 }
 
 /// A grammar's file, as the compiler now makes it.

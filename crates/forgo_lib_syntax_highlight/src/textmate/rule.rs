@@ -3,7 +3,7 @@
 //! they can't match, and back references to `begin` filled into `end`.
 
 use crate::regex::dfa::{Dfa, Nfa};
-use crate::regex::{Cache, Captures, Regex};
+use crate::regex::{ByteSet, Cache, Captures, Regex};
 use crate::scope::Scope;
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -456,7 +456,7 @@ struct Union {
 /// just before, its row of the bytes at the place, as bits.
 struct Places {
     row_of: [u8; 256],
-    rows: Vec<[u64; 4]>,
+    rows: Vec<ByteSet>,
 }
 
 impl Places {
@@ -464,13 +464,7 @@ impl Places {
     fn new(patterns: &[&Regex]) -> Option<Places> {
         let word =
             |b: usize| b < 128 && ((b as u8).is_ascii_alphanumeric() || b == usize::from(b'_'));
-        let mask = |f: &dyn Fn(usize) -> bool| {
-            let mut out = [0u64; 4];
-            for b in (0..256).filter(|&b| f(b)) {
-                out[b / 64] |= 1 << (b % 64);
-            }
-            out
-        };
+        let mask = |f: &dyn Fn(usize) -> bool| ByteSet::from_fn(|b| f(usize::from(b)));
         // Not knowing what a byte of several is a part of, a boundary can
         // be there; a place is never inside a character.
         let words = mask(&|b| word(b) || b >= 0xC0);
@@ -483,27 +477,25 @@ impl Places {
             _ => 0,
         };
         let masks = [words, others, lead];
-        let add = |row: &mut [u64; 4], at: &[u64; 4], boundary: bool, class: usize| {
-            let m = if boundary { &masks[class] } else { &lead };
-            for k in 0..4 {
-                row[k] |= at[k] & m[k];
-            }
+        let add = |row: &mut ByteSet, at: ByteSet, boundary: bool, class: usize| {
+            let m = if boundary { masks[class] } else { lead };
+            *row |= at & m;
         };
         // The patterns any byte can come before make a row for each class;
         // those with a look-behind are added by byte.
-        let mut base = [[0u64; 4]; 3];
+        let mut base = [ByteSet::EMPTY; 3];
         let mut behind = Vec::new();
         for r in patterns {
             let (before, at, boundary) = r.starts_between();
-            if before == [u64::MAX; 4] {
+            if before == ByteSet::FULL {
                 for (c, row) in base.iter_mut().enumerate() {
-                    add(row, &at, boundary, c);
+                    add(row, at, boundary, c);
                 }
             } else {
                 behind.push((before, at, boundary));
             }
         }
-        let count = |row: &[u64; 4]| row.iter().map(|w| w.count_ones()).sum::<u32>();
+        let count = |row: &ByteSet| row.len() as u32;
         // Little to skip: not worth asking (192 bytes can start a
         // character).
         let enough = 192 * 3 / 4;
@@ -512,17 +504,17 @@ impl Places {
         }
         // The keys met (a few), and their rows.
         let mut known: Vec<Vec<u64>> = Vec::new();
-        let mut rows: Vec<[u64; 4]> = Vec::new();
+        let mut rows: Vec<ByteSet> = Vec::new();
         let mut row_of = [0u8; 256];
         let mut allowed = 0;
         let mut key = Vec::new();
-        for b in 0..256 {
+        for (b, slot) in row_of.iter_mut().enumerate() {
             let c = class(b);
             key.clear();
             key.push(c as u64);
             key.resize(1 + behind.len().div_ceil(64), 0);
             for (i, (before, _, _)) in behind.iter().enumerate() {
-                if before[b / 64] >> (b % 64) & 1 != 0 {
+                if before.contains(b as u8) {
                     key[1 + i / 64] |= 1 << (i % 64);
                 }
             }
@@ -531,8 +523,8 @@ impl Places {
                 None => {
                     let mut row = base[c];
                     for (before, at, boundary) in &behind {
-                        if before[b / 64] >> (b % 64) & 1 != 0 {
-                            add(&mut row, at, *boundary, c);
+                        if before.contains(b as u8) {
+                            add(&mut row, *at, *boundary, c);
                         }
                     }
                     let i = u8::try_from(rows.len()).ok()?;
@@ -541,7 +533,7 @@ impl Places {
                     i
                 }
             };
-            row_of[b] = i;
+            *slot = i;
             allowed += count(&rows[usize::from(i)]);
         }
         (allowed < 256 * enough).then_some(Places { row_of, rows })
@@ -550,7 +542,7 @@ impl Places {
     #[inline]
     fn allows(&self, before: u8, at: u8) -> bool {
         let row = &self.rows[usize::from(self.row_of[usize::from(before)])];
-        row[usize::from(at) / 64] >> (at % 64) & 1 != 0
+        row.contains(at)
     }
 }
 
@@ -764,7 +756,7 @@ impl Scanner {
                             .collect();
                         // What can come before each: its automaton starts only
                         // where that can.
-                        let before: Vec<Option<([u64; 4], bool)>> = regexes
+                        let before: Vec<Option<(ByteSet, bool)>> = regexes
                             .iter()
                             .map(|r| r.and_then(|r| r.before_bits()))
                             .collect();

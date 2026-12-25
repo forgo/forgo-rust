@@ -7,6 +7,8 @@ Versioning](https://semver.org).
 
 The first release (not yet published).
 
+- `Regex::starts_between` and `Regex::before_bits` give the bytes as a
+  `ByteSet` (forgo_lib_bits', re-exported here).
 - The regex engine of forgo_lib_syntax_highlight, as a crate of its own:
   Oniguruma 6.9.8's syntax and meaning (`ONIG_SYNTAX_ONIGURUMA` with
   `ONIG_OPTION_CAPTURE_GROUP`, UTF-8, Unicode 14.0), a backtracking VM

@@ -11,6 +11,7 @@ use crate::doc::{
 };
 use crate::error::{Error, ErrorKind};
 use crate::stack::Stack;
+use forgo_lib_bits::swar;
 
 pub(crate) fn parse(src: &str, options: &ParseOptions) -> Result<Document, Error> {
     run(src, options, options.editing)
@@ -206,34 +207,15 @@ fn bare(c: u8) -> bool {
     BARE[c as usize]
 }
 
-const LO: u64 = 0x0101_0101_0101_0101;
-const HI: u64 = 0x8080_8080_8080_8080;
-
-/// The bytes of `x` equal to `c`, flagged in their high bits. Only the
-/// lowest flag is exact (a borrow can flag bytes above a match), which
-/// is all [`scan`] uses.
-#[inline(always)]
-const fn eq(x: u64, c: u8) -> u64 {
-    let y = x ^ (LO * c as u64);
-    y.wrapping_sub(LO) & !y & HI
-}
-
-/// Control characters and DEL in `x` (the lowest flag is exact).
-#[inline(always)]
-const fn control(x: u64) -> u64 {
-    (x.wrapping_sub(LO * 0x20) & !x & HI) | eq(x, 0x7f)
-}
-
 /// The first index from `i` with byte `a`, byte `b`, a control
 /// character (tab and newlines included) or DEL; else `s.len()`. Eight
 /// bytes at a time: string and comment bodies are most of a document.
 #[inline(always)]
 fn scan(s: &[u8], mut i: usize, a: u8, b: u8) -> usize {
-    while let Some(chunk) = s.get(i..i + 8) {
-        let x = u64::from_le_bytes(chunk.try_into().expect("8 bytes"));
-        let m = eq(x, a) | eq(x, b) | control(x);
+    while let Some(x) = swar::word(s, i) {
+        let m = swar::eq(x, a) | swar::eq(x, b) | swar::control(x);
         if m != 0 {
-            return i + (m.trailing_zeros() / 8) as usize;
+            return i + swar::first(m);
         }
         i += 8;
     }
@@ -1749,8 +1731,8 @@ mod tests {
                     let want = bytes
                         .iter()
                         .position(|&b| b == b'"' || b == b'\\' || b < 0x20 || b == 0x7f);
-                    let m = eq(x, b'"') | eq(x, b'\\') | control(x);
-                    let got = (m != 0).then(|| (m.trailing_zeros() / 8) as usize);
+                    let m = swar::eq(x, b'"') | swar::eq(x, b'\\') | swar::control(x);
+                    let got = (m != 0).then(|| swar::first(m));
                     assert_eq!(got, want, "string {bytes:02x?}");
                 }
             }
