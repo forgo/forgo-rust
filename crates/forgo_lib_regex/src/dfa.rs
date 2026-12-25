@@ -60,35 +60,6 @@ const MAX_STATES: usize = 50_000;
 /// A pattern past this many states isn't in an NFA of several.
 const MAX_PATTERN_STATES: usize = 8_000;
 
-/// Hashes a DFA state's set of NFA states (made here, so no one picks
-/// them to collide): eight bytes at a time.
-#[derive(Default)]
-struct SetHasher(u64);
-
-impl SetHasher {
-    fn mix(&mut self, x: u64) {
-        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x517c_c1b7_2722_0a95);
-    }
-}
-
-impl std::hash::Hasher for SetHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        let (words, rest) = bytes.as_chunks::<8>();
-        for w in words {
-            self.mix(u64::from_le_bytes(*w));
-        }
-        for &b in rest {
-            self.mix(u64::from(b));
-        }
-    }
-    fn write_usize(&mut self, n: usize) {
-        self.mix(n as u64);
-    }
-}
-
 /// What an NFA too big to make gives.
 struct TooBig;
 
@@ -666,7 +637,9 @@ pub struct Dfa {
     nfa: Arc<Nfa>,
     /// Each state's NFA states, its context last.
     sets: Vec<Box<[u32]>>,
-    known: HashMap<Box<[u32]>, u32, std::hash::BuildHasherDefault<SetHasher>>,
+    /// Sets of NFA states, made here (so no one picks them to collide):
+    /// hashed with Fx, eight bytes a step.
+    known: HashMap<Box<[u32]>, u32, forgo_lib_hash::FxBuild>,
     /// By state and class: the next state.
     next: Vec<u32>,
     /// Whether each state holds a `Match`.

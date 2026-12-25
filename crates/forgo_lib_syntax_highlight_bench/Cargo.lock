@@ -146,11 +146,16 @@ name = "forgo_lib_data"
 version = "0.0.0"
 
 [[package]]
+name = "forgo_lib_hash"
+version = "0.0.0"
+
+[[package]]
 name = "forgo_lib_json"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
  "forgo_lib_data",
+ "forgo_lib_hash",
  "forgo_lib_num",
 ]
 
@@ -178,6 +183,7 @@ name = "forgo_lib_regex"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
+ "forgo_lib_hash",
 ]
 
 [[package]]
@@ -185,6 +191,7 @@ name = "forgo_lib_syntax_highlight"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
+ "forgo_lib_hash",
  "forgo_lib_json",
  "forgo_lib_languages",
  "forgo_lib_regex",

@@ -174,25 +174,8 @@ enum How<'a> {
     Asked(&'a mut Asking),
 }
 
-/// Hashes pattern ids (counters): spread by a multiply.
-#[derive(Default)]
-struct IdHasher(u64);
-
-impl std::hash::Hasher for IdHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        }
-    }
-    fn write_u64(&mut self, n: u64) {
-        self.0 = n.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    }
-}
-
-type Dfas = std::collections::HashMap<u64, Asking, std::hash::BuildHasherDefault<IdHasher>>;
+/// By pattern id (a counter): spread by a multiply.
+type Dfas = std::collections::HashMap<u64, Asking, forgo_lib_hash::SpreadBuild>;
 
 thread_local! {
     /// The DFAs of the patterns asking them, on this thread.

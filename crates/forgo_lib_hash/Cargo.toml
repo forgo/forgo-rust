@@ -1,0 +1,26 @@
+[package]
+name = "forgo_lib_hash"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = true
+license = "MIT"
+description = "Hashing: Fx, identity, multiply and FNV-1a hashers for a program's own keys, a keyed hash for keys from input, and an open-addressing key index. No dependencies, no unsafe, no_std."
+keywords = ["hash", "fxhash", "fnv", "hashmap", "no_std"]
+categories = ["algorithms", "data-structures", "no-std"]
+repository = "https://github.com/forgo/forgo-rust"
+readme = "README.md"
+
+[features]
+default = ["std"]
+# The random seed (`Seed::random`) and the HashMap and HashSet types.
+std = []
+
+[dependencies]
+
+[dev-dependencies]
+forgo_lib_rand = { path = "../forgo_lib_rand" }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

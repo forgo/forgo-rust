@@ -7,6 +7,8 @@ Versioning](https://semver.org).
 
 The first release (not yet published).
 
+- The DFA's state sets and the per-pattern DFAs are hashed with
+  forgo_lib_hash's `Fx` and `Spread`.
 - `Regex::starts_between` and `Regex::before_bits` give the bytes as a
   `ByteSet` (forgo_lib_bits', re-exported here).
 - The regex engine of forgo_lib_syntax_highlight, as a crate of its own:

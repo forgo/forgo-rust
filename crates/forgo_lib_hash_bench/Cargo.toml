@@ -1,0 +1,44 @@
+# Comparisons of forgo_lib_hash with the Rust hashers people reach for:
+# its Fx against rustc-hash's (the same hashes), its FNV-1a against fnv's,
+# and hashes and map lookups per second against rustc-hash, foldhash,
+# ahash and std's SipHash.
+#
+# Not a member of the root workspace (see the root Cargo.toml `exclude`):
+# it has its own [workspace] and Cargo.lock, so those crates never appear
+# in the main lockfile. forgo_lib_hash itself has no dependencies.
+#
+#   cargo test --release --manifest-path crates/forgo_lib_hash_bench/Cargo.toml
+#   cargo run --release --manifest-path crates/forgo_lib_hash_bench/Cargo.toml --bin quick
+#
+# See README.md.
+
+[package]
+name = "forgo_lib_hash_bench"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+forgo_lib_hash = { path = "../forgo_lib_hash" }
+forgo_lib_rand = { path = "../forgo_lib_rand" }
+ahash = "=0.8.17"
+fnv = "=1.0.7"
+foldhash = "=0.2.0"
+rustc-hash = "=2.1.5"
+
+[dev-dependencies]
+# The classic Fx hash, which forgo_lib_hash's Fx is (tests/agree.rs).
+rustc-hash-1 = { package = "rustc-hash", version = "=1.1.0" }
+
+# Cargo's release defaults, written out so every benchmark crate builds the
+# same way, plus line tables for profilers.
+[profile.release]
+opt-level = 3
+debug = 1
+lto = false
+codegen-units = 16
+incremental = false
+panic = "unwind"

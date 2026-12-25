@@ -11,6 +11,7 @@ members = [
     "crates/forgo_lib_crypto",
     "crates/forgo_lib_data",
     "crates/forgo_lib_deflate",
+    "crates/forgo_lib_hash",
     "crates/forgo_lib_image",
     "crates/forgo_lib_json",
     "crates/forgo_lib_languages",
@@ -35,6 +36,7 @@ members = [
 exclude = [
     "crates/forgo_bench_harness",
     "crates/forgo_lib_deflate_bench",
+    "crates/forgo_lib_hash_bench",
     "crates/forgo_lib_json_bench",
     "crates/forgo_lib_markdown_bench",
     "crates/forgo_lib_num_bench",

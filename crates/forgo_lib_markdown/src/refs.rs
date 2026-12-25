@@ -191,9 +191,8 @@ pub(crate) fn link_title(s: &str, i: usize) -> Option<(usize, &str)> {
 /// keyed hasher: labels are the document's, and may be built to collide.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Labels {
-    /// An entry's number + 1, or 0 for none; a power of two long (or
-    /// empty), at most half full.
-    slots: Vec<u32>,
+    /// Each entry's number, by its label's hash.
+    index: forgo_lib_hash::KeyIndex,
     /// Each label (a range of the side text) and its definition.
     entries: Vec<(u32, u32, u32)>,
     hasher: std::hash::RandomState,
@@ -206,53 +205,34 @@ impl Labels {
 
     /// The definition of normalized label `key`, whose labels are in `side`.
     pub(crate) fn get(&self, key: &str, side: &str) -> Option<u32> {
-        if self.slots.is_empty() {
-            return None;
-        }
-        let mask = self.slots.len() - 1;
-        let mut i = self.hash(key) & mask;
-        loop {
-            let slot = self.slots[i];
-            if slot == 0 {
-                return None;
-            }
-            let (a, b, def) = self.entries[slot as usize - 1];
-            if &side[a as usize..b as usize] == key {
-                return Some(def);
-            }
-            i = (i + 1) & mask;
-        }
+        let n = self.index.find(self.hash(key), |n| {
+            let (a, b, _) = self.entries[n as usize];
+            &side[a as usize..b as usize] == key
+        })?;
+        Some(self.entries[n as usize].2)
     }
 
     /// Add the label at `range` of `side` for definition `def` (not
     /// already there).
     pub(crate) fn insert(&mut self, (a, b): (u32, u32), def: u32, side: &str) {
         self.entries.push((a, b, def));
-        if self.entries.len() * 2 > self.slots.len() {
-            let len = (self.slots.len() * 2).max(16);
-            self.slots = vec![0; len];
-            for n in 0..self.entries.len() {
-                self.place(n, side);
-            }
-        } else {
-            self.place(self.entries.len() - 1, side);
-        }
+        let n = self.entries.len() as u32 - 1;
+        let h = self.hash(&side[a as usize..b as usize]);
+        let (entries, hasher) = (&self.entries, &self.hasher);
+        self.index.insert(h, n, |e| {
+            let (a, b, _) = entries[e as usize];
+            hash_with(hasher, &side[a as usize..b as usize])
+        });
     }
 
-    fn place(&mut self, n: usize, side: &str) {
-        let (a, b, _) = self.entries[n];
-        let mask = self.slots.len() - 1;
-        let mut i = self.hash(&side[a as usize..b as usize]) & mask;
-        while self.slots[i] != 0 {
-            i = (i + 1) & mask;
-        }
-        self.slots[i] = n as u32 + 1;
+    fn hash(&self, key: &str) -> u64 {
+        hash_with(&self.hasher, key)
     }
+}
 
-    fn hash(&self, key: &str) -> usize {
-        use std::hash::BuildHasher;
-        self.hasher.hash_one(key) as usize
-    }
+fn hash_with(hasher: &std::hash::RandomState, key: &str) -> u64 {
+    use std::hash::BuildHasher;
+    hasher.hash_one(key)
 }
 
 /// A label as labels are matched: surrounding whitespace removed, inner

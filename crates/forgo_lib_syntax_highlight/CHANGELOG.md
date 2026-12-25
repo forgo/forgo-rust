@@ -7,6 +7,9 @@ Versioning](https://semver.org).
 
 The first release (not yet published).
 
+- Scope nodes are hashed with forgo_lib_hash's `Fx` (a word a step,
+  where the old hasher took a scope a byte at a time), and scanner ids
+  with its `Identity`.
 - `Scope`: TextMate scope names, interned (a pointer to copy, compare and
   hash), with `atoms()` and `is_prefix_of()`.
 - `Theme`: VS Code colour themes. `from_vscode_json` (JSON with comments
