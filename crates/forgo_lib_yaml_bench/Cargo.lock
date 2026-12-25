@@ -276,6 +276,14 @@ version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
  "forgo_lib_data",
+ "forgo_lib_num",
+]
+
+[[package]]
+name = "forgo_lib_num"
+version = "0.0.0"
+dependencies = [
+ "forgo_lib_bits",
 ]
 
 [[package]]
@@ -284,6 +292,7 @@ version = "0.0.0"
 dependencies = [
  "forgo_lib_bits",
  "forgo_lib_data",
+ "forgo_lib_num",
  "serde_core",
 ]
 

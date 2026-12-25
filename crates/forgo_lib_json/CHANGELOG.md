@@ -13,6 +13,10 @@ The first release (not yet published).
   methods; `Path::parse` returns a `PathError`, which `?` turns into an
   `Error` of kind `Path`. Positions in errors never panic on an offset
   inside a character.
+- Numbers are read and written by forgo_lib_num, a new dependency
+  holding this crate's float parsing (Eisel-Lemire), shortest float
+  printing (Schubfach) and integer code, shared with forgo_lib_toml and
+  forgo_lib_yaml. The same results, at the same speed.
 - `Document`: JSON as RFC 8259 specifies it, parsed in one pass without
   recursion, and read through borrowed `Value`, `Object`, `Array` and
   `Number` views. Accepts and rejects every JSONTestSuite case as the

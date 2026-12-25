@@ -360,9 +360,9 @@ fn float(out: &mut String, f: f64) {
     } else if f.is_infinite() {
         out.push_str(if f < 0.0 { "-inf" } else { "inf" });
     } else {
-        // `{:?}` is the shortest text that reads back exactly, and keeps
-        // a `.0` or an exponent, so it stays a float.
-        let _ = write!(out, "{f:?}");
+        // The shortest text that reads back exactly, as `{:?}` writes
+        // it: with a `.0` or an exponent, so it stays a float.
+        forgo_lib_num::write_f64(f, out);
     }
 }
 
@@ -379,9 +379,7 @@ fn is_array_of_tables(v: &Item) -> bool {
 pub(crate) fn inline(out: &mut String, v: &Item) {
     match v {
         Item::String(s) => string(out, s),
-        Item::Integer(i) => {
-            let _ = write!(out, "{i}");
-        }
+        Item::Integer(i) => forgo_lib_num::write_i64(*i, out),
         Item::Float(f) => float(out, *f),
         Item::Boolean(b) => out.push_str(if *b { "true" } else { "false" }),
         Item::Datetime(d) => {

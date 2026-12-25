@@ -23,6 +23,7 @@ on:
           - forgo_lib_bits
           - forgo_lib_cli
           - forgo_lib_data
+          - forgo_lib_num
           - forgo_lib_state
           - forgo_lib_toml
           - forgo_lib_yaml

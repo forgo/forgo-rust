@@ -7,6 +7,11 @@ Versioning](https://semver.org).
 
 The first release (not yet published).
 
+- Floats and integers are written, and floats parsed, by forgo_lib_num,
+  a new dependency shared with forgo_lib_json and forgo_lib_yaml and published
+  before this crate: the same text as before (`{:?}`'s shortest floats)
+  and the same values (std's correctly rounded parsing), without std's
+  formatting machinery.
 - `Path`, `Seg`, `IntoPath` and `Error` come from forgo_lib_data, a new
   dependency shared with forgo_lib_json and forgo_lib_yaml and published
   first. `Error` is `forgo_lib_data::Error<ErrorKind>`, with the same
