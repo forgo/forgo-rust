@@ -23,6 +23,7 @@ alternatives. [ARCHITECTURE.md](ARCHITECTURE.md) maps how they fit.
 | [forgo_lib_rand](crates/forgo_lib_rand) | Reproducible random numbers: xoshiro256\*\* and the classic small generators, unbiased ranges, floats, shuffles, and keyed permutations of huge ranges in O(1) memory | the reference generators' outputs; the same numbers as rand_xoshiro; Lemire's rejection forced by scripted draws; permutations checked at every size to 300 | as fast as rand_xoshiro ([bench](crates/forgo_lib_rand_bench)) |
 | [forgo_lib_bits](crates/forgo_lib_bits) | Bits and bytes, fast: byte search eight bytes at a time, const-built sets of bytes, LEB128 numbers. The kernels forgo's parsers share | each test against its byte loop, on every byte value at every place and 200,000 random words where borrows happen | |
 | [forgo_lib_state](crates/forgo_lib_state) | State machines in plain Rust: your own enums, one trait, pure steps that return their effects, statechart hierarchy, exploration drawn as Mermaid or Graphviz, trace replay and random walks | UML statechart order, against a reference on 3,000 random charts; the same machines in statig and rust-fsm agree | a flat step costs what a hand-written `match` does; hierarchical, within 4% of it and faster than statig ([bench](crates/forgo_lib_state_bench)) |
+| [forgo_lib_cli](crates/forgo_lib_cli) | Command-line programs from one spec: the parser (with suggestions for typos), help, man pages, completions for bash, zsh, fish and PowerShell, and forgo's plugin protocol; config, directories, secrets on stdin, progress, prompts as state machines | POSIX and GNU argument syntax; XDG directories and NO_COLOR; every man page passes `mandoc -T lint`; the bash completion script run against a stand-in program | |
 | [forgo_lib_regex](crates/forgo_lib_regex) | Regular expressions with Oniguruma's syntax and meaning: lookaround, back references, Unicode; lazy DFAs and pattern sets | the real Oniguruma on every pattern of VS Code's grammars (161,672 searches, identical); Oniguruma's own tests | what lets the highlighter tokenize ahead of tree-sitter |
 | [forgo_lib_text](crates/forgo_lib_text) | Text being edited: lines kept with their breaks, edits that say which lines they replaced, columns in bytes or UTF-16 | 6,000 random edits against plain string replacement | |
 | [forgo_lib_languages](crates/forgo_lib_languages) | VS Code's languages: 72 found by name, file or first line, their TextMate grammars and their editing rules, one feature each | the language VS Code colours each of its 109 colorize fixtures as | a first lookup in 7 µs |
@@ -54,8 +55,9 @@ cargo x semver max '^1.2' 1.2.0 1.9.3 2.0.0
 cargo x docs                                # every library's site, in target/docs
 ```
 
-[forgo_lib_cli](crates/forgo_lib_cli) is a placeholder for common CLI
-features.
+forgo and its plugins are built on [forgo_lib_cli](crates/forgo_lib_cli):
+one spec for the parser, help, man pages, completions and the plugin
+manifest.
 
 ## No required third-party dependencies
 
