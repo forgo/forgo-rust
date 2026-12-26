@@ -107,9 +107,12 @@ name = "forgo"
 version = "0.0.0"
 dependencies = [
  "forgo_lib_cli",
+ "forgo_lib_data",
  "forgo_lib_markdown",
  "forgo_lib_semver",
+ "forgo_lib_state",
  "forgo_lib_syntax_highlight",
+ "forgo_lib_toml",
 ]
 
 [[package]]

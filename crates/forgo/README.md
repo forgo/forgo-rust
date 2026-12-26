@@ -72,8 +72,37 @@ completes a plugin's name and then asks the plugin for the rest.
 
 Plugins are written with [forgo_lib_cli](../forgo_lib_cli), which answers
 the protocol for them; [forgo-pngcrypt](../forgo_pngcrypt) is one.
-Installing them with `forgo plugin install` is on its way. Until then,
-`cargo install` one onto `PATH`, or into forgo's `bin` directory.
+
+### Installing plugins
+
+```sh
+forgo plugin install pngcrypt                  # forgo's own, at forgo's commit
+forgo plugin install mine --git URL [--branch B | --tag T | --rev C]
+forgo plugin install mine --path ./forgo-mine [--locked]
+forgo plugin upgrade [NAME...]                 # build them again, from where they came from
+forgo plugin remove mine
+```
+
+`install` builds `forgo-<name>` with `cargo install` (so it needs Rust)
+and puts it in forgo's `bin` directory, replacing one forgo installed
+before. Without `--git` or `--path`, the name is one of the plugins in
+this repository, built from it at the commit this forgo was built from
+(or at its release tag `forgo@VERSION`), with its `Cargo.lock`. `CARGO`
+names the cargo to run. Nothing is published to a registry yet; that
+will be another source.
+
+forgo records each install in `data/plugins/installed.toml`, so
+`upgrade` builds it the same way: forgo's own plugins at forgo's
+commit (only when forgo has moved), a branch or a directory again, a
+pinned commit or tag never. `remove` removes only what forgo
+installed. `info` says where an installed plugin came from.
+
+Each change is journaled step by step in `data/plugins/journal.toml`:
+build into a staging directory, swap the new program in and the old
+one aside, record it, clean up. If one stops part way (a crash, Ctrl-C),
+the next `install`, `upgrade` or `remove` finishes it, or undoes it if
+it stopped while building, before anything installed had changed.
+`doctor` reports one waiting. Run one change at a time.
 
 ## Exit codes
 

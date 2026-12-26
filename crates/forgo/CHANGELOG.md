@@ -14,6 +14,13 @@ The first release (not yet published).
 - `forgo plugin list` (`--paths`), `forgo plugin info NAME` and
   `forgo plugin doctor`, which check each plugin's protocol, name and
   forgo requirement, and report programs a plugin hides.
+- `forgo plugin install NAME` builds a plugin with `cargo install`:
+  forgo's own (`pngcrypt`) from this repository at the commit forgo was
+  built from, or any from `--git URL` (`--branch`, `--tag`, `--rev`) or
+  `--path DIR`. `forgo plugin upgrade` builds them again from where they
+  came from, and `forgo plugin remove` removes them. Each change is
+  journaled and a forgo_lib_state machine, so one that stops part way
+  is finished or undone by the next.
 - `forgo --help` lists the plugins found, and shell completion completes
   their names, then asks each plugin for the rest of its command line.
 - Built with forgo_lib_cli: help, man pages and completions for bash,
