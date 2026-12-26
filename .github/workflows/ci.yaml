@@ -133,35 +133,84 @@ jobs:
         uses: ./.github/actions/setup-rust
       - name: Fetch the official YAML test suite
         if: matrix.project == 'forgo_lib_yaml'
-        run: crates/forgo_lib_yaml/scripts/fetch-yaml-test-suite.sh
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: yaml-test-suite
+          path: crates/forgo_lib_yaml/tests/yaml-test-suite-data
+          pins: crates/forgo_lib_yaml/scripts/fetch-yaml-test-suite.sh
+          run: crates/forgo_lib_yaml/scripts/fetch-yaml-test-suite.sh
       - name: Record node-semver's behaviour (Node.js)
         if: matrix.project == 'forgo_lib_semver'
-        run: crates/forgo_lib_semver/scripts/fetch-node-semver.sh
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: node-semver
+          path: crates/forgo_lib_semver/tests/node-semver-data
+          pins: crates/forgo_lib_semver/scripts/*
+          run: crates/forgo_lib_semver/scripts/fetch-node-semver.sh
       - name: Fetch the toml-test suite
         if: matrix.project == 'forgo_lib_toml'
-        run: crates/forgo_lib_toml/scripts/fetch-toml-test.sh
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: toml-test
+          path: crates/forgo_lib_toml/tests/toml-test-data
+          pins: crates/forgo_lib_toml/scripts/fetch-toml-test.sh
+          run: crates/forgo_lib_toml/scripts/fetch-toml-test.sh
       - name: Fetch JSONTestSuite
         if: matrix.project == 'forgo_lib_json'
-        run: crates/forgo_lib_json/scripts/fetch-json-test-suite.sh
-      - name: Fetch the CommonMark and GFM specs
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: json-test-suite
+          path: crates/forgo_lib_json/tests/json-test-suite-data
+          pins: crates/forgo_lib_json/scripts/fetch-json-test-suite.sh
+          run: crates/forgo_lib_json/scripts/fetch-json-test-suite.sh
+      - name: Fetch the CommonMark spec
         if: matrix.project == 'forgo_lib_markdown'
-        run: |
-          crates/forgo_lib_markdown/scripts/fetch-commonmark-spec.sh
-          crates/forgo_lib_markdown/scripts/fetch-gfm-spec.sh
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: commonmark-spec
+          path: crates/forgo_lib_markdown/tests/commonmark-spec-data
+          pins: crates/forgo_lib_markdown/scripts/fetch-commonmark-spec.sh
+          run: crates/forgo_lib_markdown/scripts/fetch-commonmark-spec.sh
+      - name: Fetch the GFM spec
+        if: matrix.project == 'forgo_lib_markdown'
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: gfm-spec
+          path: crates/forgo_lib_markdown/tests/gfm-spec-data
+          pins: crates/forgo_lib_markdown/scripts/fetch-gfm-spec.sh
+          run: crates/forgo_lib_markdown/scripts/fetch-gfm-spec.sh
       - name: Fetch VS Code's grammars and tests
-        if: matrix.project == 'forgo_lib_languages'
-        run: crates/forgo_lib_languages/scripts/fetch-vscode.sh
-      - name: Fetch the themes, and VS Code's grammars and tests
+        if: matrix.project == 'forgo_lib_languages' || matrix.project == 'forgo_lib_syntax_highlight' || matrix.project == 'forgo_lib_regex'
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: vscode
+          path: crates/forgo_lib_languages/vscode-data
+          pins: crates/forgo_lib_languages/scripts/*
+          run: crates/forgo_lib_languages/scripts/fetch-vscode.sh
+      - name: Fetch the themes
         if: matrix.project == 'forgo_lib_syntax_highlight'
-        run: |
-          crates/forgo_lib_syntax_highlight/scripts/fetch-themes.sh
-          crates/forgo_lib_languages/scripts/fetch-vscode.sh
-      - name: Fetch Oniguruma's tests and VS Code's grammars (the corpus); build Oniguruma
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: themes
+          path: crates/forgo_lib_syntax_highlight/theme-data
+          pins: crates/forgo_lib_syntax_highlight/scripts/*
+          run: crates/forgo_lib_syntax_highlight/scripts/fetch-themes.sh
+      - name: Fetch Oniguruma's tests
         if: matrix.project == 'forgo_lib_regex'
-        run: |
-          crates/forgo_lib_languages/scripts/fetch-vscode.sh
-          crates/forgo_lib_regex/scripts/fetch-oniguruma-tests.sh
-          crates/forgo_lib_regex/scripts/build-oniguruma.sh
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: oniguruma-tests
+          path: crates/forgo_lib_regex/tests/oniguruma-data
+          pins: crates/forgo_lib_regex/scripts/fetch-oniguruma-tests.sh
+          run: crates/forgo_lib_regex/scripts/fetch-oniguruma-tests.sh
+      - name: Build Oniguruma (the oracle)
+        if: matrix.project == 'forgo_lib_regex'
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: oniguruma-oracle
+          path: target/oniguruma-6.9.8
+          pins: crates/forgo_lib_regex/scripts/*oniguruma*
+          run: crates/forgo_lib_regex/scripts/build-oniguruma.sh
       - name: Run tests for ${{ matrix.project }}
         run: cargo make test-project ${{ matrix.project }}
         env:
@@ -271,24 +320,68 @@ jobs:
           rust-src-dir: crates/${{ matrix.bench }}
       - name: Fetch the Silesia files
         if: matrix.bench == 'forgo_lib_deflate_bench'
-        run: crates/forgo_lib_deflate_bench/scripts/fetch-inputs.sh
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: forgo-lib-deflate-bench-inputs
+          path: crates/forgo_lib_deflate_bench/inputs
+          pins: crates/forgo_lib_deflate_bench/scripts/*
+          run: crates/forgo_lib_deflate_bench/scripts/fetch-inputs.sh
       - name: Fetch the toml-test suite
         if: matrix.bench == 'forgo_lib_toml_bench'
-        run: crates/forgo_lib_toml/scripts/fetch-toml-test.sh
-      - name: Fetch JSONTestSuite and the standard JSON files
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: toml-test
+          path: crates/forgo_lib_toml/tests/toml-test-data
+          pins: crates/forgo_lib_toml/scripts/fetch-toml-test.sh
+          run: crates/forgo_lib_toml/scripts/fetch-toml-test.sh
+      - name: Fetch JSONTestSuite
         if: matrix.bench == 'forgo_lib_json_bench'
-        run: |
-          crates/forgo_lib_json/scripts/fetch-json-test-suite.sh
-          crates/forgo_lib_json_bench/scripts/fetch-inputs.sh
-      - name: Fetch the CommonMark and GFM specs and the Markdown files
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: json-test-suite
+          path: crates/forgo_lib_json/tests/json-test-suite-data
+          pins: crates/forgo_lib_json/scripts/fetch-json-test-suite.sh
+          run: crates/forgo_lib_json/scripts/fetch-json-test-suite.sh
+      - name: Fetch the standard JSON files
+        if: matrix.bench == 'forgo_lib_json_bench'
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: forgo-lib-json-bench-inputs
+          path: crates/forgo_lib_json_bench/inputs
+          pins: crates/forgo_lib_json_bench/scripts/*
+          run: crates/forgo_lib_json_bench/scripts/fetch-inputs.sh
+      - name: Fetch the CommonMark spec
         if: matrix.bench == 'forgo_lib_markdown_bench'
-        run: |
-          crates/forgo_lib_markdown/scripts/fetch-commonmark-spec.sh
-          crates/forgo_lib_markdown/scripts/fetch-gfm-spec.sh
-          crates/forgo_lib_markdown_bench/scripts/fetch-inputs.sh
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: commonmark-spec
+          path: crates/forgo_lib_markdown/tests/commonmark-spec-data
+          pins: crates/forgo_lib_markdown/scripts/fetch-commonmark-spec.sh
+          run: crates/forgo_lib_markdown/scripts/fetch-commonmark-spec.sh
+      - name: Fetch the GFM spec
+        if: matrix.bench == 'forgo_lib_markdown_bench'
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: gfm-spec
+          path: crates/forgo_lib_markdown/tests/gfm-spec-data
+          pins: crates/forgo_lib_markdown/scripts/fetch-gfm-spec.sh
+          run: crates/forgo_lib_markdown/scripts/fetch-gfm-spec.sh
+      - name: Fetch the Markdown files
+        if: matrix.bench == 'forgo_lib_markdown_bench'
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: forgo-lib-markdown-bench-inputs
+          path: crates/forgo_lib_markdown_bench/inputs
+          pins: crates/forgo_lib_markdown_bench/scripts/*
+          run: crates/forgo_lib_markdown_bench/scripts/fetch-inputs.sh
       - name: Fetch the source files to highlight
         if: matrix.bench == 'forgo_lib_syntax_highlight_bench'
-        run: crates/forgo_lib_syntax_highlight_bench/scripts/fetch-inputs.sh
+        uses: ./.github/actions/fetch-cached
+        with:
+          name: forgo-lib-syntax-highlight-bench-inputs
+          path: crates/forgo_lib_syntax_highlight_bench/inputs
+          pins: crates/forgo_lib_syntax_highlight_bench/scripts/*
+          run: crates/forgo_lib_syntax_highlight_bench/scripts/fetch-inputs.sh
       - name: Build every target
         working-directory: crates/${{ matrix.bench }}
         run: cargo build --release --locked --all-targets
