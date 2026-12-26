@@ -65,7 +65,7 @@ fn spec() -> Command {
 
 fn main() -> ExitCode {
     App::new(spec(), env!("CARGO_PKG_VERSION"))
-        .requires_forgo("^0.1")
+        .requires_forgo("0.0")
         .run(|cx| match cx.matches.command() {
             Some("encrypt") => encrypt(cx),
             Some("decrypt") => decrypt(cx),

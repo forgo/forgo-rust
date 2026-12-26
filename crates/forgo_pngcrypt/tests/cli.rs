@@ -215,7 +215,7 @@ fn capacity_analyze_and_the_plugin_protocol() {
     let manifest =
         forgo_lib_cli::manifest::Manifest::parse(std::str::from_utf8(&r.out).unwrap()).unwrap();
     assert_eq!(manifest.name, "pngcrypt");
-    assert_eq!(manifest.requires_forgo.as_deref(), Some("^0.1"));
+    assert_eq!(manifest.requires_forgo.as_deref(), Some("0.0"));
     let commands: Vec<&str> = manifest
         .commands
         .iter()

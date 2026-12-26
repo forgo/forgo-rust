@@ -3,7 +3,7 @@ name = "forgo"
 version = "0.0.0"
 edition = "2024"
 publish = true
-description = "The forgo libraries on the command line: syntax highlighting, Markdown."
+description = "The forgo libraries on the command line: syntax highlighting, Markdown, and plugins (forgo-<name> programs)."
 license = "MIT"
 repository = "https://github.com/forgo/forgo-rust"
 keywords = ["cli", "tool", "command-line", "forgo"]
@@ -11,6 +11,8 @@ categories = ["command-line-utilities"]
 readme = "README.md" # relative to this Cargo.toml
 
 [dependencies]
+forgo_lib_cli = { version = "0.0.0", path = "../forgo_lib_cli" }
+forgo_lib_semver = { path = "../forgo_lib_semver" }
 forgo_lib_markdown = { path = "../forgo_lib_markdown" }
 forgo_lib_syntax_highlight = { path = "../forgo_lib_syntax_highlight", features = ["markdown"] }
 
