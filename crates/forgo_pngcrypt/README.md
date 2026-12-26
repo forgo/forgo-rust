@@ -21,10 +21,16 @@ forgo plugin (`forgo pngcrypt …`) and a program of its own.
 
 ## Install
 
-From this repository (forgo-rust ships source):
+As a forgo plugin, built from this repository at forgo's own commit:
 
 ```sh
-cargo install --path crates/forgo_pngcrypt
+forgo plugin install pngcrypt
+```
+
+Or as a program of its own, from a checkout (forgo-rust ships source):
+
+```sh
+cargo install --locked --path crates/forgo_pngcrypt
 ```
 
 ## Use

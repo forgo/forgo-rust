@@ -4,11 +4,13 @@
 //! forgo highlight [FILE...] [--lang L] [--theme T] [--format F] ...
 //! forgo markdown render [FILE] [--commonmark] [--safe]
 //! forgo plugin list | info NAME | doctor
+//! forgo plugin install NAME [--git URL | --path DIR] | upgrade [NAME...] | remove NAME
 //! forgo <plugin> ...                  (runs forgo-<plugin>)
 //! ```
 
 #![forbid(unsafe_code)]
 
+mod install;
 mod plugins;
 mod tools;
 
@@ -96,7 +98,40 @@ fn spec(plugins: &[(String, String)]) -> Command {
                         .about("A plugin's version, commands and any problems")
                         .arg(Arg::positional("name").required().value_name("NAME")),
                 )
-                .command(Command::new("doctor").about("Check every plugin: protocol, name, forgo version")),
+                .command(Command::new("doctor").about("Check every plugin: protocol, name, forgo version"))
+                .command(
+                    Command::new("install")
+                        .about("Build a plugin with cargo and put it in forgo's bin directory")
+                        .long_about(
+                            "Builds forgo-NAME with 'cargo install'. Without --git or --path, NAME is one of \
+                             forgo's own plugins, built from forgo's repository at the commit this forgo \
+                             was built from. Installing a plugin forgo already has replaces it.",
+                        )
+                        .arg(Arg::positional("name").required().value_name("NAME"))
+                        .arg(Arg::option("git").value_name("URL").help("Build it from this git repository"))
+                        .arg(Arg::option("path").value_name("DIR").help("Build it from this directory"))
+                        .arg(Arg::option("rev").value_name("COMMIT").help("That commit of the repository"))
+                        .arg(Arg::option("tag").value_name("TAG").help("That tag of the repository"))
+                        .arg(Arg::option("branch").value_name("BRANCH").help("That branch of the repository"))
+                        .arg(
+                            Arg::option("package")
+                                .value_name("PACKAGE")
+                                .help("The package it's in, when there are several"),
+                        )
+                        .arg(Arg::flag("locked").help("Use the dependencies in its Cargo.lock (always, for forgo's own)"))
+                        .example("plugin install pngcrypt", "forgo's own pngcrypt")
+                        .example("plugin install mine --path ./forgo-mine", "One of your own"),
+                )
+                .command(
+                    Command::new("upgrade")
+                        .about("Build plugins forgo installed again, from where they came from")
+                        .arg(Arg::positional("names").multiple().value_name("NAME")),
+                )
+                .command(
+                    Command::new("remove")
+                        .about("Remove a plugin forgo installed")
+                        .arg(Arg::positional("name").required().value_name("NAME")),
+                ),
         );
     for (name, about) in plugins {
         forgo = forgo.command(Command::new(name.clone()).about(about.clone()));
@@ -191,12 +226,116 @@ fn main_with(mut cx: Context<'_>, search: &[std::path::PathBuf]) -> Result<(), F
                     "no plugin '{name}' ('forgo plugin list' shows them)"
                 ))
             })?;
-            plugins::info(f, VERSION)?
+            let mut out = plugins::info(f, VERSION)?;
+            if let Some(places) = places(&cx)
+                && let Ok(records) = install::records(&places)
+                && let Some(r) = records.iter().find(|r| r.name == name)
+                && f.path == places.exe(&name)
+            {
+                out.push_str(&format!("  installed from: {}\n", r.describe()));
+            }
+            out
         }
         ["plugin", "doctor"] => {
-            let (report, ok) = plugins::doctor(&plugins::discover(search), search, VERSION);
+            let (mut report, mut ok) = plugins::doctor(&plugins::discover(search), search, VERSION);
+            if let Some(places) = places(&cx) {
+                match install::pending(&places) {
+                    Ok(None) => {}
+                    Ok(Some((job, _))) => {
+                        ok = false;
+                        report.push_str(&format!(
+                            "\nA change to {} stopped part way; the next install, upgrade or \
+                             remove finishes or undoes it.\n",
+                            job.name()
+                        ));
+                    }
+                    Err(e) => {
+                        ok = false;
+                        report.push_str(&format!("\n{e}\n"));
+                    }
+                }
+            }
             cx.print(&report)?;
             return if ok { Ok(()) } else { Err(Failure::Exit(1)) };
+        }
+        ["plugin", "install"] => {
+            let record = install::requested(&cx.matches, BUILT_IN, VERSION)?;
+            let places = places(&cx).ok_or_else(no_home)?;
+            let name = record.name.clone();
+            let from = record.describe();
+            install::change(
+                &places,
+                install::Job::Install(record),
+                cx.err,
+                &mut install::cargo_build,
+            )?;
+            let exe = places.exe(&name);
+            let mut out = format!("Installed forgo-{name} from {from}\n  {}\n", exe.display());
+            let found = plugins::Found {
+                name: name.clone(),
+                path: exe.clone(),
+                shadowed: Vec::new(),
+            };
+            for p in plugins::problems(&found, &plugins::manifest(&name, &exe), VERSION) {
+                out.push_str(&format!("  but {p}\n"));
+            }
+            out
+        }
+        ["plugin", "upgrade"] => {
+            let places = places(&cx).ok_or_else(no_home)?;
+            let records = install::records(&places).map_err(Failure::Error)?;
+            let names = cx.matches.values("names").to_vec();
+            for n in &names {
+                if !records.iter().any(|r| &r.name == n) {
+                    return Err(Failure::error(format!(
+                        "forgo didn't install a plugin '{n}'"
+                    )));
+                }
+            }
+            let mut out = String::new();
+            for r in records
+                .iter()
+                .filter(|r| names.is_empty() || names.contains(&r.name))
+            {
+                match install::upgraded(r, VERSION) {
+                    None => out.push_str(&format!("{}: up to date ({})\n", r.name, r.describe())),
+                    Some(new) => {
+                        let from = new.describe();
+                        install::change(
+                            &places,
+                            install::Job::Install(new),
+                            cx.err,
+                            &mut install::cargo_build,
+                        )?;
+                        out.push_str(&format!("{}: built again from {from}\n", r.name));
+                    }
+                }
+            }
+            if records.is_empty() {
+                out.push_str("forgo hasn't installed any plugins.\n");
+            }
+            out
+        }
+        ["plugin", "remove"] => {
+            let name = cx.matches.value("name").unwrap_or_default().to_string();
+            let places = places(&cx).ok_or_else(no_home)?;
+            let recorded = install::records(&places)
+                .map_err(Failure::Error)?
+                .iter()
+                .any(|r| r.name == name);
+            if !recorded && !places.exe(&name).exists() {
+                return Err(Failure::error(match plugins::find(&name, search) {
+                    Some(p) => format!("forgo didn't install {}; remove it yourself", p.display()),
+                    None => format!("no plugin '{name}'"),
+                }));
+            }
+            install::change(
+                &places,
+                install::Job::Remove(name.clone()),
+                cx.err,
+                &mut install::cargo_build,
+            )?;
+            format!("Removed forgo-{name}\n")
         }
         // A plugin listed in the spec, but gone by now.
         [name] => {
@@ -207,6 +346,15 @@ fn main_with(mut cx: Context<'_>, search: &[std::path::PathBuf]) -> Result<(), F
         _ => unreachable!("the parser requires a command"),
     };
     cx.print(&out)
+}
+
+/// Where forgo installs plugins, if it can find the home directory.
+fn places(cx: &Context<'_>) -> Option<install::Places> {
+    cx.dirs.as_ref().map(install::Places::new)
+}
+
+fn no_home() -> Failure {
+    Failure::error("can't find the home directory to install plugins in (set FORGO_HOME)")
 }
 
 /// Answers `forgo --forgo-complete SHELL -- WORDS` for words past a

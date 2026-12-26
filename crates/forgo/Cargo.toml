@@ -12,7 +12,10 @@ readme = "README.md" # relative to this Cargo.toml
 
 [dependencies]
 forgo_lib_cli = { version = "0.0.0", path = "../forgo_lib_cli" }
+forgo_lib_data = { version = "0.0.0", path = "../forgo_lib_data" }
 forgo_lib_semver = { path = "../forgo_lib_semver" }
+forgo_lib_state = { version = "0.0.0", path = "../forgo_lib_state" }
+forgo_lib_toml = { version = "0.0.0", path = "../forgo_lib_toml" }
 forgo_lib_markdown = { path = "../forgo_lib_markdown" }
 forgo_lib_syntax_highlight = { path = "../forgo_lib_syntax_highlight", features = ["markdown"] }
 
