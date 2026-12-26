@@ -157,6 +157,10 @@ CI fails on one that leads nowhere. Each site will deploy to its subdomain.
 One PR per step, each measured. A split changes no behaviour; the
 benchmarks prove it.
 
+The shared foundation (rand, bits, state, data, num, hash, and next
+collections, tree, ffi and parallel) and the pngcrypt port have their
+own plan, with status and method: [FOUNDATION.md](FOUNDATION.md).
+
 1. **This map**, and a root README that lists every library.
 2. **Split** `forgo_lib_syntax_highlight`:
    1. `forgo_lib_regex` (done, #110), its Oniguruma conformance and oracle
