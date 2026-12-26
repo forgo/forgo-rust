@@ -1,0 +1,45 @@
+name: "Fetch, cached"
+description: "Runs a fetch script only when its pinned data isn't in the cache, and caches what it fetched"
+# Each fetch script pins a release or commit and the SHA-256 of every file,
+# so the key (the hash of the files under `pins`) changes only when the
+# pin does, and CI reaches the data's host only then. A cache saved on
+# main (CI runs on every push there) is read by every pull request. The
+# cache is saved as soon as the fetch succeeds, before any test runs, so
+# re-running a failed job doesn't fetch again.
+#
+# This keeps third-party servers from failing CI (raw.githubusercontent.com
+# answers 503 to hundreds of requests at once). It doesn't make CI
+# self-sufficient: that's replacing these suites in gating CI with tests
+# built from the repository's own data, as FOUNDATION.md's follow-ups say.
+inputs:
+  name:
+    description: "The data's name, for the cache key (one per distinct path)"
+    required: true
+  path:
+    description: "The directory the fetch fills"
+    required: true
+  pins:
+    description: "A glob of the files that pin the data (the script and its checksums)"
+    required: true
+  run:
+    description: "The fetch command"
+    required: true
+runs:
+  using: "composite"
+  steps:
+    - name: Restore ${{ inputs.name }} from the cache
+      id: cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: fetch-${{ inputs.name }}-${{ runner.os }}-${{ hashFiles(inputs.pins) }}
+    - name: Fetch ${{ inputs.name }}
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: ${{ inputs.run }}
+    - name: Save ${{ inputs.name }} to the cache
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ steps.cache.outputs.cache-primary-key }}

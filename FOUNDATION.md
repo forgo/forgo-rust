@@ -142,9 +142,24 @@ Each step is one PR, measured where it touches a hot path.
     repository's own files and generated data. Strict benchmark runs wait
     for an idle machine.
 - **Tests and audits:**
-  - move the older libraries' third-party suites to the weekly audit, one
-    at a time: yaml, toml, json, markdown, semver, regex, languages,
-    syntax_highlight, code;
+  - **Real self-sufficiency for the older libraries.** CI still gates on
+    third-party data for yaml, toml, json, markdown, semver, regex,
+    languages and syntax_highlight: the official suites, VS Code's
+    grammars, tests and themes, Oniguruma's tests and the Oniguruma oracle.
+    The benches gate on the Silesia files and the other bench inputs too.
+    Since #163 these fetches are cached (`.github/actions/fetch-cached`),
+    keyed on their pins, so CI reaches those hosts only when a pin changes.
+    That stops the 503s, but it isn't self-sufficiency: a cold cache or a
+    new pin still waits on a third party. The real fix comes one library at
+    a time, as png, crypto and stego did in #151. Replace each suite in
+    gating CI with tests built from the repository's own data:
+    - specifications written out as tests;
+    - reference implementations;
+    - generated inputs.
+
+    Then move the third-party suite to the weekly audit
+    (`.github/workflows/suites.yaml`). When the last one has moved,
+    `fetch-cached` goes;
   - a CLI bench crate (`forgo_lib_cli` against clap and lexopt).
 - **Survey fixes still open:**
   - one Unicode generator and version (16) for regex, markdown and text,
