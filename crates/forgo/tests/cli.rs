@@ -46,11 +46,19 @@ fn file(name: &str, text: &str) -> String {
 fn help_version_and_mistakes() {
     let o = forgo(&["--help"], "");
     assert!(o.status.success());
-    assert!(stdout(&o).starts_with("Usage:"));
+    assert!(
+        stdout(&o).starts_with("The forgo libraries"),
+        "{}",
+        stdout(&o)
+    );
     assert!(stdout(&forgo(&["--version"], "")).starts_with("forgo "));
     let o = forgo(&["nope"], "");
     assert_eq!(o.status.code(), Some(2));
-    assert!(stderr(&o).contains("no command \"nope\""));
+    assert!(
+        stderr(&o).contains("unknown command 'nope'"),
+        "{}",
+        stderr(&o)
+    );
     let o = forgo(&["highlight", "--bogus"], "");
     assert_eq!(o.status.code(), Some(2));
     assert_eq!(forgo(&["highlight", "--lang"], "").status.code(), Some(2));
@@ -206,4 +214,36 @@ fn renders_markdown_with_its_code_highlighted() {
         stdout(&o),
         "<pre><code class=\"language-rust\">let x = 1;\n</code></pre>\n"
     );
+}
+
+#[test]
+fn the_theme_from_config_or_the_environment() {
+    let home = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("forgo-cli-home");
+    std::fs::create_dir_all(home.join("config")).unwrap();
+    std::fs::write(
+        home.join("config/config.toml"),
+        "[forgo]\ntheme = \"github-light-default\"\n",
+    )
+    .unwrap();
+    let home = home.to_string_lossy().into_owned();
+    let light = ".hl{color:#1f2328;background-color:#ffffff}";
+    let dark = ".hl{color:#e6edf3;background-color:#0d1117}";
+    let o = forgo_with(&["highlight", "-f", "css"], "", &[("FORGO_HOME", &home)]);
+    assert!(stdout(&o).starts_with(light), "{}", stdout(&o));
+    // The command line wins over config; the environment over config too.
+    let o = forgo_with(
+        &["highlight", "-f", "css", "-t", "github-dark-default"],
+        "",
+        &[("FORGO_HOME", &home)],
+    );
+    assert!(stdout(&o).starts_with(dark), "{}", stdout(&o));
+    let o = forgo_with(
+        &["highlight", "-f", "css"],
+        "",
+        &[
+            ("FORGO_HOME", &home),
+            ("FORGO_THEME", "github-dark-default"),
+        ],
+    );
+    assert!(stdout(&o).starts_with(dark), "{}", stdout(&o));
 }

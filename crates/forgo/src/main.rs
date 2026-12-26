@@ -1,400 +1,236 @@
-//! forgo: the forgo libraries on the command line.
+//! forgo: the forgo libraries on the command line, and their plugins.
 //!
 //! ```text
 //! forgo highlight [FILE...] [--lang L] [--theme T] [--format F] ...
 //! forgo markdown render [FILE] [--commonmark] [--safe]
+//! forgo plugin list | info NAME | doctor
+//! forgo <plugin> ...                  (runs forgo-<plugin>)
 //! ```
 
-use forgo_lib_markdown::{Document, HtmlOptions, ParseOptions};
-use forgo_lib_syntax_highlight::{
-    CssOptions, Highlighter, Language, Render, Scope, Theme, ansi, html,
-};
-use std::borrow::Cow;
-use std::io::{IsTerminal, Read, Write};
+#![forbid(unsafe_code)]
+
+mod plugins;
+mod tools;
+
+use forgo_lib_cli::dirs::Dirs;
+use forgo_lib_cli::{App, Arg, Command, Context, Failure, Io};
+use std::ffi::OsString;
+use std::io::IsTerminal;
 use std::process::ExitCode;
 
-const USAGE: &str = "\
-Usage:
-  forgo highlight [FILE...] [OPTIONS]   Highlight code (standard input without FILE)
-  forgo highlight --list                The languages and themes
-  forgo markdown render [FILE] [OPTIONS]
-  forgo --help | --version
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-Highlight options:
-  -l, --lang NAME      The language (else from the file's name or first line)
-  -t, --theme THEME    A built-in theme, or a VS Code theme file (github-dark-default)
-  -f, --format FORMAT  ansi (the default for a terminal), html (inline styles,
-                       the default otherwise), classes, short, tokens, css
-      --colors DEPTH   truecolor, 256 or 16 (from COLORTERM by default)
-      --background     Paint the theme's background (ANSI)
-      --lines          Wrap each line in <span class=\"line\"> (HTML)
-      --page           A whole HTML page, with the stylesheet it needs
-      --no-pre         Leave out <pre><code> (HTML)
+/// forgo's own commands: a plugin of one of these names is never run.
+const BUILT_IN: &[&str] = &["highlight", "markdown", "plugin", "help"];
 
-Markdown options:
-      --highlight      Highlight code blocks (inline styles, from --theme)
-      --classes        Highlight them with scope classes (--page adds the stylesheet)
-      --page           A whole HTML page
-  -t, --theme THEME    As for highlight
-      --commonmark     CommonMark only (GitHub's extensions are on by default)
-      --safe           Leave out raw HTML and unsafe links (for text from others)
-
-NO_COLOR, when set, turns ANSI colours off.
-";
-
-enum Failure {
-    /// A mistake on the command line: the usage follows.
-    Usage(String),
-    Error(String),
+fn spec(plugins: &[(String, String)]) -> Command {
+    let theme = || {
+        Arg::option("theme")
+            .short('t')
+            .value_name("THEME")
+            .help("A built-in theme, or a VS Code theme file")
+            .default("github-dark-default")
+            .config("theme")
+    };
+    let mut forgo = Command::new("forgo")
+        .about("The forgo libraries on the command line, and their plugins")
+        .long_about(
+            "Highlighting and Markdown, and any program named forgo-<name>, in forgo's bin \
+             directory or on PATH, run as 'forgo <name>'. 'forgo plugin list' shows them.",
+        )
+        .command(
+            Command::new("highlight")
+                .about("Highlight code (standard input without FILE)")
+                .arg(Arg::positional("files").multiple().value_name("FILE"))
+                .arg(Arg::flag("list").help("The languages and themes"))
+                .arg(
+                    Arg::option("lang")
+                        .short('l')
+                        .value_name("NAME")
+                        .help("The language (else from the file's name or first line)"),
+                )
+                .arg(theme())
+                .arg(
+                    Arg::option("format")
+                        .short('f')
+                        .value_name("FORMAT")
+                        .choices(["ansi", "html", "inline", "classes", "short", "tokens", "css"])
+                        .help("ansi (the default for a terminal), html (inline styles, the default otherwise), classes, short, tokens, css"),
+                )
+                .arg(
+                    Arg::option("colors")
+                        .value_name("DEPTH")
+                        .choices(["truecolor", "24bit", "256", "16"])
+                        .help("truecolor, 256 or 16 (from COLORTERM by default)"),
+                )
+                .arg(Arg::flag("background").help("Paint the theme's background (ANSI)"))
+                .arg(Arg::flag("lines").help("Wrap each line in <span class=\"line\"> (HTML)"))
+                .arg(Arg::flag("page").help("A whole HTML page, with the stylesheet it needs"))
+                .arg(Arg::flag("no-pre").help("Leave out <pre><code> (HTML)"))
+                .example("highlight src/main.rs", "In colour, in a terminal")
+                .example("highlight -f classes --page main.rs > page.html", "HTML with its stylesheet"),
+        )
+        .command(
+            Command::new("markdown").about("Markdown").command(
+                Command::new("render")
+                    .about("Markdown as HTML (standard input without FILE)")
+                    .arg(Arg::positional("file").value_name("FILE"))
+                    .arg(Arg::flag("highlight").help("Highlight code blocks (inline styles, from --theme)"))
+                    .arg(Arg::flag("classes").help("Highlight them with scope classes (--page adds the stylesheet)"))
+                    .arg(Arg::flag("page").help("A whole HTML page"))
+                    .arg(theme())
+                    .arg(Arg::flag("commonmark").help("CommonMark only (GitHub's extensions are on by default)"))
+                    .arg(Arg::flag("safe").help("Leave out raw HTML and unsafe links (for text from others)")),
+            ),
+        )
+        .command(
+            Command::new("plugin")
+                .about("The plugins: programs named forgo-<name>")
+                .command(
+                    Command::new("list")
+                        .about("Each plugin, its version and what it does")
+                        .arg(Arg::flag("paths").help("Show where each one is")),
+                )
+                .command(
+                    Command::new("info")
+                        .about("A plugin's version, commands and any problems")
+                        .arg(Arg::positional("name").required().value_name("NAME")),
+                )
+                .command(Command::new("doctor").about("Check every plugin: protocol, name, forgo version")),
+        );
+    for (name, about) in plugins {
+        forgo = forgo.command(Command::new(name.clone()).about(about.clone()));
+    }
+    forgo
 }
-
-type Result<T> = std::result::Result<T, Failure>;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match run(&args) {
-        Ok(out) => match std::io::stdout().lock().write_all(out.as_bytes()) {
-            // A reader that stopped early (`| head`) isn't an error.
-            Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => {
-                eprintln!("forgo: {e}");
-                ExitCode::from(1)
-            }
-            _ => ExitCode::SUCCESS,
-        },
-        Err(Failure::Usage(m)) => {
-            eprintln!("forgo: {m}\n\n{USAGE}");
-            ExitCode::from(2)
-        }
-        Err(Failure::Error(m)) => {
-            eprintln!("forgo: {m}");
-            ExitCode::from(1)
-        }
-    }
-}
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let dirs = Dirs::of("forgo");
+    let search = plugins::search_path(dirs.as_ref(), std::env::var_os("PATH"));
+    let text = |i: usize| args.get(i).and_then(|a| a.to_str());
 
-/// Runs a command: what it writes.
-fn run(args: &[String]) -> Result<String> {
-    match args.first().map(String::as_str) {
-        None | Some("-h" | "--help" | "help") => Ok(USAGE.to_string()),
-        Some("-V" | "--version") => Ok(format!("forgo {}\n", env!("CARGO_PKG_VERSION"))),
-        Some("highlight") => highlight(&args[1..]),
-        Some("markdown") => match args.get(1).map(String::as_str) {
-            Some("render") => markdown(&args[2..]),
-            _ => Err(Failure::Usage(
-                "markdown: the command is `markdown render`".into(),
-            )),
-        },
-        Some(other) => Err(Failure::Usage(format!("no command {other:?}"))),
-    }
-}
-
-/// The options and files of a command line.
-struct Args {
-    flags: Vec<(String, Option<String>)>,
-    files: Vec<String>,
-}
-
-impl Args {
-    /// Splits `args` into flags (those in `with_value` take the next
-    /// argument) and files.
-    fn parse(args: &[String], known: &[&str], with_value: &[&str]) -> Result<Args> {
-        let mut flags = Vec::new();
-        let mut files = Vec::new();
-        let mut it = args.iter();
-        while let Some(a) = it.next() {
-            if a == "-" || !a.starts_with('-') {
-                files.push(a.clone());
-                continue;
-            }
-            let (name, inline) = match a.split_once('=') {
-                Some((n, v)) => (n, Some(v.to_string())),
-                None => (a.as_str(), None),
-            };
-            let name = match name {
-                "-l" => "--lang",
-                "-t" => "--theme",
-                "-f" => "--format",
-                n => n,
-            };
-            if with_value.contains(&name) {
-                let value = match inline {
-                    Some(v) => v,
-                    None => it
-                        .next()
-                        .cloned()
-                        .ok_or_else(|| Failure::Usage(format!("{name} needs a value")))?,
-                };
-                flags.push((name.to_string(), Some(value)));
-            } else if known.contains(&name) && inline.is_none() {
-                flags.push((name.to_string(), None));
-            } else {
-                return Err(Failure::Usage(format!("no option {a:?}")));
+    match text(0) {
+        // `forgo <plugin> …` is the plugin's.
+        Some(first) if !first.starts_with('-') && !BUILT_IN.contains(&first) => {
+            if let Some(path) = plugins::find(first, &search) {
+                return plugins::run(first, &path, &args[1..]);
             }
         }
-        Ok(Args { flags, files })
+        // `forgo help <plugin>` is its help.
+        Some("help") if !text(1).is_some_and(|n| BUILT_IN.contains(&n)) => {
+            if let Some(name) = text(1)
+                && let Some(path) = plugins::find(name, &search)
+            {
+                return plugins::run(name, &path, &["--help".into()]);
+            }
+        }
+        // Completing a plugin's words is the plugin's job.
+        Some("--forgo-complete") => {
+            if let Some(code) = complete_plugin(&args, &search) {
+                return code;
+            }
+        }
+        _ => {}
     }
 
-    fn value(&self, name: &str) -> Option<&str> {
-        self.flags
-            .iter()
-            .rev()
-            .find(|(n, _)| n == name)
-            .and_then(|(_, v)| v.as_deref())
-    }
-
-    fn has(&self, name: &str) -> bool {
-        self.flags.iter().any(|(n, _)| n == name)
-    }
-}
-
-/// The files' text, or standard input's: (name, text) pairs.
-fn inputs(files: &[String]) -> Result<Vec<(String, String)>> {
-    if files.is_empty() {
-        let mut text = String::new();
-        std::io::stdin()
-            .read_to_string(&mut text)
-            .map_err(|e| Failure::Error(format!("standard input: {e}")))?;
-        return Ok(vec![("-".into(), text)]);
-    }
-    files
+    // forgo's own commands, with the plugins it found among them: named
+    // only, when completing (that runs on every Tab), and described from
+    // their manifests for help.
+    let found = plugins::discover(&search);
+    let wants_help = args.iter().any(|a| a == "-h" || a == "--help") || text(0) == Some("help");
+    let listed: Vec<(String, String)> = found
         .iter()
+        .filter(|f| !BUILT_IN.contains(&f.name.as_str()))
         .map(|f| {
-            let text = if f == "-" {
-                let mut t = String::new();
-                std::io::stdin().read_to_string(&mut t).map(|_| t)
-            } else {
-                std::fs::read_to_string(f)
+            let about = match wants_help {
+                true => plugins::manifest(&f.name, &f.path)
+                    .map(|m| m.description)
+                    .unwrap_or_else(|_| "A plugin".into()),
+                false => "A plugin".into(),
             };
-            text.map(|t| (f.clone(), t))
-                .map_err(|e| Failure::Error(format!("{f}: {e}")))
+            (f.name.clone(), about)
         })
-        .collect()
+        .collect();
+    let app = App::new(spec(&listed), VERSION);
+    let Some(mut args) = args
+        .into_iter()
+        .map(|a| a.into_string().ok())
+        .collect::<Option<Vec<String>>>()
+    else {
+        // forgo_lib_cli says which one, and how.
+        return app.run(|cx| main_with(cx, &search));
+    };
+    // `forgo help` and `forgo help COMMAND` are `--help`'s.
+    if args.first().is_some_and(|a| a == "help") {
+        args.remove(0);
+        args.push("--help".into());
+    }
+    let env = |k: &str| std::env::var(k).ok();
+    let (mut out, mut err) = (std::io::stdout().lock(), std::io::stderr().lock());
+    let mut io = Io {
+        env: &env,
+        out: &mut out,
+        err: &mut err,
+        out_is_terminal: std::io::stdout().is_terminal(),
+    };
+    ExitCode::from(app.run_with(&args, &mut io, |cx| main_with(cx, &search)))
 }
 
-fn highlight(args: &[String]) -> Result<String> {
-    let a = Args::parse(
-        args,
-        &["--list", "--background", "--lines", "--page", "--no-pre"],
-        &["--lang", "--theme", "--format", "--colors"],
-    )?;
-    if a.has("--list") {
-        return Ok(list());
-    }
-    let theme = theme(&a)?;
-    let theme: &Theme = &theme;
-    let terminal = std::io::stdout().is_terminal();
-    let format = a
-        .value("--format")
-        .unwrap_or(if terminal { "ansi" } else { "html" });
-    if format == "css" {
-        return Ok(theme.css(&CssOptions::scopes()));
-    }
-    let mut out = String::new();
-    for (name, text) in inputs(&a.files)? {
-        let language = language_of(&a, &name, &text)?;
-        let mut h = Highlighter::new(language);
-        let (pre, lines) = (!a.has("--no-pre"), a.has("--lines"));
-        let html_options = |o: html::Options<'static>| o.with_pre(pre).with_lines(lines);
-        match format {
-            "ansi" => {
-                if std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()) {
-                    out.push_str(&text);
-                    if !out.ends_with('\n') {
-                        out.push('\n');
-                    }
-                    continue;
-                }
-                let colors = match a.value("--colors") {
-                    Some("truecolor" | "24bit") => ansi::Colors::TrueColor,
-                    Some("256") => ansi::Colors::Ansi256,
-                    Some("16") => ansi::Colors::Ansi16,
-                    Some(other) => {
-                        return Err(Failure::Usage(format!(
-                            "--colors {other:?}: truecolor, 256 or 16"
-                        )));
-                    }
-                    None => match std::env::var("COLORTERM").as_deref() {
-                        Ok("truecolor" | "24bit") => ansi::Colors::TrueColor,
-                        _ => ansi::Colors::Ansi256,
-                    },
-                };
-                let options = ansi::Options::new(theme)
-                    .with_colors(colors)
-                    .with_background(a.has("--background"));
-                out.push_str(&h.to_ansi(&text, &options));
-            }
-            "html" | "inline" => {
-                let options = html::Options::inline(theme).with_pre(pre).with_lines(lines);
-                out.push_str(&h.to_html(&text, &options));
-            }
-            "classes" => out.push_str(&h.to_html(&text, &html_options(html::Options::scopes()))),
-            "short" => out.push_str(&h.to_html(&text, &html_options(html::Options::short()))),
-            "tokens" => out.push_str(&tokens(&mut h, &text)),
-            other => {
-                return Err(Failure::Usage(format!(
-                    "no format {other:?}: ansi, html, classes, short, tokens or css"
-                )));
-            }
+fn main_with(mut cx: Context<'_>, search: &[std::path::PathBuf]) -> Result<(), Failure> {
+    let path: Vec<&str> = cx.matches.path().iter().map(String::as_str).collect();
+    let out = match path.as_slice() {
+        ["highlight"] => tools::highlight(&cx.matches)?,
+        ["markdown", "render"] => tools::markdown(&cx.matches)?,
+        ["plugin", "list"] => plugins::list(&plugins::discover(search), cx.matches.flag("paths")),
+        ["plugin", "info"] => {
+            let name = cx.matches.value("name").unwrap_or_default().to_string();
+            let found = plugins::discover(search);
+            let f = found.iter().find(|f| f.name == name).ok_or_else(|| {
+                Failure::error(format!(
+                    "no plugin '{name}' ('forgo plugin list' shows them)"
+                ))
+            })?;
+            plugins::info(f, VERSION)?
         }
-        if format != "tokens" && !out.ends_with('\n') {
-            out.push('\n');
+        ["plugin", "doctor"] => {
+            let (report, ok) = plugins::doctor(&plugins::discover(search), search, VERSION);
+            cx.print(&report)?;
+            return if ok { Ok(()) } else { Err(Failure::Exit(1)) };
         }
-    }
-    if a.has("--page") {
-        let css = match format {
-            "classes" => theme.css(&CssOptions::scopes()),
-            "short" => theme.css(&CssOptions::short()),
-            _ => String::new(),
-        };
-        out = format!("<!doctype html>\n<meta charset=\"utf-8\">\n<style>\n{css}</style>\n{out}");
-    }
-    Ok(out)
-}
-
-/// The theme `--theme` names: a built-in one (GitHub Dark by default), or
-/// a VS Code theme file.
-fn theme(a: &Args) -> Result<Cow<'static, Theme>> {
-    let name = a.value("--theme").unwrap_or("github-dark-default");
-    if let Some(t) = Theme::builtin(name) {
-        return Ok(Cow::Borrowed(t));
-    }
-    if std::path::Path::new(name).exists() {
-        return Theme::read(name)
-            .map(Cow::Owned)
-            .map_err(|e| Failure::Error(format!("{name}: {e}")));
-    }
-    Err(Failure::Error(format!(
-        "no theme {name:?} (`forgo highlight --list` shows them)"
-    )))
-}
-
-/// The language `--lang` names, else the file's, else its first line's,
-/// else plain text.
-fn language_of(a: &Args, name: &str, text: &str) -> Result<&'static Language> {
-    if let Some(lang) = a.value("--lang") {
-        return Language::find(lang).ok_or_else(|| {
-            Failure::Error(format!(
-                "no language {lang:?} (`forgo highlight --list` shows them)"
-            ))
-        });
-    }
-    let first = text.lines().next().unwrap_or("");
-    Ok((name != "-")
-        .then(|| Language::for_path(name))
-        .flatten()
-        .or_else(|| Language::for_first_line(first))
-        .unwrap_or_else(Language::plain_text))
-}
-
-/// Each token on a line of its own: where it is, its text, its scopes.
-fn tokens(h: &mut Highlighter<'_>, text: &str) -> String {
-    struct Tokens {
-        open: Vec<Scope>,
-        line: usize,
-        column: usize,
-        out: String,
-    }
-    impl Render for Tokens {
-        fn push(&mut self, scope: Scope) {
-            self.open.push(scope);
+        // A plugin listed in the spec, but gone by now.
+        [name] => {
+            return Err(Failure::error(format!(
+                "plugin '{name}' is no longer there"
+            )));
         }
-        fn pop(&mut self) {
-            self.open.pop();
-        }
-        fn text(&mut self, text: &str) {
-            for piece in text.split_inclusive('\n') {
-                let shown = piece.trim_end_matches(['\n', '\r']);
-                if !shown.is_empty() {
-                    let scopes: Vec<&str> = self.open.iter().map(|s| s.as_str()).collect();
-                    self.out.push_str(&format!(
-                        "{}:{}\t{:?}\t{}\n",
-                        self.line,
-                        self.column,
-                        shown,
-                        scopes.join(" ")
-                    ));
-                }
-                if piece.ends_with('\n') {
-                    self.line += 1;
-                    self.column = 1;
-                } else {
-                    self.column += piece.chars().count();
-                }
-            }
-        }
-    }
-    let mut t = Tokens {
-        open: Vec::new(),
-        line: 1,
-        column: 1,
-        out: String::new(),
+        _ => unreachable!("the parser requires a command"),
     };
-    h.render(text, &mut t);
-    t.out
+    cx.print(&out)
 }
 
-fn list() -> String {
-    let mut out = String::from("Languages (name: aliases and extensions):\n");
-    for l in Language::all() {
-        let mut names: Vec<String> = l.aliases().to_vec();
-        names.extend(l.extensions().iter().cloned());
-        out.push_str(&format!("  {}: {}\n", l.name(), names.join(", ")));
+/// Answers `forgo --forgo-complete SHELL -- WORDS` for words past a
+/// plugin's name by asking the plugin; `None` to let forgo answer.
+fn complete_plugin(args: &[OsString], search: &[std::path::PathBuf]) -> Option<ExitCode> {
+    let args: Vec<String> = args
+        .iter()
+        .map(|a| a.to_str().map(str::to_string))
+        .collect::<Option<_>>()?;
+    let shell = args.get(1)?;
+    let words = match args.get(2).map(String::as_str) {
+        Some("--") => &args[3..],
+        _ => &args[2..],
+    };
+    let bash_like = matches!(shell.as_str(), "bash" | "powershell" | "pwsh");
+    let (name, words) = plugins::completion_words(words, bash_like)?;
+    if BUILT_IN.contains(&name.as_str()) {
+        return None;
     }
-    out.push_str("\nThemes:\n");
-    for t in Theme::builtin_names() {
-        out.push_str(&format!("  {t}\n"));
-    }
-    out
-}
-
-fn markdown(args: &[String]) -> Result<String> {
-    let a = Args::parse(
-        args,
-        &[
-            "--commonmark",
-            "--safe",
-            "--highlight",
-            "--classes",
-            "--page",
-        ],
-        &["--theme"],
-    )?;
-    if a.files.len() > 1 {
-        return Err(Failure::Usage("markdown render: one file at a time".into()));
-    }
-    let (_, text) = inputs(&a.files)?.remove(0);
-    let parse = if a.has("--commonmark") {
-        ParseOptions::commonmark()
-    } else {
-        ParseOptions::gfm()
-    };
-    let doc = Document::parse_with(&text, &parse);
-    let options = if a.has("--safe") {
-        HtmlOptions::safe()
-    } else {
-        HtmlOptions::default()
-    };
-    let theme = theme(&a)?;
-    let code = if a.has("--classes") {
-        html::Options::scopes()
-    } else {
-        html::Options::inline(&theme)
-    };
-    let highlight = a.has("--highlight") || a.has("--classes");
-    let body = if highlight {
-        doc.to_html_with(&options.with_highlighter(&code))
-    } else {
-        doc.to_html_with(&options)
-    };
-    if !a.has("--page") {
-        return Ok(body);
-    }
-    let css = if a.has("--classes") {
-        theme.css(&CssOptions::scopes())
-    } else {
-        String::new()
-    };
-    Ok(format!(
-        "<!doctype html>\n<meta charset=\"utf-8\">\n<style>\n{css}</style>\n{body}"
-    ))
+    let path = plugins::find(&name, search)?;
+    let mut question: Vec<&str> = vec!["--forgo-complete", shell, "--"];
+    question.extend(words.iter().map(String::as_str));
+    // A plugin that can't answer offers nothing, rather than forgo's own.
+    let answer = plugins::ask(&name, &path, &question).unwrap_or_default();
+    print!("{answer}");
+    Some(ExitCode::SUCCESS)
 }

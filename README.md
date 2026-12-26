@@ -44,7 +44,9 @@ documented, and the minimum supported Rust version (1.88) is checked in CI.
 ## Tools
 
 - **[forgo](crates/forgo)**, the CLI: `forgo highlight` (code to HTML or a
-  terminal) and `forgo markdown render`.
+  terminal) and `forgo markdown render`, and any `forgo-<name>` program
+  as a plugin, run as `forgo <name>` (`forgo plugin list`, `info`,
+  `doctor`).
 - **[forgo-pngcrypt](crates/forgo_pngcrypt)**: files hidden in PNG photos,
   encrypted (XChaCha20-Poly1305) and hard to detect (±1 Hamming embedding
   scattered by the key; at the default rate the classic detectors find
