@@ -150,6 +150,12 @@ fn own_site(root: &Path) -> Site {
         Group::Reference,
     );
     pages.add(
+        "FOUNDATION.md",
+        "foundation.html",
+        "The foundation plan",
+        Group::Project,
+    );
+    pages.add(
         "PUBLISHING.md",
         "publishing.html",
         "Publishing",
